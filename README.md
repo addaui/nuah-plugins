@@ -8,6 +8,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-prefs` | `prefs` | per-person preferences; other plugins declare theirs |
 | `nuah-appearance` | `appearance`, `theme-*` | token schema, personal overrides, theme presets |
 | `nuah-metric-prometheus` | `metric-prometheus` | Prometheus scrape endpoint on its own port |
+| `nuah-files` | `files`, `files-db` | Each person's own files of any type, in pieces behind `files.store`; the first provider keeps them in the database |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml

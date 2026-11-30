@@ -1572,6 +1572,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-files"
+version = "0.16.1"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-fonts"
 version = "0.16.1"
 dependencies = [
@@ -2153,6 +2163,7 @@ dependencies = [
  "nuah-channels",
  "nuah-emoji",
  "nuah-entities",
+ "nuah-files",
  "nuah-fonts",
  "nuah-gifs",
  "nuah-gifs-giphy",

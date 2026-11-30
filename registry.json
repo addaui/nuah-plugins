@@ -426,6 +426,90 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-files",
+      "defines": [
+        "files.store"
+      ],
+      "description": "Each person's own files of any type, in pieces kept by whichever plugin provides files.store",
+      "fills": null,
+      "id": "@nuah/files",
+      "kind": "plugin",
+      "name": "Files",
+      "operations": [
+        "files.append",
+        "files.delete",
+        "files.delete_source",
+        "files.find",
+        "files.finish",
+        "files.info",
+        "files.list",
+        "files.put",
+        "files.read",
+        "files.start",
+        "files.usage"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "files.store@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "properties": {
+          "max_file_mb": {
+            "default": 50,
+            "maximum": 2048,
+            "minimum": 1,
+            "title": "Largest file, in MB",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "max_total_mb": {
+            "default": 1024,
+            "maximum": 1048576,
+            "minimum": 1,
+            "title": "Room for each person, in MB",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-files",
+      "defines": [],
+      "description": "Keeps the pieces of files in the database. Swap for a disk or bucket provider for big instances.",
+      "fills": null,
+      "id": "@nuah/files-db",
+      "kind": "plugin",
+      "name": "Files in the database",
+      "operations": [],
+      "provides": [
+        {
+          "extension_point": "files.store",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "files.store@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-fonts",
       "defines": [],
       "description": "Fetches a web-hosted font once, through the net Port, keeps it and serves it, so a viewer's browser contacts only this server (ADR 0090). It fetches only addresses that a font plugin names.",

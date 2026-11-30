@@ -19,4 +19,5 @@ nuah-gifs = { path = "../nuah-gifs" }
 nuah-gifs-giphy = { path = "../nuah-gifs-giphy" }
 nuah-link-analyzer = { path = "../nuah-link-analyzer" }
 nuah-metric-prometheus = { path = "../nuah-metric-prometheus" }
+nuah-files = { path = "../nuah-files" }
 serde_json = { workspace = true }
