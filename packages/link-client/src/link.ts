@@ -35,7 +35,7 @@ export type PulseState = "connecting" | "live" | "down" | "closed";
 export interface PulseHandlers {
   onEvent: (kind: string, data: unknown) => void;
   onState?: (state: PulseState) => void;
-  /** The Core lost its place for this watcher: reload what you show. */
+  /** The Core lost its place for this watcher, or a new stream replaced one that was given up: reload what you show. */
   onReset?: () => void;
   /** A Signal (ADR 0093): something that matters only now, such as Presence or a Live document's update. Never stored, so a Signal missed while away is gone. */
   onSignal?: (signal: PulseSignal) => void;
@@ -49,6 +49,9 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     const t = setTimeout(resolve, ms);
     signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason); }, { once: true });
   });
+
+/** The delays before `watch` opens a new Pulse stream: the first, and the longest. */
+const FIRST_WAIT = 1000, LONGEST_WAIT = 30_000;
 
 /** A fresh idempotency key. `crypto.randomUUID` exists only in secure contexts (https, localhost); a Core on a plain-http address still needs keys. */
 export const newKey = (): string => {
@@ -142,23 +145,72 @@ export class Link<Ops extends OpsOf<Ops> = Record<string, OperationTypes>> {
     throw err;
   }
 
-  /** Watches Pulse. Returns a function that stops it. The browser reconnects by itself after a drop. */
+  /**
+   * Watches Pulse. Returns a function that stops it.
+   *
+   * The browser mends a dropped connection by itself and resumes where it was (state `down`). It gives a stream up for good
+   * when the server answers with an error (a proxy's 502 while the server restarts), and the server may close one (`closed`).
+   * A new stream is then opened, later each time (1 s up to 30 s) and only while the tab is visible, because the server keeps
+   * a limited number of streams per person and drops the oldest. A new stream starts at the present, so `onReset` is called
+   * once it is live.
+   */
   watch(handlers: PulseHandlers): () => void {
-    const es = new EventSource(`${this.#o.baseUrl}/pulse`, { withCredentials: true });
-    handlers.onState?.("connecting");
-    es.addEventListener("ready", () => handlers.onState?.("live"));
-    es.addEventListener("reset", () => handlers.onReset?.());
-    es.addEventListener("closed", () => { handlers.onState?.("closed"); es.close(); });
-    es.addEventListener("signal", (ev) => {
-      try { handlers.onSignal?.(JSON.parse((ev as MessageEvent<string>).data) as PulseSignal); } catch { /* a malformed Signal is ignored */ }
-    });
-    es.onerror = () => handlers.onState?.(es.readyState === EventSource.CLOSED ? "closed" : "down");
-    for (const kind of Object.keys(this.#desc?.events ?? {})) {
-      es.addEventListener(kind, (ev) => {
+    let es: EventSource | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let wait = FIRST_WAIT, liveSince: number | undefined, missed = false, stopped = false;
+    const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+
+    const open = () => {
+      clearTimeout(timer);
+      timer = undefined;
+      const mine = new EventSource(`${this.#o.baseUrl}/pulse`, { withCredentials: true });
+      es = mine;
+      const gone = () => {
+        mine.close();
+        es = undefined;
+        // a stream closed soon after it was live (another one took its place) must not bring the short delay back
+        if (liveSince !== undefined && Date.now() - liveSince >= LONGEST_WAIT) wait = FIRST_WAIT;
+        liveSince = undefined;
+        missed = true;
+        handlers.onState?.("closed");
+        // the caller may have stopped the watch just now; a hidden tab waits until it is looked at
+        if (stopped || hidden()) return;
+        // the page may be hidden by the time the delay is over
+        timer = setTimeout(() => { timer = undefined; if (!hidden()) open(); }, wait);
+        wait = Math.min(wait * 2, LONGEST_WAIT);
+      };
+      handlers.onState?.("connecting");
+      mine.addEventListener("ready", () => {
+        liveSince ??= Date.now();
         handlers.onState?.("live");
-        try { handlers.onEvent(kind, JSON.parse((ev as MessageEvent<string>).data)); } catch { /* a malformed event is ignored */ }
+        if (missed) { missed = false; handlers.onReset?.(); }
       });
-    }
-    return () => es.close();
+      mine.addEventListener("reset", () => handlers.onReset?.());
+      mine.addEventListener("closed", gone);
+      mine.addEventListener("signal", (ev) => {
+        try { handlers.onSignal?.(JSON.parse((ev as MessageEvent<string>).data) as PulseSignal); } catch { /* a malformed Signal is ignored */ }
+      });
+      mine.onerror = () => { if (mine.readyState === EventSource.CLOSED) gone(); else handlers.onState?.("down"); };
+      for (const kind of Object.keys(this.#desc?.events ?? {})) {
+        mine.addEventListener(kind, (ev) => {
+          handlers.onState?.("live");
+          try { handlers.onEvent(kind, JSON.parse((ev as MessageEvent<string>).data)); } catch { /* a malformed event is ignored */ }
+        });
+      }
+    };
+
+    // the tab is looked at again, or the network is back: no need to wait for the delay
+    const retry = () => { if (!stopped && !es && !hidden()) open(); };
+    const page = typeof document === "undefined" ? undefined : document;
+    page?.addEventListener("visibilitychange", retry);
+    globalThis.addEventListener?.("online", retry);
+    open();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      page?.removeEventListener("visibilitychange", retry);
+      globalThis.removeEventListener?.("online", retry);
+      es?.close();
+    };
   }
 }
