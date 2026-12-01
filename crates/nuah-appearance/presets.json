@@ -889,5 +889,92 @@
     "r_tabs": false
    }
   }
- }
+ },
+  {
+    "id": "ventablack",
+    "name": "Ventablack",
+    "tagline": "AMOLED black with frosted glass, bright colours and a pixel aurora; Marble white by day",
+    "theme": {
+      "schema": "theme/1",
+      "scheme": "auto",
+      "light": {
+        "bg": "#ffffff",
+        "side": "#fcfcfd",
+        "surface": "#fafafb",
+        "sunk": "#f3f3f6",
+        "text": "#0c0c12",
+        "muted": "#5b5b69",
+        "line": "#e6e6ec",
+        "primary": "#087a5a",
+        "accent": "#1b72ad",
+        "warn": "#c2410c",
+        "ok": "#0a8f64",
+        "sh": "40,40,80"
+      },
+      "dark": {
+        "bg": "#000000",
+        "side": "#030304",
+        "surface": "#050506",
+        "sunk": "#0a0a0c",
+        "text": "#e7e7ec",
+        "muted": "#9a9aa6",
+        "line": "#1c1c22",
+        "primary": "#5ef2c0",
+        "accent": "#7fd4ff",
+        "warn": "#ffb627",
+        "ok": "#5ef2c0",
+        "sh": "0,0,0"
+      },
+      "tokens": {
+        "bcol": "line",
+        "material": "glass",
+        "layout": "workspace",
+        "r": 18,
+        "rcard": 16,
+        "rbtn": 12,
+        "rchip": "auto",
+        "bw": 1,
+        "depth": 30,
+        "blur": 22,
+        "alpha": 55,
+        "d": 1,
+        "gap": 10,
+        "frame": 10,
+        "fs": 14,
+        "font": "ui",
+        "head": "ui",
+        "hw": 600,
+        "hls": "-0.01em",
+        "ls": "0",
+        "tt": "none",
+        "texture": "aurora",
+        "bright": "aurora",
+        "glass": "frosted",
+        "motion": "off",
+        "rim": "slow",
+        "icons": "pixel",
+        "headface": "clean"
+      },
+      "sig": {
+        "orbit": false,
+        "glyph": false,
+        "ids": true,
+        "crop": false,
+        "ruler": false,
+        "keys": false,
+        "prompt": false,
+        "r_tier": true,
+        "r_rail": false,
+        "r_due": true,
+        "r_mono": false,
+        "r_hier": true,
+        "r_harmony": true,
+        "r_fill": true,
+        "r_hover": true,
+        "r_tint": false,
+        "r_icons": false,
+        "r_tabs": false
+      }
+    }
+  }
 ]

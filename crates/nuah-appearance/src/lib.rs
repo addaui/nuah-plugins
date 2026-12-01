@@ -34,13 +34,22 @@ struct Tok {
     kind: Kind,
     per_scheme: bool,
     basic: bool,
+    /// A preset may leave it out (it then gets the first choice); the look options added with Ventablack are such tokens.
+    optional: bool,
     en: String,
     ar: String,
 }
 
 const MATERIALS: &[&str] = &["flat", "hairline", "clay", "glass", "elite", "brutal", "terminal"];
 const FONTS: &[&str] = &["ui", "system", "dm", "manrope", "grotesk", "plex", "mono", "serif", "round"];
-const TEXTURES: &[&str] = &["none", "grain", "dots", "grid", "orbit"];
+const TEXTURES: &[&str] = &["none", "grain", "dots", "grid", "orbit", "voxels", "dust", "aurora"];
+/// The five bright colours of a look (ADR 0201), drawn deeper in the light scheme.
+const BRIGHTS: &[&str] = &["arcade", "aurora", "ember", "lime"];
+const GLASSES: &[&str] = &["quiet", "frosted", "liquid"];
+const MOTIONS: &[&str] = &["off", "calm", "lively"];
+const RIMS: &[&str] = &["off", "slow", "lively"];
+const ICON_SETS: &[&str] = &["line", "pixel"];
+const HEADFACES: &[&str] = &["clean", "pixel"];
 const CASES: &[&str] = &["none", "uppercase"];
 /// How the product's regions sit: `panels` are separate floating panels; `workspace` is one raised surface over a recessed plane that the
 /// sidebar and header belong to (no floating cards); `flush` regions touch each other and the window edges, divided by hairlines (shadcn's own sidebar).
@@ -52,7 +61,7 @@ pub const SIG_KEYS: [&str; 18] = [
 ];
 
 fn tok(key: &str, group: &'static str, kind: Kind, en: &str, ar: &str) -> Tok {
-    Tok { key: key.into(), group, kind, per_scheme: false, basic: false, en: en.into(), ar: ar.into() }
+    Tok { key: key.into(), group, kind, per_scheme: false, basic: false, optional: false, en: en.into(), ar: ar.into() }
 }
 
 /// Every token a person may override, in the order the settings panel shows them.
@@ -87,6 +96,15 @@ fn tokens() -> Vec<Tok> {
     v.push(tok("hw", "type", Kind::Num(400.0, 800.0), "Heading weight", "وزن العناوين"));
     v.push(tok("tt", "type", Kind::Choice(CASES), "Label case", "حالة التسميات"));
     v.push(tok("texture", "texture", Kind::Choice(TEXTURES), "Backdrop", "الخلفية الزخرفية"));
+    for (k, en, ar, list) in [
+        ("bright", "Bright colours", "الألوان الزاهية", BRIGHTS), ("glass", "Glass", "الزجاج", GLASSES), ("motion", "Movement", "الحركة", MOTIONS),
+        ("rim", "Light sweeping round glass borders", "ضوء يدور حول حواف الزجاج", RIMS), ("icons", "Icons", "الأيقونات", ICON_SETS), ("headface", "Headings", "العناوين", HEADFACES),
+    ] {
+        let mut t = tok(k, "look", Kind::Choice(list), en, ar);
+        t.optional = true;
+        t.basic = true;
+        v.push(t);
+    }
     for (k, en, ar) in [
         ("orbit", "Orbit ring: subtask progress on avatars", "حلقة المدار: تقدم المهام الفرعية"), ("glyph", "Shape glyphs for status and priority", "رموز الحالة والأولوية"),
         ("ids", "Mono IDs like MDR-012", "معرّفات أحادية المسافة"), ("crop", "Crop marks on the selected card", "علامات القص على البطاقة المحددة"),
@@ -197,6 +215,9 @@ pub fn validate_preset(theme: &Value) -> Result<()> {
     let all = tokens();
     for t in all.iter().filter(|t| !t.per_scheme && t.key != "dpct" && !t.key.starts_with("sig.")) {
         let v = &theme["tokens"][&t.key];
+        if v.is_null() && t.optional {
+            continue;
+        }
         if v.is_null() {
             return bad(&format!("tokens.{}", t.key), "is missing");
         }
@@ -253,6 +274,7 @@ fn schema_items() -> Value {
             {"id": "colour", "label": {"en": "Colour", "ar": "الألوان"}}, {"id": "shape", "label": {"en": "Material and shape", "ar": "الخامة والشكل"}},
             {"id": "depth", "label": {"en": "Depth", "ar": "العمق"}}, {"id": "space", "label": {"en": "Space", "ar": "المساحات"}},
             {"id": "type", "label": {"en": "Type", "ar": "الخطوط"}}, {"id": "texture", "label": {"en": "Texture", "ar": "الملمس"}},
+            {"id": "look", "label": {"en": "Design options", "ar": "خيارات التصميم"}},
             {"id": "signature", "label": {"en": "Signature elements and ideas", "ar": "العناصر المميزة"}}
         ],
         "items": items
@@ -350,6 +372,36 @@ mod tests {
         assert_eq!(kept.len(), 2);
         assert!(kept.contains_key("r") && kept.contains_key("material"));
         assert!(!em("infem") && !em("NaNem") && em("0.5em") && em("0"));
+    }
+
+    #[test]
+    fn ventablack_is_black_by_night_and_marble_white_by_day() {
+        let all: Vec<Value> = serde_json::from_str(include_str!("../presets.json")).unwrap();
+        let v = all.iter().find(|p| p["id"] == "ventablack").expect("the Ventablack preset ships");
+        let t = &v["theme"];
+        validate_preset(t).unwrap();
+        assert_eq!(t["dark"]["bg"], "#000000", "AMOLED: pure black");
+        assert_eq!(t["light"]["bg"], "#ffffff", "Marble white: pure white");
+        assert_ne!(t["dark"]["text"], "#ffffff", "no pure white text on black");
+        assert_eq!(t["scheme"], "auto", "follows the device");
+        for (k, want) in [("texture", "aurora"), ("bright", "aurora"), ("glass", "frosted"), ("motion", "off"), ("rim", "slow"), ("icons", "pixel"), ("headface", "clean")] {
+            assert_eq!(t["tokens"][k], want, "{k}");
+        }
+    }
+
+    #[test]
+    fn the_look_options_are_checked_and_old_presets_do_not_need_them() {
+        let ok = validate_overrides(&json!({"texture": "voxels", "bright": "ember", "glass": "liquid", "motion": "lively", "rim": "off", "icons": "line", "headface": "pixel"})).unwrap();
+        assert_eq!(ok.len(), 7);
+        for bad in [json!({"texture": "lava"}), json!({"bright": "pink"}), json!({"glass": "wet"}), json!({"motion": "wild"}), json!({"rim": "fast"}), json!({"icons": "emoji"}), json!({"headface": "comic"}), json!({"dark:motion": "off"})] {
+            assert!(validate_overrides(&bad).is_err(), "{bad}");
+        }
+        let all: Vec<Value> = serde_json::from_str(include_str!("../presets.json")).unwrap();
+        let mut old = all[0]["theme"].clone();
+        for k in ["bright", "glass", "motion", "rim", "icons", "headface"] {
+            assert!(old["tokens"].get(k).is_none() || old["tokens"].as_object_mut().unwrap().remove(k).is_some());
+        }
+        validate_preset(&old).unwrap();
     }
 
     #[test]

@@ -50,10 +50,18 @@ export const lch2hex = (L: number, C: number, H: number): string => {
 export const FONTS: Record<string, string> = {
   // `ui` is the interface font of the language, which the Face's font engine registers as --font-ui (ADR 0090)
   ui: 'var(--font-ui,system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif)', system: 'system-ui,-apple-system,"Segoe UI Variable","Segoe UI",Roboto,"Noto Sans",sans-serif', dm: '"DM Sans",system-ui,sans-serif', manrope: "Manrope,system-ui,sans-serif",
-  grotesk: '"Space Grotesk",system-ui,sans-serif', plex: '"IBM Plex Sans",system-ui,sans-serif', mono: '"IBM Plex Mono",ui-monospace,monospace', serif: "Fraunces,Georgia,serif", round: "Nunito,ui-rounded,system-ui,sans-serif",
+  pixel: '"Pixelify Sans",system-ui,sans-serif', grotesk: '"Space Grotesk",system-ui,sans-serif', plex: '"IBM Plex Sans",system-ui,sans-serif', mono: '"IBM Plex Mono",ui-monospace,monospace', serif: "Fraunces,Georgia,serif", round: "Nunito,ui-rounded,system-ui,sans-serif",
 };
 /** The Arabic faces of a right-to-left page. A product that ships its own Arabic font sets `--font-ar` (a family name) and it goes first. */
 const ARABIC = 'var(--font-ar,"Noto Sans Arabic"),"Noto Naskh Arabic",Tahoma';
+/** The bright colours of a look: five colours per set, each set deeper in the light scheme so it holds on white (ADR 0201). */
+const BRIGHT: Record<string, [string[], string[]]> = {
+  arcade: [["#35e0ff", "#b8ff3c", "#ff4fd8", "#ffb627", "#9d7bff"], ["#0aa5d6", "#62b800", "#e62fb4", "#f09a05", "#7c5cf0"]],
+  aurora: [["#5ef2c0", "#7fd4ff", "#b69cff", "#a8ffd9", "#6d8bff"], ["#0cba88", "#2b9fe0", "#8a63f0", "#14b07e", "#4a67f0"]],
+  ember: [["#ff8a3d", "#ffd166", "#ff4d5e", "#ffb000", "#ff7ab0"], ["#f26a0f", "#e0a000", "#e5303f", "#f08c00", "#e8478c"]],
+  lime: [Array(5).fill("#c8ff2e"), Array(5).fill("#5aa800")],
+};
+export const brights = (name: string, dark: boolean): string[] => (BRIGHT[name] || BRIGHT.arcade)[dark ? 0 : 1];
 export const SIG = ["orbit", "glyph", "ids", "crop", "ruler", "keys", "prompt", "r_tier", "r_rail", "r_due", "r_mono", "r_hier", "r_harmony", "r_fill", "r_hover", "r_tint", "r_icons", "r_tabs"];
 
 /** The scheme in use: the person's choice, or the device's. */
@@ -115,7 +123,8 @@ export function tokens(T: Resolved, preset: Preset): Record<string, string> {
     "--float-bg": floatBg(pal.surface, dark),
     "--shadow-float": mat === "brutal" ? sh.e2 : `0 1px 2px rgba(${dark ? "0,0,0" : pal.sh},${dark ? .3 : .06}),0 6px 16px -4px rgba(${dark ? "0,0,0" : pal.sh},${dark ? .5 : .16})`, "--shadow-btn": sh.eb, "--blur": blur + "px",
     "--gap": g("gap") + "px", "--frame": g("frame") + "px", "--d": String(density), "--fs": g("fs") + "px",
-    "--font": ff(g("font")), "--head": ff(g("head")), "--hw": String(g("hw")), "--hls": P.hls, "--ls": P.ls, "--tt": g("tt"),
+    "--font": ff(g("font")), "--head": ff(g("headface") === "pixel" ? "pixel" : g("head")), "--hw": String(g("hw")), "--hls": P.hls, "--ls": P.ls, "--tt": g("tt"),
+    ...Object.fromEntries(brights(g("bright") || "arcade", dark).map((c, i) => ["--c" + (i + 1), c])),
     "--bg-image": tex === "dots" ? `radial-gradient(${ln} 1.2px,transparent 1.4px)` : tex === "grid" ? `linear-gradient(${ln} 1px,transparent 1px),linear-gradient(90deg,${ln} 1px,transparent 1px)` : "none",
     "--bg-size": tex === "dots" ? "16px 16px" : tex === "grid" ? "24px 24px" : "auto",
   };
@@ -141,6 +150,7 @@ export function backdrop(T: Resolved, _preset: Preset): void {
   (gr as SVGSVGElement).style.opacity = T.dark ? ".07" : ".09"; (gr as SVGSVGElement).style.mixBlendMode = T.dark ? "screen" : "multiply";
 }
 
+import { startBackdrop, speedOf, type Field, type Running } from "./backdrop-canvas";
 const root = document.documentElement;
 let applied: string[] = [];
 export function apply(preset: Preset, ov: Overrides | undefined, schemePref: string | undefined, rtl: boolean): Resolved {
@@ -150,8 +160,34 @@ export function apply(preset: Preset, ov: Overrides | undefined, schemePref: str
   for (const k of applied) root.classList.remove(k);
   applied = SIG.filter((k) => T.sig[k]).map((k) => "sig-" + k); for (const k of applied) root.classList.add(k);
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (!meta) { meta = document.createElement("meta"); meta.name = "theme-color"; document.head.append(meta); } meta.content = T.pal.bg;
+  const look = { bright: "arcade", glass: "quiet", motion: "off", rim: "off", icons: "line", headface: "clean" };
+  for (const k in look) root.dataset[k] = T.g(k) || look[k as keyof typeof look];
+  // less movement when the device asks for it; the border sweep is a light, not travel, so the person's own choice for it stays
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) root.dataset.motion = "off";
   backdrop(T, preset);
+  field(T);
+  followPointer(root.dataset.motion !== "off");
   return T;
+}
+
+let following = false;
+const point = (e: PointerEvent) => { root.style.setProperty("--px", e.clientX + "px"); root.style.setProperty("--py", e.clientY + "px"); };
+/** The specular light of glass (--px, --py) follows the pointer, but only while the look is allowed to move. */
+function followPointer(on: boolean): void {
+  if (on === following) return;
+  following = on;
+  if (on) window.addEventListener("pointermove", point, { passive: true }); else window.removeEventListener("pointermove", point);
+}
+
+let running: Running | null = null;
+/** The canvas backdrops (voxels, dust, aurora) live on one canvas that is put in and taken out as the texture changes. */
+function field(T: Resolved): void {
+  const tex = T.g("texture"), on = tex === "voxels" || tex === "dust" || tex === "aurora";
+  let c = document.getElementById("backdrop-canvas") as HTMLCanvasElement | null;
+  if (!on) { running?.stop(); running = null; c?.remove(); return; }
+  const scene = { kind: tex as Field, pal: brights(T.g("bright") || "arcade", T.dark), light: !T.dark, speed: speedOf(root.dataset.motion || "off") };
+  if (!c) { c = document.createElement("canvas"); c.id = "backdrop-canvas"; c.setAttribute("aria-hidden", "true"); document.body.prepend(c); }
+  if (running) running.update(scene); else running = startBackdrop(c, scene);
 }
 
 /** A floating surface's background: one step lighter than the surface in the dark, nearer white in the light; a white surface gets a faint grey so the two still differ. */

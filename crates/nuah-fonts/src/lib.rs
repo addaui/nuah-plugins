@@ -284,6 +284,15 @@ mod tests {
     }
 
     #[test]
+    fn a_pixel_face_is_there_for_looks_that_draw_headings_in_pixels() {
+        let c = catalogue();
+        let f = c["families"].as_array().unwrap().iter().find(|f| f["id"] == "pixelify-sans").expect("Pixelify Sans, the heading face of the Ventablack look (ADR 0201)");
+        assert_eq!(f["category"], "display");
+        assert_eq!(f["licence"]["spdx"], "OFL-1.1");
+        assert!(f["faces"].as_array().unwrap().iter().all(|x| x["url"].as_str().unwrap().starts_with("https://cdn.jsdelivr.net/fontsource/")));
+    }
+
+    #[test]
     fn satoshi_is_its_own_plugin_and_never_bundled() {
         let sets = font_sets();
         assert_eq!(sets.len(), 2);
