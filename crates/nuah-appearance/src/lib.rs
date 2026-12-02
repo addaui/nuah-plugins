@@ -288,6 +288,7 @@ impl Plugin for Appearance {
             "id": "@nuah/appearance", "version": "0.1.0", "name": "Appearance", "namespaces": ["appearance"],
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
             "requires": {"capabilities": ["emit"]},
+            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"}}},
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/appearance.json")).expect("the schema file is JSON")},
             "events": {"appearance.changed": {}},
@@ -303,9 +304,10 @@ impl Plugin for Appearance {
     }
     fn bind(&self, b: &mut Bindings) {
         // The choices a person makes in the preferences window (when `prefs` is on): which preset, light or dark, how dense.
-        b.provide("prefs.item", |_tx, _i| {
+        b.provide("prefs.item", |tx, _i| {
+            let start = tx.settings()["default_theme"].as_str().filter(|t| !t.is_empty()).unwrap_or("shadcn").to_string();
             Ok(json!({"items": [
-                json!({"key": "theme", "group": "appearance", "type": "string", "default": "shadcn", "label": lbl("Theme", "السمة")}),
+                json!({"key": "theme", "group": "appearance", "type": "string", "default": start, "label": lbl("Theme", "السمة")}),
                 json!({"key": "scheme", "group": "appearance", "type": "choice", "default": "auto", "label": lbl("Mode", "الوضع"), "choices": choices(&[("auto", "Follow the device", "حسب الجهاز"), ("light", "Light", "فاتح"), ("dark", "Dark", "داكن")])}),
                 json!({"key": "density", "group": "appearance", "type": "choice", "default": "comfortable", "label": lbl("Density", "الكثافة"), "choices": choices(&[("comfortable", "Comfortable", "مريح"), ("compact", "Compact", "مضغوط")])}),
             ]}))

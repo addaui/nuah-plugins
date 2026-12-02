@@ -88,3 +88,13 @@ fn every_preset_is_complete_and_the_default_comes_first() {
     let ids = theme_ids();
     assert_eq!(ids.len(), all.len());
 }
+
+#[test]
+fn a_product_chooses_the_theme_a_new_person_starts_with() {
+    let mut d = dist(&["@nuah/prefs", "@nuah/appearance"], true);
+    d.profile.settings.insert("@nuah/appearance".into(), json!({"default_theme": "ventablack"}));
+    let core = Core::start(&d).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert_eq!(core.call_as(&me(), "prefs.get", json!({}), None).unwrap().output["theme"], "ventablack");
+    let set = core.call_as(&me(), "prefs.set", json!({"theme": "terminal"}), None).unwrap().output;
+    assert_eq!(set["theme"], "terminal", "a person's own choice wins");
+}
