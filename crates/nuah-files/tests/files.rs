@@ -74,7 +74,7 @@ fn a_file_comes_back_as_it_was_put() {
 fn the_type_comes_from_the_bytes_and_pictures_are_never_taken_on_trust() {
     let c = core();
     let sam = who("sam");
-    let cases: [(&str, Option<&str>, &[u8], &str, &str); 12] = [
+    let cases: [(&str, Option<&str>, &[u8], &str, &str); 15] = [
         ("a.jpg", Some("image/jpeg"), PNG, "image/png", "image"),
         ("a.png", Some("image/png"), b"<script>", "application/octet-stream", "other"),
         ("a.pdf", None, b"%PDF-1.7 x", "application/pdf", "document"),
@@ -82,6 +82,10 @@ fn the_type_comes_from_the_bytes_and_pictures_are_never_taken_on_trust() {
         ("d.json", None, b"{}", "application/json", "data"),
         ("s.svg", Some("image/svg+xml"), b"<svg/>", "text/plain", "document"),
         ("v.webm", Some("audio/webm"), &[0x1A, 0x45, 0xDF, 0xA3, 0], "audio/webm", "audio"),
+        // a video is known by its container, whatever it is called; one that only says so is not believed
+        ("loop.webm", Some("video/webm"), &[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42], "video/webm", "other"),
+        ("clip.mp4", None, &[0, 0, 0, 0x20, b'f', b't', b'y', b'p', b'i', b's', b'o', b'm', 0, 0, 2, 0], "video/mp4", "other"),
+        ("fake.mp4", Some("video/mp4"), &[1, 2, 3, 0xff], "application/octet-stream", "other"),
         ("r.xlsx", None, b"PK\x03\x04\x00\x00", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "data"),
         ("b.bin", None, &[0, 1, 2, 0xff], "application/octet-stream", "other"),
         // text in an older encoding is still text; a declared kind of text wins over an ending it does not decide
@@ -200,4 +204,36 @@ fn an_upload_never_finished_is_removed_after_a_day() {
     call(&c, &sam, "files.start", json!({"name": "new.txt"})).unwrap();
     assert!(call(&c, &sam, "files.finish", json!({"id": old})).is_err());
     assert_eq!(call(&c, &sam, "files.usage", json!({})).unwrap()["bytes"], 0);
+}
+
+#[test]
+fn an_administrator_sets_each_persons_room_or_no_limit_and_has_none_by_default() {
+    let c = core_with(json!({"max_total_mb": 1}));
+    let (sam, kim, boss) = (who("sam"), who("kim"), Identity::new("boss", "boss", &["admin"]));
+    let mb = vec![b'a'; 1 << 20];
+    // an administrator has no limit of their own
+    put(&c, &boss, "a", &mb);
+    put(&c, &boss, "b", &mb);
+    assert!(call(&c, &boss, "files.usage", json!({})).unwrap()["limit"].is_null());
+    // a member has the default, and may not set limits
+    put(&c, &sam, "a", &mb);
+    assert_eq!(reason(&c, &sam, "files.put", json!({"name": "b", "data": b64(b"x")})), "files.full");
+    assert!(call(&c, &sam, "files.limits.set", json!({"subject": "sam", "unlimited": true})).is_err());
+    // more room for sam, no limit for kim
+    call(&c, &boss, "files.limits.set", json!({"subject": "sam", "mb": 3})).unwrap();
+    put(&c, &sam, "b", &mb);
+    assert_eq!(call(&c, &sam, "files.usage", json!({})).unwrap()["limit"].as_u64(), Some(3 << 20));
+    call(&c, &boss, "files.limits.set", json!({"subject": "kim", "unlimited": true})).unwrap();
+    put(&c, &kim, "a", &mb);
+    put(&c, &kim, "b", &mb);
+    let list = call(&c, &boss, "files.limits.list", json!({})).unwrap();
+    assert_eq!(list["default_mb"], 1);
+    assert_eq!(list["limits"].as_array().unwrap().len(), 2);
+    assert_eq!(reason(&c, &boss, "files.limits.set", json!({"subject": "kim", "unlimited": true, "mb": 2})), "files.limit_both");
+    // cleared back to the default
+    call(&c, &boss, "files.limits.set", json!({"subject": "sam"})).unwrap();
+    assert_eq!(reason(&c, &sam, "files.put", json!({"name": "c", "data": b64(b"x")})), "files.full");
+    // an administrator can be given a limit too
+    call(&c, &boss, "files.limits.set", json!({"subject": "boss", "mb": 2})).unwrap();
+    assert_eq!(reason(&c, &boss, "files.put", json!({"name": "c", "data": b64(b"x")})), "files.full");
 }

@@ -16,6 +16,9 @@ pub const RUNS: &str = "runs.runs";
 pub const EVENTS: &str = "runs.events";
 /// How many runs may work at once in one process; one more is refused until another ends.
 const MAX_ACTIVE: usize = 64;
+/// A run that has sent no event for this long cannot still be working: a streamed model answer may take ten minutes, and a
+/// device call gives up after fifteen. Read as interrupted, and stored so.
+const IDLE_MS: i64 = 30 * 60 * 1000;
 
 fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).expect("a valid manifest")
@@ -36,12 +39,41 @@ fn shown(d: &Doc) -> Value {
     let b = &d.body;
     let status = if b["status"] == "running" && b["boot"] != boot_id() { json!("interrupted") } else { b["status"].clone() };
     let mut v = json!({"id": d.id, "ref": b["ref"], "kind": b["kind"], "executor": b["executor"], "status": status, "started": b["started"], "meta": b.get("meta").cloned().unwrap_or(json!({}))});
-    for k in ["finished", "error", "reason", "code", "usage", "cost"] {
+    for k in ["finished", "error", "reason", "code", "usage", "cost", "cost_source", "currency"] {
         if let Some(x) = b.get(k).filter(|x| !x.is_null()) {
             v[k] = x.clone();
         }
     }
     v
+}
+
+/// When a run last said anything: its newest event, or its start when its log is empty.
+fn last_said(tx: &Tx, run: &str, started: Option<i64>) -> Option<i64> {
+    tx.query(EVENTS, &Query::new().eq("run", run).desc("at").limit(1)).ok()?.items.first().and_then(|d| d.body["at"].as_i64()).or(started)
+}
+
+/// A run that cannot still be working ends in the stored record: its process is gone, or it has sent no event for `IDLE_MS`.
+/// Its log and what it used stay. Read before answering about a run, so a crash or a lost device does not leave a record running
+/// for ever.
+fn settle(tx: &mut Tx, mut d: Doc) -> Result<Doc> {
+    if d.body["status"] != "running" {
+        return Ok(d);
+    }
+    let run = d.id.clone();
+    let started = d.body["started"].as_i64();
+    let idle = last_said(tx, &run, started).is_none_or(|at| tx.now().saturating_sub(at) > IDLE_MS);
+    let gone = d.body["boot"] != boot_id();
+    if !gone && !idle {
+        return Ok(d);
+    }
+    let why = if gone { "the server restarted while it was running" } else { "it sent no steps for 30 minutes" };
+    d.body["status"] = json!("interrupted");
+    d.body["finished"] = json!(tx.now());
+    d.body["reason"] = json!(why);
+    let rf = text(&d.body, "ref").to_string();
+    tx.put(RUNS, &run, d.body.clone(), Expect::Any)?;
+    record(tx, &run, &rf, "run.interrupted", json!({"why": why}))?;
+    Ok(d)
 }
 
 /// Add an entry to a run's log and tell the person's open screens.
@@ -77,7 +109,7 @@ impl Launcher {
                 match r {
                     Ok(out) => {
                         fin["status"] = json!("done");
-                        for k in ["usage", "cost"] {
+                        for k in ["usage", "cost", "cost_source", "currency"] {
                             if let Some(v) = out.output.get(k).filter(|v| !v.is_null()) {
                                 fin[k] = v.clone();
                             }
@@ -154,7 +186,8 @@ impl Plugin for Runs {
                 "runs.record": id("Add a step to a run's log", json!({"run": {"type": "string"}, "kind": {"type": "string"}, "data": {"type": "object"}}), &["run", "kind"]),
                 "runs.delta": id("A piece of output as it is written: shown live, never stored; answers whether the run is still wanted", json!({"run": {"type": "string"}, "text": {"type": "string"}}), &["run", "text"]),
                 "runs.cancel": id("Stop a run that is still going", json!({"run": {"type": "string"}}), &["run"]),
-                "runs.finish": id("End a run as done or failed", json!({"run": {"type": "string"}, "status": {"type": "string"}, "error": {"type": "string"}, "reason": {"type": "string"}, "code": {"type": "integer"}, "usage": {"type": "object"}, "cost": {"type": "number"}}), &["run", "status"])
+                "runs.finish": id("End a run as done or failed", json!({"run": {"type": "string"}, "status": {"type": "string"}, "error": {"type": "string"}, "reason": {"type": "string"}, "code": {"type": "integer"}, "usage": {"type": "object"}, "cost": {"type": "number"}, "cost_source": {"type": "string"}, "currency": {"type": "string"}}), &["run", "status"]),
+                "runs.settle": id("End the runs of yours that cannot still be working: a process that is gone, or no step for 30 minutes (the instance's clock calls it at startup and every half minute)", json!({}), &[])
             }
         }))
     }
@@ -262,6 +295,16 @@ impl Plugin for Runs {
             let page = tx.query(EVENTS, &Query::new().eq("run", text(&i, "run")).asc("seq").limit(5000))?;
             Ok(json!({"events": page.items.iter().map(|d| json!({"seq": d.body["seq"], "kind": d.body["kind"], "at": d.body["at"], "data": d.body["data"]})).collect::<Vec<_>>()}))
         });
+        b.op("runs.settle", |tx, _| {
+            let page = tx.query(RUNS, &Query::new().eq("status", "running").limit(500))?;
+            let mut ended = 0;
+            for d in page.items {
+                if settle(tx, d)?.body["status"] == "interrupted" {
+                    ended += 1;
+                }
+            }
+            Ok(json!({"ended": ended}))
+        });
         b.op("runs.record", |tx, i| {
             let r = tx.get(RUNS, text(&i, "run"))?.ok_or_else(|| Error::not_found("run"))?;
             let seq = record(tx, text(&i, "run"), text(&r.body, "ref"), text(&i, "kind"), i.get("data").cloned().unwrap_or(json!({})))?;
@@ -289,8 +332,14 @@ impl Plugin for Runs {
         b.op("runs.finish", |tx, i| {
             let run = text(&i, "run");
             let mut r = tx.get(RUNS, run)?.ok_or_else(|| Error::not_found("run"))?;
-            // a run the person stopped stays stopped
+            // a run the person stopped stays stopped, but what it used before the stop is still what was spent
             if r.body["status"] == "cancelled" {
+                for k in ["usage", "cost", "cost_source", "currency"] {
+                    if let Some(v) = i.get(k).filter(|v| !v.is_null()) {
+                        r.body[k] = v.clone();
+                    }
+                }
+                tx.put(RUNS, run, r.body, Expect::Any)?;
                 return Ok(json!({}));
             }
             let status = text(&i, "status");
@@ -299,7 +348,7 @@ impl Plugin for Runs {
             }
             r.body["status"] = json!(status);
             r.body["finished"] = json!(tx.now());
-            for k in ["error", "reason", "code", "usage", "cost"] {
+            for k in ["error", "reason", "code", "usage", "cost", "cost_source", "currency"] {
                 if let Some(v) = i.get(k).filter(|v| !v.is_null()) {
                     r.body[k] = v.clone();
                 }

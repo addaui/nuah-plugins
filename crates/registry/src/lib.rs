@@ -23,6 +23,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-metric-prometheus", Arc::new(nuah_metric_prometheus::MetricPrometheus)),
         ("nuah-files", Arc::new(nuah_files::Files)),
         ("nuah-files", Arc::new(nuah_files::FilesDb)),
+        ("nuah-tasks", Arc::new(nuah_tasks::Tasks)),
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));

@@ -3,7 +3,9 @@
   "plugins": [
     {
       "crate": "nuah-appearance",
-      "defines": [],
+      "defines": [
+        "appearance.items"
+      ],
       "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
       "fills": null,
       "id": "@nuah/appearance",
@@ -26,11 +28,25 @@
         "capabilities": [
           "emit"
         ],
-        "extension_points": [],
+        "extension_points": [
+          "appearance.items@^1"
+        ],
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "default_theme": {
+            "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)",
+            "title": "Theme for a new person",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.1.0"
     },
     {
@@ -442,6 +458,8 @@
         "files.find",
         "files.finish",
         "files.info",
+        "files.limits.list",
+        "files.limits.set",
         "files.list",
         "files.put",
         "files.read",
@@ -480,7 +498,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-files",
@@ -781,6 +799,7 @@
         "runs.remove",
         "runs.reopen",
         "runs.resume",
+        "runs.settle",
         "runs.start",
         "runs.status"
       ],
@@ -797,6 +816,56 @@
       },
       "settings_schema": null,
       "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-tasks",
+      "defines": [
+        "tasks.project"
+      ],
+      "description": "Tasks of a project: columns, order, subtasks, labels, notes and a Today view, shown however the product likes",
+      "fills": null,
+      "id": "@nuah/tasks",
+      "kind": "plugin",
+      "name": "Tasks",
+      "operations": [
+        "tasks.columns_free",
+        "tasks.create",
+        "tasks.focus",
+        "tasks.get",
+        "tasks.labels.create",
+        "tasks.labels.list",
+        "tasks.labels.remove",
+        "tasks.list",
+        "tasks.member_left",
+        "tasks.move",
+        "tasks.my",
+        "tasks.note",
+        "tasks.notes",
+        "tasks.project_gone",
+        "tasks.query",
+        "tasks.remove",
+        "tasks.stats",
+        "tasks.update"
+      ],
+      "provides": [
+        {
+          "extension_point": "prefs.item",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [
+          "tasks.project@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-appearance",
@@ -869,6 +938,27 @@
       "id": "@nuah/theme-elite-ledger",
       "kind": "theme",
       "name": "Elite Ledger",
+      "operations": [],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [
+          "@nuah/appearance"
+        ],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.3.0"
+    },
+    {
+      "crate": "nuah-appearance",
+      "defines": [],
+      "description": "Frosted glass in four heights over drifting colour, a dark panel behind the work, line icons and small corners; flush bars. Light by day",
+      "fills": null,
+      "id": "@nuah/theme-glass",
+      "kind": "theme",
+      "name": "Glass",
       "operations": [],
       "provides": [],
       "requires": {
@@ -1016,6 +1106,27 @@
       "id": "@nuah/theme-terminal",
       "kind": "theme",
       "name": "Terminal",
+      "operations": [],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [
+          "@nuah/appearance"
+        ],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.3.0"
+    },
+    {
+      "crate": "nuah-appearance",
+      "defines": [],
+      "description": "AMOLED black with frosted glass, bright colours and a pixel aurora; Marble white by day",
+      "fills": null,
+      "id": "@nuah/theme-ventablack",
+      "kind": "theme",
+      "name": "Ventablack",
       "operations": [],
       "provides": [],
       "requires": {

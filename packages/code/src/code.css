@@ -1,0 +1,54 @@
+/* The look of a block of code (ADR 0203). Colours come from custom properties that applyCodeOptions sets on the page; nothing
+   here needs an inline style, so the security policy holds. */
+
+.nuah-code {
+  --ck: var(--ck-d); --cs: var(--cs-d); --cn: var(--cn-d); --cc: var(--cc-d); --cf: var(--cf-d); --ct: var(--ct-d); --cv: var(--cv-d); --cm: var(--cm-d);
+  tab-size: var(--code-tab, 4);
+  font-size: var(--code-fs, 13px);
+}
+html[data-scheme="light"] .nuah-code { --ck: var(--ck-l); --cs: var(--cs-l); --cn: var(--cn-l); --cc: var(--cc-l); --cf: var(--cf-l); --ct: var(--ct-l); --cv: var(--cv-l); --cm: var(--cm-l); }
+
+.nuah-code-scroll { overflow: auto; max-height: calc(var(--code-max, 24) * 1.5rem + 1.5rem); overscroll-behavior-x: contain; overscroll-behavior-y: auto; scrollbar-width: thin; }
+.nuah-code-fill .nuah-code-scroll { max-height: none; }
+/* the stage the tab's code slides on, and whose height changes when the tab does (the sliding code must not show outside the box) */
+.nuah-code-stage { position: relative; overflow: hidden; }
+.nuah-code-fill { border: 0; border-radius: 0; background: transparent; }
+.nuah-code-pre { margin: 0; padding: .75rem 0; font-family: var(--font-mono, ui-monospace, monospace); line-height: 1.5rem; counter-reset: ln; color: var(--cm); width: max-content; min-width: 100%; }
+html[data-code-wrap="on"] .nuah-code-pre { width: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.nuah-line { display: block; min-height: 1.5rem; padding-inline: .75rem; border-inline-start: 2px solid transparent; }
+html[data-code-numbers="on"] .nuah-line { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: .9rem; counter-increment: ln; }
+html[data-code-numbers="on"] .nuah-line::before { content: counter(ln); min-width: 2ch; text-align: end; color: var(--cc); user-select: none; -webkit-user-select: none; opacity: .85; }
+.nuah-line[data-mark] { background: color-mix(in oklch, var(--primary, #4af) 14%, transparent); border-inline-start-color: var(--primary, #4af); }
+.nuah-line[data-diff="add"] { background: oklch(0.72 0.17 150 / .16); border-inline-start-color: oklch(0.72 0.17 150); }
+.nuah-line[data-diff="del"] { background: oklch(0.66 0.2 25 / .16); border-inline-start-color: oklch(0.66 0.2 25); }
+
+.tok-k { color: var(--ck); } .tok-s { color: var(--cs); } .tok-n { color: var(--cn); } .tok-c { color: var(--cc); font-style: italic; }
+.tok-f { color: var(--cf); } .tok-t { color: var(--ct); } .tok-v { color: var(--cv); } .tok-m { color: var(--cm); }
+
+/* the language of a tab: its logo, or in the pixel look a square badge of letters */
+.nuah-logo { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; }
+.nuah-logo svg { width: 14px; height: 14px; }
+.nuah-badge { display: none; place-items: center; min-width: 16px; height: 16px; padding-inline: 2px; border: 1px solid currentColor; font: 700 8px/1 var(--font-pixel, ui-monospace, monospace); letter-spacing: 0; flex: none; }
+html[data-icons="pixel"] .nuah-badge, .nuah-badge[data-only] { display: inline-grid; }
+html[data-icons="pixel"] .nuah-logo { display: none; }
+html[data-icons="pixel"] .nuah-badge { font-family: "Pixelify Sans", ui-monospace, monospace; }
+
+/* a block that is still being written */
+.nuah-writing { position: relative; display: inline-flex; align-items: center; gap: .4rem; color: var(--muted-foreground); }
+.nuah-writing::after { content: ""; width: 3rem; height: 2px; background: linear-gradient(90deg, transparent, var(--primary, #4af), transparent); background-size: 200% 100%; animation: nuah-writing 1.2s linear infinite; }
+@keyframes nuah-writing { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .nuah-writing::after { animation: none; background: var(--primary, #4af); } }
+
+/* a block that was checked: the badge on its tab, and the lines with a problem */
+.nuah-check { display: inline-flex; align-items: center; gap: .25rem; font-size: 11px; font-weight: 500; }
+.nuah-check svg { width: 12px; height: 12px; }
+.nuah-check[data-state="ok"] { color: oklch(0.44 0.12 150); }
+.nuah-check[data-state="bad"] { color: oklch(0.5 0.2 27); }
+html:not([data-scheme="light"]) .nuah-check[data-state="ok"] { color: oklch(0.8 0.17 150); }
+html:not([data-scheme="light"]) .nuah-check[data-state="bad"] { color: oklch(0.78 0.16 27); }
+.nuah-line[data-problem] { background: oklch(0.66 0.2 27 / .16); border-inline-start-color: oklch(0.66 0.2 27); text-decoration: underline wavy oklch(0.66 0.2 27) 1px; text-underline-offset: 4px; }
+
+/* the tab strip scrolls sideways without drawing a bar (it would sit on the tabs on a phone) */
+.nuah-tabs { scrollbar-width: none; }
+.nuah-tabs::-webkit-scrollbar { display: none; }

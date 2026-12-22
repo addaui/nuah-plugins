@@ -26,6 +26,8 @@ enum Kind {
     Choice(&'static [&'static str]),
     Color,
     Bool,
+    /// An identifier: letters, digits, `-` and `_`, at most this long (the id of a file a person uploaded).
+    Id(usize),
 }
 
 struct Tok {
@@ -42,18 +44,26 @@ struct Tok {
 
 const MATERIALS: &[&str] = &["flat", "hairline", "clay", "glass", "elite", "brutal", "terminal"];
 const FONTS: &[&str] = &["ui", "system", "dm", "manrope", "grotesk", "plex", "mono", "serif", "round"];
-const TEXTURES: &[&str] = &["none", "grain", "dots", "grid", "orbit", "voxels", "dust", "aurora"];
+/// The backdrops of a look. `voxels`, `dust` and `aurora` are drawn on a canvas in pixels (ADR 0201); `mesh` (soft clouds of the look's colours),
+/// `waves`, `stars`, `rain` and `bubbles` are drawn on the same canvas; `media` is a picture, a GIF or a video the person uploaded.
+const TEXTURES: &[&str] = &["none", "grain", "dots", "grid", "orbit", "voxels", "dust", "aurora", "mesh", "waves", "stars", "rain", "bubbles", "stripes", "crosshatch", "media"];
 /// The five bright colours of a look (ADR 0201), drawn deeper in the light scheme.
 const BRIGHTS: &[&str] = &["arcade", "aurora", "ember", "lime"];
-const GLASSES: &[&str] = &["quiet", "frosted", "liquid"];
+/// `levels` is frosted glass in four heights (Nuah Harness ADR 0210): the theme's blur and opacity set the second level, the rest follow from them.
+const GLASSES: &[&str] = &["quiet", "frosted", "liquid", "levels"];
 const MOTIONS: &[&str] = &["off", "calm", "lively"];
-const RIMS: &[&str] = &["off", "slow", "lively"];
+/// `lit` is the border light drawn still, without the sweep.
+const RIMS: &[&str] = &["off", "slow", "lively", "lit"];
+/// How the person's own messages look: quiet (plain: how they always looked, so it is the first and what a theme that names none has), glass (frosted,
+/// a level up), solid (the accent) or edge (no bubble, a line on the side).
+const BUBBLES: &[&str] = &["quiet", "glass", "solid", "edge"];
 const ICON_SETS: &[&str] = &["line", "pixel"];
 const HEADFACES: &[&str] = &["clean", "pixel"];
 const CASES: &[&str] = &["none", "uppercase"];
 /// How the product's regions sit: `panels` are separate floating panels; `workspace` is one raised surface over a recessed plane that the
 /// sidebar and header belong to (no floating cards); `flush` regions touch each other and the window edges, divided by hairlines (shadcn's own sidebar).
-const LAYOUTS: &[&str] = &["panels", "workspace", "flush"];
+/// `minimal` keeps product navigation available on demand. Each product draws its own navigation.
+const LAYOUTS: &[&str] = &["panels", "workspace", "flush", "minimal"];
 
 pub const COLOUR_KEYS: [&str; 11] = ["bg", "side", "surface", "sunk", "text", "muted", "line", "primary", "accent", "warn", "ok"];
 pub const SIG_KEYS: [&str; 18] = [
@@ -78,7 +88,7 @@ fn tokens() -> Vec<Tok> {
         v.push(t);
     }
     v.push(tok("material", "shape", Kind::Choice(MATERIALS), "Material", "الخامة"));
-    v.push(tok("layout", "shape", Kind::Choice(LAYOUTS), "Layout (separate panels, one raised workspace, or flush regions with hairlines)", "التخطيط (لوحات منفصلة أو مساحة عمل مرتفعة أو مناطق متلاصقة بخطوط رفيعة)"));
+    v.push(tok("layout", "shape", Kind::Choice(LAYOUTS), "Navigation layout", "تخطيط التنقل"));
     v.push(tok("r", "shape", Kind::Num(0.0, 40.0), "Surface radius", "تدوير الأسطح"));
     v.push(tok("rcard", "shape", Kind::NumAuto(0.0, 40.0), "Card radius", "تدوير البطاقات"));
     v.push(tok("rbtn", "shape", Kind::Num(0.0, 40.0), "Control radius (40 = pill)", "تدوير الأزرار (40 = حبة)"));
@@ -90,12 +100,20 @@ fn tokens() -> Vec<Tok> {
     v.push(tok("dpct", "space", Kind::Num(70.0, 130.0), "Density (%)", "الكثافة (٪)"));
     v.push(tok("gap", "space", Kind::Num(0.0, 28.0), "Section gap", "المسافة بين الأقسام"));
     v.push(tok("frame", "space", Kind::Num(0.0, 32.0), "Frame", "الهامش الخارجي"));
-    v.push(tok("fs", "space", Kind::Num(12.0, 17.0), "Text size", "حجم النص"));
+    v.push(tok("fs", "space", Kind::Num(12.0, 20.0), "Text size", "حجم النص"));
     v.push(tok("font", "type", Kind::Choice(FONTS), "Body font", "خط النص"));
     v.push(tok("head", "type", Kind::Choice(FONTS), "Heading font", "خط العناوين"));
     v.push(tok("hw", "type", Kind::Num(400.0, 800.0), "Heading weight", "وزن العناوين"));
     v.push(tok("tt", "type", Kind::Choice(CASES), "Label case", "حالة التسميات"));
     v.push(tok("texture", "texture", Kind::Choice(TEXTURES), "Backdrop", "الخلفية الزخرفية"));
+    // how strong a backdrop is, and the picture of the `media` backdrop: a preset may leave both out
+    let mut strength = tok("backdrop_strength", "texture", Kind::Num(10.0, 100.0), "Backdrop strength", "قوة الخلفية");
+    strength.optional = true;
+    strength.basic = true;
+    v.push(strength);
+    let mut media = tok("backdrop_media", "texture", Kind::Id(64), "Own backdrop (an uploaded picture, GIF or video)", "خلفية خاصة (صورة أو GIF أو فيديو مرفوع)");
+    media.optional = true;
+    v.push(media);
     for (k, en, ar, list) in [
         ("bright", "Bright colours", "الألوان الزاهية", BRIGHTS), ("glass", "Glass", "الزجاج", GLASSES), ("motion", "Movement", "الحركة", MOTIONS),
         ("rim", "Light sweeping round glass borders", "ضوء يدور حول حواف الزجاج", RIMS), ("icons", "Icons", "الأيقونات", ICON_SETS), ("headface", "Headings", "العناوين", HEADFACES),
@@ -105,6 +123,22 @@ fn tokens() -> Vec<Tok> {
         t.basic = true;
         v.push(t);
     }
+    // the dark panel behind the workspace and the look of the person's messages (ADR 0210): a theme may leave all three out, and a product that has no use for one ignores it
+    for (k, en, ar) in [("panel", "Dark panel behind the workspace (0 = off)", "لوحة داكنة خلف مساحة العمل (٠ = بلا)"), ("panel_dots", "Dots on the dark panel", "نقاط على اللوحة الداكنة")] {
+        let mut t = tok(k, "look", Kind::Num(0.0, 100.0), en, ar);
+        t.optional = true;
+        t.basic = true;
+        v.push(t);
+    }
+    let mut bubble = tok("bubble", "look", Kind::Choice(BUBBLES), "Your messages", "رسائلك");
+    bubble.optional = true;
+    bubble.basic = true;
+    v.push(bubble);
+    // glass has a fine grain by default; a person may switch it off (ADR 0211)
+    let mut grain = tok("grain", "look", Kind::Bool, "Grain on glass", "حبيبات على الزجاج");
+    grain.optional = true;
+    grain.basic = true;
+    v.push(grain);
     for (k, en, ar) in [
         ("orbit", "Orbit ring: subtask progress on avatars", "حلقة المدار: تقدم المهام الفرعية"), ("glyph", "Shape glyphs for status and priority", "رموز الحالة والأولوية"),
         ("ids", "Mono IDs like MDR-012", "معرّفات أحادية المسافة"), ("crop", "Crop marks on the selected card", "علامات القص على البطاقة المحددة"),
@@ -147,6 +181,10 @@ fn check(t: &Tok, key: &str, v: &Value) -> Result<Value> {
             Some(s) if list.contains(&s) => Ok(v.clone()),
             _ => bad(&format!("must be one of: {}", list.join(", "))),
         },
+        Kind::Id(max) => match v.as_str() {
+            Some(s) if !s.is_empty() && s.len() <= *max && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Ok(v.clone()),
+            _ => bad(&format!("must be an id of letters, digits, - and _, at most {max} long")),
+        },
         Kind::Bool => match v {
             Value::Bool(_) => Ok(v.clone()),
             Value::Number(n) if n.as_i64() == Some(0) || n.as_i64() == Some(1) => Ok(json!(n.as_i64() == Some(1))),
@@ -168,8 +206,47 @@ fn find<'a>(all: &'a [Tok], key: &str) -> Option<&'a Tok> {
     Some(t)
 }
 
+/// One value checked against an option a product supplied through the point `appearance.items` (its declaration is the same shape the list has).
+fn check_item(it: &Value, key: &str, v: &Value) -> Result<Value> {
+    let bad = |why: &str| Err(Error::invalid(key, why));
+    match it["type"].as_str() {
+        Some("color") => match v.as_str() {
+            Some(s) if is_hex(s) => Ok(json!(s.to_ascii_lowercase())),
+            _ => bad("must be a colour like #1a2b3c"),
+        },
+        Some("number") => {
+            let (lo, hi) = (it["min"].as_f64().unwrap_or(f64::MIN), it["max"].as_f64().unwrap_or(f64::MAX));
+            match v.as_f64() {
+                Some(n) if n >= lo && n <= hi => Ok(v.clone()),
+                _ => bad(&format!("must be a number from {lo} to {hi}")),
+            }
+        }
+        Some("choice") => match (v.as_str(), it["choices"].as_array()) {
+            (Some(s), Some(list)) if list.iter().any(|c| c == s) => Ok(v.clone()),
+            _ => bad("is not one of the choices"),
+        },
+        Some("bool") => match v {
+            Value::Bool(_) => Ok(v.clone()),
+            _ => bad("must be true or false"),
+        },
+        _ => bad("is not a theme token"),
+    }
+}
+
+/// The options products supplied that this plugin can check: a plain key, a known type, no name of its own already taken.
+fn usable(item: &Value) -> bool {
+    let key = item["key"].as_str().unwrap_or("");
+    !key.is_empty() && key.len() <= 40 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.') && !tokens().iter().any(|t| t.key == key)
+        && matches!(item["type"].as_str(), Some("color" | "number" | "choice" | "bool")) && item["per_scheme"] != true
+}
+
 /// Validate a person's overrides. Unknown keys are refused; a `null` value is not stored (it clears).
 pub fn validate_overrides(input: &Value) -> Result<Map<String, Value>> {
+    validate_overrides_with(input, &[])
+}
+
+/// As `validate_overrides`, with the options products supplied through the point `appearance.items`.
+pub fn validate_overrides_with(input: &Value, supplied: &[Value]) -> Result<Map<String, Value>> {
     let all = tokens();
     let obj = input.as_object().ok_or_else(|| Error::invalid("overrides", "must be an object"))?;
     let mut out = Map::new();
@@ -177,15 +254,35 @@ pub fn validate_overrides(input: &Value) -> Result<Map<String, Value>> {
         if v.is_null() {
             continue;
         }
-        let Some(t) = find(&all, k) else { return Err(Error::invalid(k, "is not a theme token")) };
-        out.insert(k.clone(), check(t, k, v)?);
+        if let Some(t) = find(&all, k) {
+            out.insert(k.clone(), check(t, k, v)?);
+        } else if let Some(it) = supplied.iter().filter(|i| usable(i)).find(|i| i["key"] == k.as_str()) {
+            out.insert(k.clone(), check_item(it, k, v)?);
+        } else {
+            return Err(Error::invalid(k, "is not a theme token"));
+        }
     }
     Ok(out)
 }
 
 /// The stored overrides that still pass; one that no longer does (the schema changed) is dropped, the rest stay.
 pub fn keep_valid(stored: &Value) -> Map<String, Value> {
-    stored.as_object().map(|o| o.iter().filter_map(|(k, v)| validate_overrides(&json!({ k: v })).ok()).flatten().collect()).unwrap_or_default()
+    keep_valid_with(stored, &[])
+}
+
+/// As `keep_valid`, with the options products supplied.
+pub fn keep_valid_with(stored: &Value, supplied: &[Value]) -> Map<String, Value> {
+    stored.as_object().map(|o| o.iter().filter_map(|(k, v)| validate_overrides_with(&json!({ k: v }), supplied).ok()).flatten().collect()).unwrap_or_default()
+}
+
+/// What the providers of the point answered: every option they declare, and every group.
+fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
+    let (mut items, mut groups) = (vec![], vec![]);
+    for a in answers.as_array().into_iter().flatten().filter(|a| a["ok"] == true) {
+        items.extend(a["output"]["items"].as_array().cloned().unwrap_or_default().into_iter().filter(usable));
+        groups.extend(a["output"]["groups"].as_array().cloned().unwrap_or_default());
+    }
+    (items, groups)
 }
 
 fn em(s: &str) -> bool {
@@ -242,9 +339,17 @@ pub fn validate_preset(theme: &Value) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn schema_items() -> Value {
+    schema_with(&[], &[])
+}
+
+/// The list a page is drawn from: this plugin's own options, but not the signature elements (they are a product's, they come through the point), and the options
+/// and groups products supplied.
+fn schema_with(extra_items: &[Value], extra_groups: &[Value]) -> Value {
     let items: Vec<Value> = tokens()
         .iter()
+        .filter(|t| t.group != "signature")
         .map(|t| {
             let mut it = json!({"key": t.key, "group": t.group, "per_scheme": t.per_scheme, "basic": t.basic, "label": {"en": t.en, "ar": t.ar}});
             match &t.kind {
@@ -264,21 +369,28 @@ fn schema_items() -> Value {
                     it["choices"] = json!(c);
                 }
                 Kind::Bool => it["type"] = json!("bool"),
+                Kind::Id(max) => {
+                    it["type"] = json!("id");
+                    it["max_length"] = json!(max);
+                }
             }
             it
         })
         .collect();
-    json!({
-        "version": "theme/1",
-        "groups": [
-            {"id": "colour", "label": {"en": "Colour", "ar": "الألوان"}}, {"id": "shape", "label": {"en": "Material and shape", "ar": "الخامة والشكل"}},
-            {"id": "depth", "label": {"en": "Depth", "ar": "العمق"}}, {"id": "space", "label": {"en": "Space", "ar": "المساحات"}},
-            {"id": "type", "label": {"en": "Type", "ar": "الخطوط"}}, {"id": "texture", "label": {"en": "Texture", "ar": "الملمس"}},
-            {"id": "look", "label": {"en": "Design options", "ar": "خيارات التصميم"}},
-            {"id": "signature", "label": {"en": "Signature elements and ideas", "ar": "العناصر المميزة"}}
-        ],
-        "items": items
-    })
+    let mut groups = vec![
+        json!({"id": "colour", "label": {"en": "Colour", "ar": "الألوان"}}), json!({"id": "shape", "label": {"en": "Material and shape", "ar": "الخامة والشكل"}}),
+        json!({"id": "depth", "label": {"en": "Depth", "ar": "العمق"}}), json!({"id": "space", "label": {"en": "Space", "ar": "المساحات"}}),
+        json!({"id": "type", "label": {"en": "Type", "ar": "الخطوط"}}), json!({"id": "texture", "label": {"en": "Texture", "ar": "الملمس"}}),
+        json!({"id": "look", "label": {"en": "Design options", "ar": "خيارات التصميم"}}),
+    ];
+    for g in extra_groups {
+        if g["id"].as_str().is_some_and(|id| !id.is_empty()) && !groups.iter().any(|x| x["id"] == g["id"]) {
+            groups.push(g.clone());
+        }
+    }
+    let mut items = items;
+    items.extend(extra_items.iter().cloned());
+    json!({"version": "theme/1", "groups": groups, "items": items})
 }
 
 pub struct Appearance;
@@ -287,9 +399,11 @@ impl Plugin for Appearance {
         manifest(json!({
             "id": "@nuah/appearance", "version": "0.1.0", "name": "Appearance", "namespaces": ["appearance"],
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
-            "requires": {"capabilities": ["emit"]},
-            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"}}},
+            "requires": {"capabilities": ["emit"], "extension_points": ["appearance.items@^1"]},
+            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"}}},
             "provides": [{"extension_point": "prefs.item", "optional": true}],
+            "defines": {"extension_points": {"appearance.items": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
+                "description": "Options a product has of its own (Madar's task board, say). Input {}; each provider answers {groups: [{id, label}], items: [{key, group, type: color|number|choice|bool, min, max, choices, basic, label: {en, ar}}]}. They are listed on the Appearance page, checked when saved, and a person's saved values drop out when the provider is gone"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/appearance.json")).expect("the schema file is JSON")},
             "events": {"appearance.changed": {}},
             "operations": {
@@ -312,17 +426,22 @@ impl Plugin for Appearance {
                 json!({"key": "density", "group": "appearance", "type": "choice", "default": "comfortable", "label": lbl("Density", "الكثافة"), "choices": choices(&[("comfortable", "Comfortable", "مريح"), ("compact", "Compact", "مضغوط")])}),
             ]}))
         });
-        b.op("appearance.schema", |_tx, _| Ok(schema_items()));
+        b.op("appearance.schema", |tx, _| {
+            let (items, groups) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
+            Ok(schema_with(&items, &groups))
+        });
         b.op("appearance.get", |tx, _| {
             let me = tx.who().subject.clone();
             let body = tx.get(OVERRIDES, &me)?.map(|d| d.body).unwrap_or(json!({}));
             // a stored token that no longer validates (the schema changed) is dropped on read
-            let kept = keep_valid(&body["overrides"]);
+            let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
+            let kept = keep_valid_with(&body["overrides"], &items);
             Ok(json!({"overrides": kept}))
         });
         b.op("appearance.save", |tx, i| {
             let me = tx.who().subject.clone();
-            let kept = validate_overrides(&i["overrides"])?;
+            let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
+            let kept = validate_overrides_with(&i["overrides"], &items)?;
             let cur = tx.get(OVERRIDES, &me)?;
             tx.put(OVERRIDES, &me, json!({"overrides": kept}), cur.map(|d| Expect::Rev(d.rev)).unwrap_or(Expect::Absent))?;
             let out = json!({"overrides": kept});
@@ -352,6 +471,16 @@ mod tests {
         for p in &all {
             validate_preset(&p["theme"]).unwrap_or_else(|e| panic!("{}: {e:?}", p["id"]));
         }
+    }
+
+    #[test]
+    fn navigation_type_and_background_are_sparse_choices() {
+        for texture in ["stripes", "crosshatch"] {
+            let choices = json!({"texture": texture, "layout": "minimal", "fs": 20, "font": "system"});
+            assert_eq!(Value::Object(validate_overrides(&choices).unwrap()), choices);
+        }
+        assert!(validate_overrides(&json!({"fs": 21})).is_err());
+        assert!(validate_overrides(&json!({"layout": "unknown"})).is_err());
     }
 
     #[test]
@@ -404,6 +533,93 @@ mod tests {
             assert!(old["tokens"].get(k).is_none() || old["tokens"].as_object_mut().unwrap().remove(k).is_some());
         }
         validate_preset(&old).unwrap();
+    }
+
+    #[test]
+    fn the_new_backdrops_and_the_own_picture_are_checked() {
+        for t in ["mesh", "waves", "stars", "rain", "bubbles", "stripes", "crosshatch", "media"] {
+            assert!(validate_overrides(&json!({"texture": t})).is_ok(), "{t}");
+        }
+        assert!(validate_overrides(&json!({"texture": "lava"})).is_err());
+        let ok = validate_overrides(&json!({"texture": "media", "backdrop_media": "f_0123-ab", "backdrop_strength": 80})).unwrap();
+        assert_eq!(ok.len(), 3);
+        for bad in [json!({"backdrop_media": ""}), json!({"backdrop_media": "../etc/passwd"}), json!({"backdrop_media": "a b"}), json!({"backdrop_media": "x".repeat(65)}), json!({"backdrop_media": 5}),
+            json!({"backdrop_strength": 9}), json!({"backdrop_strength": 101}), json!({"backdrop_strength": "high"}), json!({"dark:backdrop_media": "abc"})] {
+            assert!(validate_overrides(&bad).is_err(), "{bad}");
+        }
+        // an older preset says nothing of them and is still whole
+        let all: Vec<Value> = serde_json::from_str(include_str!("../presets.json")).unwrap();
+        validate_preset(&all[0]["theme"]).unwrap();
+        let items = schema_items();
+        let it = |k: &str| items["items"].as_array().unwrap().iter().find(|i| i["key"] == k).unwrap().clone();
+        assert_eq!(it("backdrop_media")["type"], "id");
+        assert_eq!(it("backdrop_strength")["type"], "number");
+        assert!(it("texture")["choices"].as_array().unwrap().iter().any(|c| c == "media"));
+    }
+
+    #[test]
+    fn glass_in_levels_a_dark_panel_and_the_bubble_are_checked_and_optional() {
+        // the new choices and tokens (Nuah Harness ADR 0210)
+        let ok = validate_overrides(&json!({"glass": "levels", "rim": "lit", "panel": 70, "panel_dots": 8, "bubble": "solid"})).unwrap();
+        assert_eq!(ok.len(), 5);
+        for b in ["glass", "quiet", "solid", "edge"] {
+            assert!(validate_overrides(&json!({"bubble": b})).is_ok(), "{b}");
+        }
+        for bad in [json!({"glass": "levelled"}), json!({"rim": "still"}), json!({"panel": -1}), json!({"panel": 101}), json!({"panel": "dark"}), json!({"panel_dots": 101}), json!({"panel_dots": -5}),
+            json!({"bubble": "round"}), json!({"dark:panel": 50})] {
+            assert!(validate_overrides(&bad).is_err(), "{bad}");
+        }
+        // 0 is allowed: it is how a person turns the panel off
+        assert!(validate_overrides(&json!({"panel": 0, "panel_dots": 0})).is_ok());
+        // every older preset says nothing of them and is still whole; the old choices stay
+        let all: Vec<Value> = serde_json::from_str(include_str!("../presets.json")).unwrap();
+        for p in &all {
+            validate_preset(&p["theme"]).unwrap();
+        }
+        for g in ["quiet", "frosted", "liquid"] {
+            assert!(validate_overrides(&json!({"glass": g})).is_ok(), "{g} stays");
+        }
+        for r in ["off", "slow", "lively"] {
+            assert!(validate_overrides(&json!({"rim": r})).is_ok(), "{r} stays");
+        }
+        // the options page is drawn from the schema: the new options are in it, in the look group, with their ranges
+        let items = schema_items();
+        let it = |k: &str| items["items"].as_array().unwrap().iter().find(|i| i["key"] == k).unwrap_or_else(|| panic!("{k} is in the schema")).clone();
+        assert!(it("glass")["choices"].as_array().unwrap().iter().any(|c| c == "levels"));
+        assert!(it("rim")["choices"].as_array().unwrap().iter().any(|c| c == "lit"));
+        assert_eq!(it("panel")["type"], "number");
+        assert_eq!(it("panel")["min"].as_f64(), Some(0.0));
+        assert_eq!(it("panel")["max"].as_f64(), Some(100.0));
+        assert_eq!(it("panel_dots")["type"], "number");
+        assert_eq!(it("bubble")["type"], "choice");
+        assert_eq!(it("bubble")["choices"], json!(["quiet", "glass", "solid", "edge"]), "plain is first: it is what a theme that names none has");
+    }
+
+    #[test]
+    fn the_glass_preset_is_a_mainstream_glass_look_and_ventablack_is_unchanged() {
+        let all: Vec<Value> = serde_json::from_str(include_str!("../presets.json")).unwrap();
+        let g = all.iter().find(|p| p["id"] == "glass").expect("the Glass preset ships");
+        let t = &g["theme"];
+        validate_preset(t).unwrap();
+        assert_eq!(t["scheme"], "auto", "follows the device, with a light twin");
+        for (k, want) in [("material", json!("glass")), ("layout", json!("flush")), ("glass", json!("levels")), ("texture", json!("mesh")), ("icons", json!("line")), ("headface", json!("clean")),
+            ("rim", json!("lit")), ("bubble", json!("glass")), ("panel", json!(100)), ("panel_dots", json!(8)), ("motion", json!("calm"))] {
+            assert_eq!(t["tokens"][k], want, "{k}");
+        }
+        // small corners, an everyday font
+        assert!(t["tokens"]["rbtn"].as_f64().unwrap() <= 10.0);
+        assert!(t["tokens"]["r"].as_f64().unwrap() <= 12.0);
+        assert_eq!(t["tokens"]["font"], "ui");
+        // it is one more preset: the first (the default) and Ventablack are as they were
+        assert_eq!(all[0]["id"], "shadcn");
+        let v = all.iter().find(|p| p["id"] == "ventablack").unwrap();
+        for (k, want) in [("glass", "frosted"), ("rim", "slow"), ("icons", "pixel"), ("texture", "aurora"), ("layout", "workspace")] {
+            assert_eq!(v["theme"]["tokens"][k], want, "{k}");
+        }
+        for k in ["panel", "panel_dots", "bubble"] {
+            assert!(v["theme"]["tokens"].get(k).is_none(), "Ventablack does not set {k}");
+        }
+        assert!(themes().iter().any(|t| t.0 == "@nuah/theme-glass"));
     }
 
     #[test]

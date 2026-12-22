@@ -19,3 +19,15 @@ Built by `crates/nuah-emoji/tools/build-catalog.py` from the npm package `emojib
 |---|---|---|
 | **Emojibase** data | Miles Johnson (https://github.com/milesj/emojibase) | MIT. The license text is in `crates/nuah-emoji/assets/LICENSE-emojibase.txt`. |
 | The Unicode emoji data and CLDR annotations that Emojibase is built from | Unicode, Inc. (https://www.unicode.org/license.txt) | Unicode License v3 |
+
+## Language logos (`packages/code/src/logos.ts`)
+
+Drawings of programming-language logos taken, as plain shapes, from the npm package `devicon` 2.18.0.
+
+| What | Who | License |
+|---|---|---|
+| **Devicon** language logos (the "plain" and "original" drawings) | konpa and contributors (https://github.com/devicons/devicon) | MIT, (c) 2015 konpa. The license text is in `packages/code/LICENSE-devicon.txt`. The logos themselves belong to their projects. |
+
+## Code colouring (`packages/code`, a dependency)
+
+The npm package `highlight.js` 11.12.0 (https://highlightjs.org), BSD-3-Clause, (c) Ivan Sagalaev and contributors, is installed as a dependency and is not copied. The same holds for the npm package `prettier` 3.10.1 (https://prettier.io), MIT, (c) James Long and contributors, which lays code out in `packages/code`.

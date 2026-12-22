@@ -42,6 +42,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/metric-prometheus", Platform),
         ("@nuah/files", Platform),
         ("@nuah/files-db", Feature),
+        ("@nuah/tasks", Feature),
         ("@nuah/channels", Feature),
         ("@nuah/channel-inbox", Feature),
         ("@nuah/channel-telegram", Platform),

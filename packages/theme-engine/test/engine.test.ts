@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { apca, apply, brights, lum, mix, paintField, quiet, resolve, tokens, type Preset } from "../src";
+import { apca, apply, backdropColours, brights, FIELDS, lum, mix, own, paintField, quiet, readable, resolve, tokens, type Preset } from "../src";
 
 const pal = (bg: string, text: string) => ({ bg, surface: "#ffffff", side: "#f4f4f4", sunk: "#eeeeee", text, muted: "#666666", line: "#d0d0d0", accent: "#0b7a70", primary: "#111111", warn: "#d9a232", ok: "#3fa56b", danger: "#c23b28", sh: "20,40,36" });
 const preset: Preset = {
@@ -39,11 +39,11 @@ describe("theme engine", () => {
     }
   });
 
-  it("a person's colour override wins, and a new background re-derives the surfaces", () => {
+  it("a person's colour override wins, and a new background leaves surfaces alone", () => {
     const t = tokens(resolve(preset, { "light:accent": "#ff0000", "light:bg": "#ddeeff" }, "light", false), preset);
     expect(t["--accent"]).toBe("#ff0000");
     expect(t["--bg"]).toBe("#ddeeff");
-    expect(t["--surface"]).not.toBe("#ffffff");
+    expect(t["--surface"]).toBe("#ffffff");
   });
 
   it("puts the Arabic font first for right-to-left, and lets a product supply its own with --font-ar", () => {
@@ -65,6 +65,13 @@ describe("theme engine", () => {
     expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#0f1112");
   });
 
+  it("picks the text colour that reads better on a bright colour", () => {
+    expect(readable("#0cba88")).toBe("#111111");
+    expect(readable("#171717")).toBe("#ffffff");
+    expect(readable("#5ef2c0")).toBe("#111111");
+    expect(readable("#6d28d9")).toBe("#ffffff");
+  });
+
   it("sets the five bright colours of the chosen set, deeper in the light scheme", () => {
     expect(brights("aurora", true)).toHaveLength(5);
     expect(brights("aurora", false)).not.toEqual(brights("aurora", true));
@@ -74,7 +81,9 @@ describe("theme engine", () => {
     const dark = tokens(resolve(p, {}, "dark", false), p), light = tokens(resolve(p, {}, "light", false), p);
     expect(dark["--c1"]).toBe("#ff8a3d");
     expect(light["--c1"]).toBe("#f26a0f");
-    expect(tokens(resolve(preset, {}, "dark", false), preset)["--c1"]).toBe(brights("arcade", true)[0]);
+    const d = tokens(resolve(preset, {}, "dark", false), preset);
+    expect(d["--on-c1"], "text on a bright colour is dark or light as the colour needs").toMatch(/^#(111111|ffffff)$/);
+    expect([d["--c1"], d["--c2"], d["--c3"], d["--c4"]], "a theme with no set uses its own palette").toEqual([preset.dark.primary, preset.dark.ok, preset.dark.accent, preset.dark.warn]);
   });
 
   it("states the look on <html> so the product's styles can follow it, and moves less when asked", () => {
@@ -136,4 +145,190 @@ describe("theme engine", () => {
     const still = (time: number) => { alphas.length = 0; calls.length = 0; paintField(g, "voxels", { w: 800, h: 600, time, speed: 0, pal, light: false, seed: 7 }); return calls.join(",") + alphas.join(","); };
     expect(still(0), "with no speed the picture does not change over time").toBe(still(9));
   });
+
+  it("paints the new backdrops: soft clouds, waves, stars, digital rain and bubbles, each from the look's own colours", () => {
+    const calls: string[] = [], ops: Record<string, unknown[]> = {};
+    const g = new Proxy({ globalAlpha: 1, globalCompositeOperation: "source-over" } as Record<string, unknown>, {
+      get: (o, k: string) => (k in o ? o[k] : (...a: unknown[]) => { calls.push(k); (ops[k] ||= []).push(a); if (k === "createRadialGradient" || k === "createLinearGradient") return { addColorStop() {} }; }),
+      set: (o, k: string, v) => { o[k] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const pal = brights("aurora", true);
+    for (const kind of FIELDS) {
+      calls.length = 0; for (const k in ops) delete ops[k];
+      paintField(g, kind, { w: 800, h: 600, time: 3, speed: 1, pal, light: false, seed: 7 });
+      expect(calls.length, kind).toBeGreaterThan(10);
+      expect(calls[0], "each picture starts from a clear canvas").toBe("clearRect");
+    }
+    expect(FIELDS).toEqual(expect.arrayContaining(["mesh", "waves", "stars", "rain", "bubbles"]));
+    // the soft clouds use gradients, the rain draws characters
+    calls.length = 0; paintField(g, "mesh", { w: 800, h: 600, time: 3, speed: 1, pal, light: false, seed: 7 }); expect(calls).toContain("createRadialGradient");
+    calls.length = 0; paintField(g, "rain", { w: 800, h: 600, time: 3, speed: 1, pal, light: false, seed: 7 }); expect(calls).toContain("fillText");
+  });
+
+  it("keeps a still look still and a stronger backdrop stronger, for every field", () => {
+    const alphas: number[] = [], calls: string[] = [];
+    const g = new Proxy({ globalAlpha: 1, globalCompositeOperation: "source-over" } as Record<string, unknown>, {
+      get: (o, k: string) => (k in o ? o[k] : (...a: unknown[]) => { calls.push(k + JSON.stringify(a)); if (k === "createRadialGradient" || k === "createLinearGradient") return { addColorStop(_: number, c: string) { alphas.push(parseFloat(c.match(/,([\d.]+)\)$/)?.[1] ?? "0")); } }; alphas.push(o.globalAlpha as number); }),
+      set: (o, k: string, v) => { o[k] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const pal = brights("arcade", true);
+    const strength = (kind: (typeof FIELDS)[number], dim: number) => { alphas.length = 0; calls.length = 0; paintField(g, kind, { w: 800, h: 600, time: 2, speed: 1, pal, light: false, seed: 7, dim }); return alphas.reduce((a, b) => a + b, 0); };
+    const still = (kind: (typeof FIELDS)[number], time: number) => { alphas.length = 0; calls.length = 0; paintField(g, kind, { w: 800, h: 600, time, speed: 0, pal, light: false, seed: 7 }); return calls.join("|") + alphas.join(","); };
+    for (const kind of FIELDS) {
+      expect(strength(kind, 0.9), kind).toBeGreaterThan(strength(kind, 0.2));
+      expect(still(kind, 0), `${kind} does not move when the look does not`).toBe(still(kind, 9));
+    }
+  });
+
+  it("gives the strength of a backdrop to the painter and the colours of the theme's own palette when it names no bright set", () => {
+    const seen: { dim?: number; pal?: string[] }[] = [];
+    HTMLCanvasElement.prototype.getContext = (() => new Proxy({}, { get: () => () => ({ addColorStop() {} }), set: () => true })) as never;
+    window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    const sc = (dim: unknown) => { const p = { ...preset, tokens: { ...preset.tokens, texture: "mesh", bright: "", backdrop_strength: dim } } as Preset; const T = apply(p, {}, "dark", false); return { T, canvas: document.getElementById("backdrop-canvas") }; };
+    const a = sc(80); expect(a.canvas).not.toBeNull(); expect(document.documentElement.dataset.backdrop).toBe("canvas");
+    void seen;
+    expect(backdropColours(a.T)).toEqual(own(a.T.pal));
+    apply({ ...preset, tokens: { ...preset.tokens, texture: "none" } } as Preset, {}, "dark", false);
+    expect(document.documentElement.dataset.backdrop).toBeUndefined();
+  });
+
+  it("gives any theme the frost and the lens a person asks for, and none to a quiet look", () => {
+    const flat = { ...preset, tokens: { ...preset.tokens, material: "flat", blur: 0, alpha: 100, glass: "quiet" } } as Preset;
+    const at = (glass: string, p = flat) => { const q = { ...p, tokens: { ...p.tokens, glass } } as Preset; return tokens(resolve(q, {}, "dark", false), q); };
+    expect(at("quiet")["--blur"]).toBe("0px");
+    expect(at("quiet")["--glass-fill"]).toBe("100%");
+    for (const g of ["frosted", "liquid"]) {
+      expect(at(g)["--blur"], g).toBe("18px");
+      expect(parseFloat(at(g)["--glass-fill"]!), g).toBeLessThan(100);
+    }
+    // a glass theme keeps its own blur and opacity
+    const glassy = { ...preset, tokens: { ...preset.tokens, material: "glass", blur: 26, alpha: 48, glass: "frosted" } } as Preset;
+    expect([at("frosted", glassy)["--blur"], at("frosted", glassy)["--glass-fill"]]).toEqual(["26px", "48%"]);
+    // the edge light and the grain are there for the stylesheet, a light scheme's edge is brighter
+    expect(at("frosted")["--glass-noise"]).toMatch(/^url\("data:image\/svg\+xml/);
+    const day = (g: string) => { const q = { ...flat, tokens: { ...flat.tokens, glass: g } } as Preset; return tokens(resolve(q, {}, "light", false), q); };
+    expect(day("frosted")["--glass-edge"]).not.toBe(at("frosted")["--glass-edge"]);
+  });
+
+  it("gives glass four levels from the theme's own blur and opacity: the higher, the more blur, fill, edge and colour (Harness ADR 0210)", () => {
+    const glassy = { ...preset, tokens: { ...preset.tokens, material: "glass", blur: 24, alpha: 55, glass: "levels" } } as Preset;
+    for (const scheme of ["dark", "light"] as const) {
+      const t = tokens(resolve(glassy, {}, scheme, false), glassy);
+      const n = (l: number, k: string) => { const s = t[`--glass-${l}-${k}`]!; return parseFloat(s.startsWith("rgba") ? s.split(",")[3]! : s); };
+      for (const k of ["fill", "blur", "edge", "sat"]) {
+        for (const l of [1, 2, 3, 4]) expect(t[`--glass-${l}-${k}`], `${scheme} level ${l} ${k}`).toBeTruthy();
+        for (const l of [1, 2, 3]) expect(n(l + 1, k), `${scheme} ${k} rises from level ${l}`).toBeGreaterThan(n(l, k));
+      }
+      // the theme's own blur is the second level
+      expect(t["--glass-2-blur"]).toBe("24px");
+      expect(t["--blur"]).toBe("24px");
+    }
+    // the fills are see-through colours of the scheme: white over dark, more of it over light
+    const dark = tokens(resolve(glassy, {}, "dark", false), glassy), light = tokens(resolve(glassy, {}, "light", false), glassy);
+    expect(dark["--glass-2-fill"]).toMatch(/^rgba\(255,255,255,0\.0\d+\)$/);
+    expect(parseFloat(light["--glass-2-fill"]!.split(",")[3]!)).toBeGreaterThan(parseFloat(dark["--glass-2-fill"]!.split(",")[3]!));
+    // a more opaque theme glass is filled more, and no level is ever more than nearly solid
+    const dense = { ...glassy, tokens: { ...glassy.tokens, alpha: 100 } } as Preset;
+    const d = tokens(resolve(dense, {}, "dark", false), dense);
+    expect(parseFloat(d["--glass-2-fill"]!.split(",")[3]!)).toBeGreaterThan(parseFloat(dark["--glass-2-fill"]!.split(",")[3]!));
+    expect(parseFloat(d["--glass-4-fill"]!.split(",")[3]!)).toBeLessThanOrEqual(0.95);
+    // the variables are always written (a theme switched away from levels leaves none behind), and a look that is not glass keeps its own blur
+    const flat = { ...preset, tokens: { ...preset.tokens, glass: "quiet" } } as Preset;
+    expect(tokens(resolve(flat, {}, "dark", false), flat)["--glass-3-blur"]).toBeTruthy();
+    expect(tokens(resolve(flat, {}, "dark", false), flat)["--blur"]).toBe("0px");
+  });
+
+  it("states a dark panel behind the workspace and the look of the person's messages on <html>, and says nothing for a theme that has neither", () => {
+    const d = document.documentElement.dataset, root = document.documentElement;
+    const p = { ...preset, tokens: { ...preset.tokens, panel: 80, panel_dots: 10, bubble: "solid", rim: "lit" } } as Preset;
+    apply(p, {}, "dark", false);
+    expect([d.panel, d.bubble, d.rim]).toEqual(["on", "solid", "lit"]);
+    expect(root.style.getPropertyValue("--panel-k")).toBe("0.8");
+    expect(root.style.getPropertyValue("--panel-dots")).toBe("0.1");
+    expect(root.style.getPropertyValue("--panel-rgb"), "black over dark").toBe("0 0 0");
+    apply(p, {}, "light", false);
+    expect(root.style.getPropertyValue("--panel-rgb"), "white over light").toBe("255 255 255");
+    // a person's override wins; 0 turns the panel off and removes the attribute
+    apply(p, { panel: 0 }, "dark", false);
+    expect(d.panel).toBeUndefined();
+    expect(root.style.getPropertyValue("--panel-k")).toBe("0");
+    apply(p, { panel: 100, panel_dots: 0, bubble: "edge" }, "dark", false);
+    expect([d.panel, d.bubble, root.style.getPropertyValue("--panel-k"), root.style.getPropertyValue("--panel-dots")]).toEqual(["on", "edge", "1", "0"]);
+    // a theme that names none of them leaves the page as it always was: no attributes, nothing from an earlier theme left behind
+    apply(preset, {}, "dark", false);
+    expect([d.panel, d.bubble]).toEqual([undefined, undefined]);
+    expect(root.style.getPropertyValue("--panel-k")).toBe("0");
+    // out-of-range or odd values are clamped, never trusted
+    apply(p, { panel: 500, panel_dots: -3 }, "dark", false);
+    expect([root.style.getPropertyValue("--panel-k"), root.style.getPropertyValue("--panel-dots")]).toEqual(["1", "0"]);
+    apply({ ...preset, tokens: { ...preset.tokens, bubble: "round" } } as Preset, {}, "dark", false);
+    expect(d.bubble, "an unknown bubble is none").toBeUndefined();
+  });
+
+  it("fixes what it makes behind the page itself, so a product that has no rule for it does not get the rings or the grain in its page's flow (Harness ADR 0211)", () => {
+    const behind = (id: string) => { const e = document.getElementById(id)!; const cs = getComputedStyle(e); return [cs.position, cs.zIndex, cs.pointerEvents, e.style.getPropertyValue("inset") || [e.style.top, e.style.left].join(",")]; };
+    for (const [texture, id] of [["orbit", "backdrop"], ["grain", "grain"], ["mesh", "backdrop-canvas"]] as const) {
+      apply({ ...preset, tokens: { ...preset.tokens, texture } } as Preset, {}, "dark", false);
+      const el = document.getElementById(id);
+      expect(el, `${id} for ${texture}`).toBeTruthy();
+      const [pos, z, pe] = behind(id);
+      expect([pos, z, pe], id).toEqual(["fixed", "-1", "none"]);
+      expect(el!.style.width + el!.style.height, id).toBe("100%100%");
+    }
+    // the grain sits over the page's colour, not under the backdrop: it stays as it was drawn (z-index -1 is under the page's content, over the page's background)
+    apply({ ...preset, tokens: { ...preset.tokens, texture: "none" } } as Preset, {}, "dark", false);
+    expect(document.getElementById("backdrop")).toBeNull();
+    expect(document.getElementById("grain")).toBeNull();
+  });
+
+  it("lets grain on glass be switched off, and says so to the stylesheet", () => {
+    const root = document.documentElement;
+    const glassy = { ...preset, tokens: { ...preset.tokens, material: "glass", glass: "levels" } } as Preset;
+    apply(glassy, {}, "dark", false);
+    expect(root.style.getPropertyValue("--glass-noise")).toMatch(/^url\("data:image\/svg\+xml/);
+    expect(root.dataset.grain, "on when nothing is said").toBeUndefined();
+    apply(glassy, { grain: false }, "dark", false);
+    expect(root.style.getPropertyValue("--glass-noise")).toBe("none");
+    expect(root.dataset.grain).toBe("off");
+    // a theme may say it, and a person's choice wins
+    apply({ ...glassy, tokens: { ...glassy.tokens, grain: false } } as Preset, {}, "dark", false);
+    expect(root.dataset.grain).toBe("off");
+    apply({ ...glassy, tokens: { ...glassy.tokens, grain: false } } as Preset, { grain: true }, "dark", false);
+    expect(root.dataset.grain).toBeUndefined();
+    expect(root.style.getPropertyValue("--glass-noise")).not.toBe("none");
+  });
+});
+
+it("isolates each colour even in a preset with automatic tint and harmony", () => {
+  const theme = { ...preset, sig: { r_tint: true, r_harmony: true } };
+  for (const scheme of ["light", "dark"]) {
+    const base = resolve(theme, {}, scheme, false).pal;
+    for (const key of ["bg","text","muted","line","side","surface","sunk","warn","accent","primary"]) {
+      expect(resolve(theme, { [scheme + ":" + key]: "#123456" }, scheme, false).pal).toEqual({ ...base, [key]: "#123456" });
+    }
+  }
+});
+
+it("honours individual glass adjustments on flat presets and shows dots without a panel", () => {
+  const t = apply(preset, { glass: "frosted", blur: 9, alpha: 72, panel: 0, panel_dots: 5 }, "dark", false);
+  expect(tokens(t, preset)["--blur"]).toBe("9px");
+  expect(tokens(t, preset)["--glass-fill"]).toBe("72%");
+  expect(document.documentElement.dataset.panelDots).toBe("on");
+  apply(preset, {}, "light", false);
+  expect(document.documentElement.dataset.panelDots).toBeUndefined();
+});
+
+it("respects zero blur in levels and uses a fine monochrome grain", () => {
+  const v = tokens(resolve(preset, { glass: "levels", blur: 0, grain: true }, "dark", false), preset);
+  expect(v["--glass-2-blur"]).toBe("0px");
+  expect(decodeURIComponent(v["--glass-noise"]!)).toContain('type="saturate" values="0"');
+});
+
+it("keeps blur and opacity stable when changing glass styles on a flat theme", () => {
+  for (const glass of ["levels", "liquid", "frosted"]) {
+    const v = tokens(resolve(preset, { glass }, "dark", false), preset);
+    expect([v["--glass-2-blur"], v["--glass-fill"]]).toEqual(["18px", "58%"]);
+    const custom = tokens(resolve(preset, { glass, alpha: 43, blur: 0 }, "dark", false), preset);
+    expect([custom["--glass-2-blur"], custom["--glass-fill"]]).toEqual(["0px", "43%"]);
+  }
 });

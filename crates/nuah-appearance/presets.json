@@ -977,4 +977,31 @@
       }
     }
   }
+  ,{
+    "id": "glass",
+    "name": "Glass",
+    "tagline": "Frosted glass in four heights over drifting colour, a dark panel behind the work, line icons and small corners; flush bars. Light by day",
+    "theme": {
+      "schema": "theme/1",
+      "scheme": "auto",
+      "light": {
+        "bg": "#eceef5", "side": "#f1f2f8", "surface": "#f6f7fb", "sunk": "#e4e6f0", "text": "#12141b", "muted": "#5b5f70", "line": "#d6d9e6",
+        "primary": "#0369a1", "accent": "#5b4bff", "warn": "#b45309", "ok": "#15803d", "sh": "30,30,40"
+      },
+      "dark": {
+        "bg": "#05060a", "side": "#07080d", "surface": "#0b0c12", "sunk": "#0f1017", "text": "#eef0f6", "muted": "#a0a4b4", "line": "#23242e",
+        "primary": "#38bdf8", "accent": "#8f83ff", "warn": "#fbbf24", "ok": "#4ade80", "sh": "0,0,0"
+      },
+      "tokens": {
+        "bcol": "line", "material": "glass", "layout": "flush", "r": 8, "rcard": 10, "rbtn": 8, "rchip": "auto", "bw": 1, "depth": 30, "blur": 24, "alpha": 55, "d": 1,
+        "gap": 0, "frame": 0, "fs": 14, "font": "ui", "head": "ui", "hw": 600, "hls": "-0.01em", "ls": "0", "tt": "none",
+        "texture": "mesh", "backdrop_strength": 70, "bright": "aurora", "glass": "levels", "motion": "calm", "rim": "lit", "icons": "line", "headface": "clean",
+        "panel": 100, "panel_dots": 8, "bubble": "glass"
+      },
+      "sig": {
+        "orbit": false, "glyph": false, "ids": true, "crop": false, "ruler": false, "keys": false, "prompt": false, "r_tier": true, "r_rail": false, "r_due": true,
+        "r_mono": false, "r_hier": true, "r_harmony": true, "r_fill": true, "r_hover": true, "r_tint": false, "r_icons": false, "r_tabs": false
+      }
+    }
+  }
 ]

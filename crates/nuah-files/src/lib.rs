@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 
 const FILES: &str = "files.files";
 const USAGE: &str = "files.usage";
+const LIMITS: &str = "files.limits";
 /// The most one call carries, before base64.
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const DEFAULT_FILE_MB: u64 = 50;
@@ -43,6 +44,27 @@ fn clean_name(said: &str) -> String {
 
 fn limit_bytes(tx: &Tx, key: &str, default_mb: u64) -> u64 {
     tx.settings()[key].as_u64().filter(|v| *v > 0).unwrap_or(default_mb) * 1024 * 1024
+}
+
+/// How much room the caller has, in bytes; `None` is no limit. An administrator's own limit, when one was set for a
+/// person, wins; with none, an administrator has no limit and everybody else has the instance's room for each person.
+fn room(tx: &Tx) -> Result<Option<u64>> {
+    let subject = tx.who().subject.clone();
+    if let Some(d) = tx.get(LIMITS, &limit_id(&subject))?.filter(|d| !d.deleted) {
+        return Ok(d.body["mb"].as_u64().map(|mb| mb * 1024 * 1024));
+    }
+    if tx.who().roles.iter().any(|r| r == "admin") {
+        return Ok(None);
+    }
+    Ok(Some(limit_bytes(tx, "max_total_mb", DEFAULT_TOTAL_MB)))
+}
+
+fn limit_id(subject: &str) -> String {
+    format!("limit-{subject}")
+}
+
+fn limit_view(d: &Doc) -> Value {
+    json!({"subject": d.body["subject"], "mb": d.body["mb"], "unlimited": d.body["mb"].is_null(), "updated": d.body["updated"]})
 }
 
 /// What a person's files take up. One record per person, so nothing is counted by reading every file.
@@ -140,7 +162,7 @@ fn add(tx: &mut Tx, doc: &Doc, data: &str) -> Result<Doc> {
     }
     let mut usage = Usage::read(tx)?;
     usage.bytes += bytes.len() as u64;
-    if usage.bytes > limit_bytes(tx, "max_total_mb", DEFAULT_TOTAL_MB) {
+    if room(tx)?.is_some_and(|room| usage.bytes > room) {
         return Err(refuse("files.full", "your files take up all the room you have"));
     }
     if pieces == 0 {
@@ -181,13 +203,15 @@ fn remove(tx: &mut Tx, doc: &Doc) -> Result<()> {
 
 impl Files {
     fn schema() -> Value {
-        json!({"version": 1, "collections": {
+        json!({"version": 2, "collections": {
             "files.files": {"type": "object", "per_subject": true, "required": ["name", "type", "kind", "size", "pieces", "state", "created_at"], "properties": {
                 "name": {"type": "string"}, "declared": {"type": "string"}, "type": {"type": "string"}, "kind": {"type": "string", "index": true},
                 "size": {"type": "integer", "minimum": 0}, "pieces": {"type": "integer", "minimum": 0}, "last": {"type": "integer"},
                 "state": {"type": "string", "index": true}, "space": {"type": "string", "index": true}, "source": {"type": "string", "index": true},
                 "origin": {"type": "string", "index": true}, "created_at": {"type": "integer", "index": true}}},
-            "files.usage": {"type": "object", "per_subject": true, "properties": {"bytes": {"type": "integer", "minimum": 0}, "kinds": {"type": "object"}}}
+            "files.usage": {"type": "object", "per_subject": true, "properties": {"bytes": {"type": "integer", "minimum": 0}, "kinds": {"type": "object"}}},
+            "files.limits": {"type": "object", "required": ["subject", "updated"], "properties": {"subject": {"type": "string", "index": true},
+                "mb": {"type": ["integer", "null"], "minimum": 1}, "updated": {"type": "integer"}}}
         }})
     }
 }
@@ -204,13 +228,14 @@ impl Plugin for Files {
         put["data"] = json!({"type": "string", "maxLength": 5600000});
         let limits = json!({"files.too_big": "That file is larger than allowed", "files.full": "Your files take up all the room you have"});
         serde_json::from_value(json!({
-            "id": "@nuah/files", "version": "0.1.0", "name": "Files", "namespaces": ["files"],
+            "id": "@nuah/files", "version": "0.2.0", "name": "Files", "namespaces": ["files"],
             "description": "Each person's own files of any type, in pieces kept by whichever plugin provides files.store",
             "requires": {"extension_points": ["files.store@^1"]},
             "defines": {"extension_points": {"files.store": {"version": "1.0.0", "policy": "single",
                 "description": "Keep and return one piece of a file. {action: put|get|delete, id, data (base64, for put)}; get answers {data}.",
                 "input": {"type": "object", "required": ["action", "id"]}}}},
-            "permissions": {"files.use": {"description": "Keep, read and delete your own files", "default": ["admin", "member"]}},
+            "permissions": {"files.use": {"description": "Keep, read and delete your own files", "default": ["admin", "member"]},
+                "files.limits": {"description": "Set how much room each person's files may take", "default": ["admin"]}},
             "settings_schema": {"type": "object", "properties": {
                 "max_file_mb": {"type": "integer", "minimum": 1, "maximum": 2048, "default": DEFAULT_FILE_MB, "title": "Largest file, in MB", "x-tier": "operator", "x-apply": "live"},
                 "max_total_mb": {"type": "integer", "minimum": 1, "maximum": 1048576, "default": DEFAULT_TOTAL_MB, "title": "Room for each person, in MB", "x-tier": "operator", "x-apply": "live"}}},
@@ -232,7 +257,12 @@ impl Plugin for Files {
                     "input": {"type": "object", "required": ["origin"], "properties": {"origin": {"type": "string", "minLength": 1}}, "additionalProperties": false}},
                 "files.list": {"kind": "query", "permission": "files.use", "description": "Your files, newest first, optionally of one kind, space (with those of no space) or source",
                     "input": {"type": "object", "properties": {"kind": {"type": "string", "enum": KINDS}, "space": {"type": "string"}, "source": source, "after": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": false}},
-                "files.usage": {"kind": "query", "permission": "files.use", "description": "How much your files take up, how many of each kind, and the limits"},
+                "files.usage": {"kind": "query", "permission": "files.use", "description": "How much your files take up, how many of each kind, and the limits (limit null: no limit)"},
+                "files.limits.list": {"kind": "query", "permission": "files.limits", "description": "The room set for each person, and the room everybody else has"},
+                "files.limits.set": {"kind": "command", "permission": "files.limits", "description": "Set a person's room in MB, or no limit (unlimited), or clear it back to the default (mb and unlimited left out)",
+                    "input": {"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string", "minLength": 1, "maxLength": 200},
+                        "mb": {"type": "integer", "minimum": 1, "maximum": 1048576}, "unlimited": {"type": "boolean"}}, "additionalProperties": false},
+                    "reasons": {"files.limit_both": "Give a size or no limit, not both"}},
                 "files.delete": {"kind": "command", "permission": "files.use", "description": "Delete a file, or drop an upload", "input": id},
                 "files.delete_source": {"kind": "command", "permission": "files.use", "description": "Delete every file that came from one source (a chat, a task)",
                     "input": {"type": "object", "required": ["source"], "properties": {"source": source}, "additionalProperties": false}}
@@ -307,7 +337,29 @@ impl Plugin for Files {
         b.op("files.usage", |tx, _| {
             let usage = Usage::read(tx)?;
             Ok(json!({"bytes": usage.bytes, "count": usage.kinds.iter().sum::<u64>(), "kinds": usage.kinds_view(),
-                "limit": limit_bytes(tx, "max_total_mb", DEFAULT_TOTAL_MB), "file_limit": limit_bytes(tx, "max_file_mb", DEFAULT_FILE_MB)}))
+                "limit": room(tx)?, "file_limit": limit_bytes(tx, "max_file_mb", DEFAULT_FILE_MB)}))
+        });
+        b.op("files.limits.list", |tx, _| {
+            let set = tx.query(LIMITS, &Query::new().limit(500))?.items;
+            Ok(json!({"limits": set.iter().map(limit_view).collect::<Vec<_>>(), "default_mb": limit_bytes(tx, "max_total_mb", DEFAULT_TOTAL_MB) / (1024 * 1024),
+                "admins_unlimited": true}))
+        });
+        b.op("files.limits.set", |tx, i| {
+            let subject = text(&i, "subject").to_string();
+            let unlimited = i["unlimited"].as_bool().unwrap_or(false);
+            if unlimited && !i["mb"].is_null() {
+                return Err(refuse("files.limit_both", "give a size or no limit, not both"));
+            }
+            let id = limit_id(&subject);
+            if !unlimited && i["mb"].is_null() {
+                if tx.get(LIMITS, &id)?.is_some_and(|d| !d.deleted) {
+                    tx.delete(LIMITS, &id)?;
+                }
+                return Ok(json!({"subject": subject, "mb": null, "unlimited": false, "default": true}));
+            }
+            let now = tx.now();
+            let d = tx.put(LIMITS, &id, json!({"subject": subject, "mb": i["mb"], "updated": now}), Expect::Any)?;
+            Ok(limit_view(&d))
         });
         b.op("files.delete", |tx, i| {
             let doc = tx.get(FILES, text(&i, "id"))?.filter(|d| !d.deleted).ok_or_else(|| Error::not_found("file"))?;

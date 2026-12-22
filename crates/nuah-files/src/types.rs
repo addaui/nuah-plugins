@@ -48,6 +48,13 @@ pub fn detect(name: &str, declared: &str, first: &[u8]) -> String {
     if declared.starts_with("audio/") && declared.len() < 60 && declared.chars().all(|c| c.is_ascii_alphanumeric() || "/-+.".contains(c)) {
         return declared;
     }
+    // a video, from its container's first bytes: the browser plays it from a blob and does not run it
+    if first.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return "video/webm".to_string();
+    }
+    if first.len() >= 12 && &first[4..8] == b"ftyp" && [&b"isom"[..], b"iso2", b"mp41", b"mp42", b"avc1", b"dash", b"M4V "].contains(&&first[8..12]) {
+        return "video/mp4".to_string();
+    }
     if first.starts_with(b"PK\x03\x04") {
         let office = match ext.as_str() {
             "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

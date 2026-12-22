@@ -141,3 +141,15 @@ fn a_run_left_running_by_a_process_that_is_gone_is_interrupted_and_can_be_resume
     assert_eq!(kinds, ["run.started", "run.resumed", "step", "step", "run.finished"]);
     assert!(call(&c, &a, "runs.resume", json!({"run": run})).is_err(), "a finished run cannot be resumed");
 }
+
+#[test]
+fn settle_ends_a_run_from_a_gone_process_and_answers_how_many() {
+    let (c, _s) = start_with(Runs::as_left_by("a-process-that-is-gone"));
+    let a = who("alice");
+    let run = call(&c, &a, "runs.create", json!({"executor": "counter.run", "ref": "t", "input": {"n": 2}})).unwrap()["run"].as_str().unwrap().to_string();
+    assert_eq!(call(&c, &a, "runs.settle", json!({})).unwrap()["ended"], 1, "the clock ends it");
+    assert_eq!(call(&c, &a, "runs.get", json!({"id": run})).unwrap()["status"], "interrupted");
+    assert_eq!(call(&c, &a, "runs.settle", json!({})).unwrap()["ended"], 0, "a second look finds nothing");
+    let kinds: Vec<String> = call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap().to_string()).collect();
+    assert_eq!(kinds, ["run.started", "run.interrupted"], "its log says what happened");
+}

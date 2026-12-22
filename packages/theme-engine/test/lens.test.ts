@@ -34,9 +34,9 @@ describe("liquid glass", () => {
     const set = vi.spyOn(CSSStyleDeclaration.prototype, "setProperty"), gone = vi.spyOn(CSSStyleDeclaration.prototype, "removeProperty");
     setLiquid(".c");
     expect(document.querySelectorAll("#lens-filters filter")).toHaveLength(2);
-    expect(set.mock.calls.filter(([k, v]) => k === "backdrop-filter" && /^url\(#lens/.test(String(v)))).toHaveLength(2);
+    expect(set.mock.calls.filter(([k, v]) => k === "--liquid-lens" && /^url\(#lens/.test(String(v)))).toHaveLength(2);
     setLiquid(null);
     expect(document.getElementById("lens-filters")).toBeNull();
-    expect(gone.mock.calls.filter(([k]) => k === "backdrop-filter")).toHaveLength(2);
+    expect(gone.mock.calls.filter(([k]) => k === "--liquid-lens")).toHaveLength(2);
   });
 });
