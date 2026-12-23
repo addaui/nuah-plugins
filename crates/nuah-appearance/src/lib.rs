@@ -234,9 +234,10 @@ fn check_item(it: &Value, key: &str, v: &Value) -> Result<Value> {
 }
 
 /// The options products supplied that this plugin can check: a plain key, a known type, no name of its own already taken.
+/// The signature elements are checked here (every theme has them) and listed only by the product that draws them.
 fn usable(item: &Value) -> bool {
     let key = item["key"].as_str().unwrap_or("");
-    !key.is_empty() && key.len() <= 40 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.') && !tokens().iter().any(|t| t.key == key)
+    !key.is_empty() && key.len() <= 40 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.') && !tokens().iter().any(|t| t.key == key && t.group != "signature")
         && matches!(item["type"].as_str(), Some("color" | "number" | "choice" | "bool")) && item["per_scheme"] != true
 }
 

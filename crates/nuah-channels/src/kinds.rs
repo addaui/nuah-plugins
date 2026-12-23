@@ -13,26 +13,16 @@ use std::sync::{
 
 /// Who to poll for: one entry for each enabled connection of a kind that receives (Telegram), with the person to act as.
 const WATCH: &str = "telegram.watch";
+/// How long a person's approval of the polling lasts; saving the connection again renews it.
+const APPROVED_MS: i64 = 365 * 24 * 60 * 60 * 1000;
 
-/// Poll every connection that receives, each as its owner. Answers how many were polled. A person whose account is disabled is skipped.
-pub fn poll_all(core: &Core) -> usize {
-    let system = Identity::new("channels", "Channels", &["admin"]);
-    let Ok(list) = core.call_as(&system, "telegram.watching", json!({}), None) else { return 0 };
-    let accounts = core.call_as(&system, "auth.account.list", json!({}), None).ok().map(|r| r.output["accounts"].as_array().cloned().unwrap_or_default());
-    let mut n = 0;
-    for w in list.output["watch"].as_array().cloned().unwrap_or_default() {
-        let Ok(mut who) = serde_json::from_value::<Identity>(w["who"].clone()) else { continue };
-        if let Some(acc) = &accounts {
-            match acc.iter().find(|a| a["subject"] == who.subject.as_str() && a["disabled"] != true) {
-                Some(a) => who.roles = a["roles"].as_array().map(|r| r.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or(who.roles),
-                None => continue,
-            }
-        }
-        if core.call_as(&who, "telegram.poll", json!({"id": w["id"]}), None).is_ok() {
-            n += 1;
-        }
+/// Poll every connection that receives, each under the approval its owner gave when they connected it. The owner's rights are the ones
+/// they have now; a closed account or an ended approval is skipped.
+fn poll_all(core: &Core) {
+    let Ok(list) = core.call_as_self("telegram.watching", json!({})) else { return };
+    for w in list["watch"].as_array().into_iter().flatten() {
+        let _ = core.call_delegated(text(w, "delegation"), "telegram.poll", json!({"id": w["id"]}));
     }
-    n
 }
 
 struct Poller {
@@ -234,8 +224,8 @@ impl Plugin for Kind {
         let mut m = json!({
             "id": sp.id, "version": "0.1.0", "name": sp.title, "namespaces": [ns],
             "description": sp.description,
-            "requires": {"capabilities": ["net", "secrets", "call"], "extension_points": ["channels.kind@^1"], "plugins": ["@nuah/channels"]},
-            "provides": [{"extension_point": "channels.kind"}],
+            "requires": {"capabilities": ["net", "secrets"], "extension_points": ["channels.kind@^1"], "plugins": ["@nuah/channels"]},
+            "provides": [{"extension_point": "channels.kind", "operations": [format!("{ns}.send")]}],
             "data": {"schema": {"version": 1, "collections": {
                 conns(ns): {"type": "object", "per_subject": true, "required": ["label"], "properties": {"label": {"type": "string", "maxLength": 100}, "enabled": {"type": "boolean"}, "fields": {"type": "object"}, "created": {"type": "integer"}}}}}},
             "operations": {
@@ -252,14 +242,14 @@ impl Plugin for Kind {
         });
         if ns == "telegram" {
             // Telegram also receives (ADR 0148): the poll is a service, so the plugin needs serve
-            m["requires"]["capabilities"] = json!(["net", "secrets", "call", "serve"]);
-            m["permissions"] = json!({"telegram.watch": {"description": "Read whom the instance polls for (the instance's own clock)", "default": ["admin"]}});
+            m["requires"]["capabilities"] = json!(["net", "secrets", "call:@nuah/channels:channels.receive", "serve", "delegate"]);
+            m["permissions"] = json!({"telegram.watch": {"description": "Read whom the instance polls for (the instance's own clock)", "default": ["plugin:@nuah/channel-telegram"]}});
             m["settings_schema"] = json!({"type": "object", "properties": {"poll_seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 3, "title": "Seconds between looks for new messages", "x-tier": "operator", "x-apply": "service"}}, "additionalProperties": false});
-            // a new collection and a new field of the connections: schema version 2
-            m["data"]["schema"]["version"] = json!(2);
-            m["data"]["schema"]["collections"][WATCH] = json!({"type": "object", "required": ["who"], "properties": {"who": {"type": "object"}}});
+            // a new collection and a new field of the connections: schema version 2; the owner's approval in place of a copy of their roles: 3
+            m["data"]["schema"]["version"] = json!(3);
+            m["data"]["schema"]["collections"][WATCH] = json!({"type": "object", "properties": {"delegation": {"type": "string"}}});
             m["data"]["schema"]["collections"][conns(ns)]["properties"]["offset"] = json!({"type": "integer"});
-            m["operations"]["telegram.watching"] = json!({"kind": "query", "permission": "telegram.watch", "description": "Whom to poll for and who to act as"});
+            m["operations"]["telegram.watching"] = json!({"kind": "query", "permission": "telegram.watch", "description": "The connections to poll for, each with its owner's approval"});
             m["operations"]["telegram.cursor"] = json!({"kind": "command", "permission": "channels.use", "description": "Remember how far the messages were read (used by telegram.poll)",
                 "input": {"type": "object", "required": ["id", "offset"], "properties": {"id": {"type": "string"}, "offset": {"type": "integer"}}, "additionalProperties": false}});
             m["operations"]["telegram.poll"] = json!({"kind": "outbound", "permission": "channels.use", "description": "Look for new messages from your own chat and hand them to the product (the clock calls it)",
@@ -390,7 +380,7 @@ impl Plugin for Kind {
         if sp.ns == "telegram" {
             let conn = conns(sp.ns);
             b.op("telegram.watching", |tx, _| {
-                let list: Vec<Value> = tx.query(WATCH, &Query::new().limit(2000))?.items.iter().map(|d| json!({"id": d.id, "who": d.body["who"]})).collect();
+                let list: Vec<Value> = tx.query(WATCH, &Query::new().limit(2000))?.items.iter().filter(|d| d.body["delegation"].is_string()).map(|d| json!({"id": d.id, "delegation": d.body["delegation"]})).collect();
                 Ok(json!({"watch": list}))
             });
             b.op("telegram.cursor", move |tx, i| {
@@ -406,9 +396,13 @@ impl Plugin for Kind {
 
 /// Keep the index of connections to poll for in step with the connection (ADR 0148).
 fn watch(tx: &mut Tx, id: &str, on: bool) -> Result<()> {
+    if let Some(d) = tx.get(WATCH, id)? {
+        tx.revoke_delegation(text(&d.body, "delegation"))?;
+    }
     if on {
-        let w = tx.who();
-        tx.put(WATCH, id, json!({"who": {"subject": w.subject, "display": w.display, "roles": w.roles}}), Expect::Any)?;
+        let until = tx.now() + APPROVED_MS;
+        let approval = tx.delegate(NewDelegation { purpose: "Look for new messages from your Telegram chat".into(), operations: vec!["telegram.poll".into()], until })?;
+        tx.put(WATCH, id, json!({"delegation": approval}), Expect::Any)?;
     } else {
         tx.delete(WATCH, id)?;
     }

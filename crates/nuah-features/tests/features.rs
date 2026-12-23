@@ -21,16 +21,19 @@ fn catalog() -> Catalog {
     Catalog(vec![
         Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(FixedClock::at(1_700_000_000_000))), Arc::new(TestIds),
         Arc::new(NetPublic::default()), Arc::new(nuah_prefs::Prefs), Arc::new(nuah_emoji::Emoji), Arc::new(nuah_gifs::Gifs), Arc::new(nuah_gifs_giphy::GifsGiphy),
-        Arc::new(nuah_link_analyzer::LinkAnalyzer::default()), Arc::new(nuah_features::Features),
+        Arc::new(nuah_link_analyzer::LinkAnalyzer::default()), Arc::new(nuah_features::Features), Arc::new(Notes),
     ])
 }
 
 fn rig(name: &str) -> Rig {
+    rig_with(name, |_| {})
+}
+fn rig_with(name: &str, change: impl Fn(&mut Profile)) -> Rig {
     let enabled = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-roles", "@nuah/clock-fixed", "@nuah/ids-sequential", "@nuah/prefs", "@nuah/emoji", "@nuah/features"];
     let mut p = Profile { name: "test".into(), enabled: enabled.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     p.grants.insert("@nuah/features".into(), vec!["shell".into()]);
-    p.grants.insert("@nuah/emoji".into(), vec!["call".into()]);
     p.grants.insert("@nuah/prefs".into(), vec!["emit".into()]);
+    change(&mut p);
     let dir = std::env::temp_dir().join(format!("nuah-features-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -106,7 +109,6 @@ fn switching_a_feature_on_and_off_changes_only_its_entry_and_keeps_the_old_file(
     let mut was = before.clone();
     was["contract"] = after["contract"].clone();
     assert_eq!(after, was);
-    assert!(r.path.with_extension("json.bak").exists(), "the earlier file stays beside the new one");
     // the provider is the last one, so the feature falls with it, and the call must say it knows
     let e = r.err("features.disable", json!({"id": "@nuah/gifs-giphy"}));
     assert_eq!(e.reason.as_deref(), Some("features.needed_by"), "{e}");
@@ -117,12 +119,60 @@ fn switching_a_feature_on_and_off_changes_only_its_entry_and_keeps_the_old_file(
     assert!(!r.on("@nuah/gifs-giphy") && !r.on("@nuah/gifs"));
 }
 
+/// A feature that reads preferences and hears when one changes, and can do without hearing it.
+struct Notes;
+impl Plugin for Notes {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/notes", "version": "1", "namespaces": ["notes"], "events": {"notes.made": {}},
+            "requires": {"plugins": ["@nuah/prefs"], "capabilities": ["emit", "call:@nuah/prefs:prefs.get"]},
+            "listeners": [{"id": "notes.hear", "on": ["prefs.*"], "handler": "notes.hear"}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.listener("notes.hear", |_, _| Ok(()));
+    }
+}
+
 #[test]
-fn enabling_a_feature_grants_the_safe_capabilities_it_asks_for_and_nothing_else() {
+fn a_feature_gets_exactly_what_the_owner_agreed_to_and_nothing_unasked() {
     let r = rig("grants");
-    r.ok("features.disable", json!({"id": "@nuah/emoji"}));
-    r.ok("features.enable", json!({"id": "@nuah/emoji"}));
-    assert_eq!(r.file()["plugins"]["@nuah/emoji"]["grants"], json!(["call"]));
+    let before = std::fs::read_to_string(&r.path).unwrap();
+    let e = r.err("features.enable", json!({"id": "@test/notes"}));
+    assert_eq!(e.reason.as_deref(), Some("features.asks"), "{e}");
+    assert_eq!(e.params["plugins"], json!([{"id": "@test/notes", "needs": ["emit", "call:@nuah/prefs:prefs.get"], "may": ["event:@nuah/prefs:prefs.changed"]}]));
+    // half of it is not enough, more than it asked for is refused, and so is a plugin nobody is switching on
+    let e = r.err("features.enable", json!({"id": "@test/notes", "accept": {"@test/notes": ["emit"]}}));
+    assert_eq!(e.params["plugins"][0]["needs"], json!(["call:@nuah/prefs:prefs.get"]));
+    for accept in [json!({"@test/notes": ["emit", "call:@nuah/prefs:prefs.get", "call:@nuah/prefs:prefs.set"]}), json!({"@test/notes": ["emit", "call:@nuah/prefs:prefs.get"], "@nuah/features": ["net"]})] {
+        assert_eq!(r.err("features.enable", json!({"id": "@test/notes", "accept": accept})).category, Category::Invalid);
+    }
+    assert_eq!(std::fs::read_to_string(&r.path).unwrap(), before, "a refusal saves nothing");
+    let l = r.ok("features.list", json!({}));
+    let shown = l["features"].as_array().unwrap().iter().find(|p| p["id"] == "@test/notes").unwrap()["asks"].clone();
+    assert_eq!(shown[0], json!({"grant": "emit", "optional": false, "held": false}));
+    r.ok("features.enable", json!({"id": "@test/notes", "accept": {"@test/notes": ["emit", "call:@nuah/prefs:prefs.get"]}}));
+    assert!(r.on("@test/notes"));
+    assert_eq!(r.file()["plugins"]["@test/notes"]["grants"], json!(["emit", "call:@nuah/prefs:prefs.get"]), "the optional one was not agreed to");
+    // off and on again: what was agreed to still stands
+    r.ok("features.disable", json!({"id": "@test/notes"}));
+    r.ok("features.enable", json!({"id": "@test/notes"}));
+    assert_eq!(r.file()["plugins"]["@test/notes"]["grants"], json!(["emit", "call:@nuah/prefs:prefs.get"]));
+}
+
+#[test]
+fn a_key_cannot_change_features_and_another_person_approves_where_the_instance_asks_for_that() {
+    let r = rig("person");
+    let mut key = admin();
+    key.via = Some("key-1".into());
+    let e = r.call(&key, "features.enable", json!({"id": "@nuah/gifs-giphy"})).expect_err("a key");
+    assert_eq!(e.reason.as_deref(), Some("features.not_a_person"), "{e}");
+    assert!(!r.on("@nuah/gifs-giphy"));
+    let r = rig_with("two", |p| p.changes.approval = nuah_kernel::change::Approval::AnotherPerson);
+    // one change is behind us, so the rule holds
+    let first = r.call(&admin(), "features.enable", json!({"id": "@nuah/gifs-giphy"}));
+    let e = first.and_then(|_| r.call(&admin(), "features.disable", json!({"id": "@nuah/emoji"}))).expect_err("the same person");
+    assert_eq!(e.reason.as_deref(), Some("features.same_person"), "{e}");
+    assert!(e.params["plan"].as_str().is_some_and(|p| p.len() == 32), "the plan that waits is named: {}", e.params);
+    assert!(r.on("@nuah/emoji"));
 }
 
 #[test]

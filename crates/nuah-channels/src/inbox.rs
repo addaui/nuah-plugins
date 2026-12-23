@@ -19,7 +19,7 @@ impl Plugin for Inbox {
             "id": "@nuah/channel-inbox", "version": "0.1.0", "name": "Inbox", "namespaces": ["inbox"],
             "description": "The app itself as a channel: messages kept in your own list, with an unread count",
             "requires": {"extension_points": ["channels.kind@^1"], "plugins": ["@nuah/channels"]},
-            "provides": [{"extension_point": "channels.kind"}],
+            "provides": [{"extension_point": "channels.kind", "operations": ["inbox.send"]}],
             "data": {"schema": {"version": 1, "collections": {
                 "inbox.items": {"type": "object", "per_subject": true, "required": ["text"], "properties": {"title": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": 3000}, "link": {"type": "string", "maxLength": 500}, "read": {"type": "boolean"}, "at": {"type": "integer", "index": true}}},
                 "inbox.connections": {"type": "object", "per_subject": true, "required": ["label"], "properties": {"label": {"type": "string"}, "enabled": {"type": "boolean"}}}}}},

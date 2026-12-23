@@ -9,8 +9,9 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
-nuah-kernel = { git = "https://github.com/addaui/nuah", tag = "v0.23.0" }
-nuah-adapters = { git = "https://github.com/addaui/nuah", tag = "v0.23.0" }
-nuah-shell = { git = "https://github.com/addaui/nuah", tag = "v0.23.0" }
+nuah-kernel = { path = "/home/addaui/.cache/nuah-release/audit/crates/nuah-kernel" }
+nuah-adapters = { path = "/home/addaui/.cache/nuah-release/audit/crates/nuah-adapters" }
+nuah-shell = { path = "/home/addaui/.cache/nuah-release/audit/crates/nuah-shell" }
 serde_json = "1.0.154"
 parking_lot = "0.12"
+

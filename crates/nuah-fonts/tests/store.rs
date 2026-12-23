@@ -34,7 +34,7 @@ fn core() -> Core {
     let mut enabled: Vec<String> = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@test/net", "@nuah/fonts"].iter().map(|s| s.to_string()).collect();
     enabled.extend(font_set_ids());
     let mut profile = Profile { name: "t".into(), enabled, ..Default::default() };
-    profile.grants.insert("@nuah/fonts".into(), vec!["net".into(), "call".into()]);
+    profile.grants.insert("@nuah/fonts".into(), vec!["net".into()]);
     Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile }).unwrap_or_else(|p| panic!("{p:#?}"))
 }
 fn ann() -> Identity { Identity::new("ann", "Ann", &["member"]) }

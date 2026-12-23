@@ -20,6 +20,9 @@ const MAX_ACTIVE: usize = 64;
 /// device call gives up after fifteen. Read as interrupted, and stored so.
 const IDLE_MS: i64 = 30 * 60 * 1000;
 
+/// How long a person's approval of one run lasts at most; it ends with the run.
+const APPROVED_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
 fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).expect("a valid manifest")
 }
@@ -71,9 +74,23 @@ fn settle(tx: &mut Tx, mut d: Doc) -> Result<Doc> {
     d.body["finished"] = json!(tx.now());
     d.body["reason"] = json!(why);
     let rf = text(&d.body, "ref").to_string();
+    release(tx, &mut d.body)?;
     tx.put(RUNS, &run, d.body.clone(), Expect::Any)?;
     record(tx, &run, &rf, "run.interrupted", json!({"why": why}))?;
     Ok(d)
+}
+
+/// The person starting a run approves this run and nothing else: its executor, and noting how it ended.
+fn approve(tx: &mut Tx, executor: &str) -> Result<String> {
+    let until = tx.now() + APPROVED_MS;
+    tx.delegate(NewDelegation { purpose: format!("Work on a run of {executor}"), operations: vec![executor.into(), "runs.finish".into()], until })
+}
+/// The run is over, and the approval with it.
+fn release(tx: &mut Tx, body: &mut Value) -> Result<()> {
+    if let Some(id) = body.as_object_mut().and_then(|o| o.remove("delegation")) {
+        tx.revoke_delegation(id.as_str().unwrap_or(""))?;
+    }
+    Ok(())
 }
 
 /// Add an entry to a run's log and tell the person's open screens.
@@ -93,8 +110,8 @@ struct Launcher {
 }
 
 impl Launcher {
-    /// Work on a run in the background as the person who started it.
-    fn launch(self: &Arc<Self>, who: Identity, run: String, input: Value, resumed: bool) -> Result<()> {
+    /// Work on a run in the background, for the person who started it, under the approval they gave with it.
+    fn launch(self: &Arc<Self>, approval: String, run: String, input: Value, resumed: bool) -> Result<()> {
         let core = self.core.lock().unwrap().clone().ok_or_else(|| Error::internal("runs are not running: the service of @nuah/runs has not started"))?;
         if self.active.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIVE {
             self.active.fetch_sub(1, Ordering::SeqCst);
@@ -104,13 +121,13 @@ impl Launcher {
         std::thread::Builder::new()
             .name("nuah-run".into())
             .spawn(move || {
-                let r = core.call_as(&who, text(&input, "executor"), json!({"run": run, "ref": input["ref"], "input": input["input"], "resumed": resumed}), None);
+                let r = core.call_delegated(&approval, text(&input, "executor"), json!({"run": run, "ref": input["ref"], "input": input["input"], "resumed": resumed}));
                 let mut fin = json!({"run": run});
                 match r {
                     Ok(out) => {
                         fin["status"] = json!("done");
                         for k in ["usage", "cost", "cost_source", "currency"] {
-                            if let Some(v) = out.output.get(k).filter(|v| !v.is_null()) {
+                            if let Some(v) = out.get(k).filter(|v| !v.is_null()) {
                                 fin[k] = v.clone();
                             }
                         }
@@ -126,7 +143,7 @@ impl Launcher {
                         }
                     }
                 }
-                let _ = core.call_as(&who, "runs.finish", fin, None);
+                let _ = core.call_delegated(&approval, "runs.finish", fin);
                 me.active.fetch_sub(1, Ordering::SeqCst);
             })
             .map_err(|e| Error::internal(format!("cannot start a run: {e}")))?;
@@ -165,7 +182,7 @@ impl Plugin for Runs {
         manifest(json!({
             "id": "@nuah/runs", "version": "0.1.0", "name": "Runs", "namespaces": ["runs"],
             "description": "Long work that has an id, steps you can follow, a stop button and survives a restart: a product names the operation that does the work",
-            "requires": {"capabilities": ["emit", "serve", "call"]},
+            "requires": {"capabilities": ["emit", "serve", "delegate"]},
             "permissions": {"runs.use": {"description": "Start, follow and stop your own runs", "default": ["admin", "member"]}},
             "events": {"runs.event": {}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/runs.json")).expect("the schema file is JSON")},
@@ -196,17 +213,17 @@ impl Plugin for Runs {
         let stamp = self.stamp.clone();
         b.op("runs.create", move |tx, i| {
             let (rf, kind) = (text(&i, "ref").to_string(), text(&i, "kind").to_string());
-            let d = tx.create(RUNS, json!({"kind": kind, "ref": rf, "executor": text(&i, "executor"), "input": i.get("input").cloned().unwrap_or(json!({})), "meta": i.get("meta").cloned().unwrap_or(json!({})), "status": "running", "started": tx.now(), "boot": stamp.clone().unwrap_or_else(|| boot_id().to_string())}))?;
+            let approval = approve(tx, text(&i, "executor"))?;
+            let d = tx.create(RUNS, json!({"delegation": approval, "kind": kind, "ref": rf, "executor": text(&i, "executor"), "input": i.get("input").cloned().unwrap_or(json!({})), "meta": i.get("meta").cloned().unwrap_or(json!({})), "status": "running", "started": tx.now(), "boot": stamp.clone().unwrap_or_else(|| boot_id().to_string())}))?;
             record(tx, &d.id, &rf, "run.started", json!({}))?;
-            Ok(json!({"run": d.id}))
+            Ok(json!({"run": d.id, "delegation": approval}))
         });
         let launcher = self.launcher.clone();
         b.outbound("runs.start", move |cx, i| {
-            let who = cx.who().clone();
             let created = cx.call("runs.create", json!({"executor": i["executor"], "ref": i.get("ref").cloned().unwrap_or(json!("")), "kind": i.get("kind").cloned().unwrap_or(json!("")), "input": i.get("input").cloned().unwrap_or(json!({})), "meta": i.get("meta").cloned().unwrap_or(json!({}))}))?;
             let run = text(&created, "run").to_string();
             let launch = json!({"executor": i["executor"], "ref": i.get("ref").cloned().unwrap_or(json!("")), "input": i.get("input").cloned().unwrap_or(json!({}))});
-            if let Err(e) = launcher.launch(who, run.clone(), launch, false) {
+            if let Err(e) = launcher.launch(text(&created, "delegation").into(), run.clone(), launch, false) {
                 let _ = cx.call("runs.finish", json!({"run": run, "status": "failed", "error": e.message}));
                 return Err(e);
             }
@@ -219,9 +236,9 @@ impl Plugin for Runs {
             if got["status"] != "interrupted" {
                 return Err(Error::new(Category::Conflict, "runs.not_interrupted", "only an interrupted run can be resumed").with_reason("runs.not_interrupted"));
             }
-            cx.call("runs.reopen", json!({"run": run}))?;
+            let again = cx.call("runs.reopen", json!({"run": run}))?;
             let full = cx.call("runs.input", json!({"run": run}))?;
-            launcher.launch(cx.who().clone(), run.clone(), full, true)?;
+            launcher.launch(text(&again, "delegation").into(), run.clone(), full, true)?;
             Ok(json!({"run": run}))
         });
         b.op("runs.remove", |tx, i| {
@@ -235,7 +252,7 @@ impl Plugin for Runs {
                 if page.items.is_empty() {
                     break;
                 }
-                for d in page.items {
+                for mut d in page.items {
                     loop {
                         let ev = tx.query(EVENTS, &Query::new().eq("run", d.id.as_str()).limit(200))?;
                         if ev.items.is_empty() {
@@ -245,6 +262,7 @@ impl Plugin for Runs {
                             tx.delete(EVENTS, &e.id)?;
                         }
                     }
+                    release(tx, &mut d.body)?;
                     tx.delete(RUNS, &d.id)?;
                     n += 1;
                 }
@@ -256,13 +274,16 @@ impl Plugin for Runs {
             let mut r = tx.get(RUNS, run)?.ok_or_else(|| Error::not_found("run"))?;
             r.body["status"] = json!("running");
             r.body["boot"] = json!(boot_id());
+            release(tx, &mut r.body)?;
+            let approval = approve(tx, text(&r.body, "executor"))?;
+            r.body["delegation"] = json!(approval);
             if let Some(o) = r.body.as_object_mut() {
                 o.remove("finished");
             }
             let rf = text(&r.body, "ref").to_string();
             tx.put(RUNS, run, r.body, Expect::Any)?;
             record(tx, run, &rf, "run.resumed", json!({}))?;
-            Ok(json!({}))
+            Ok(json!({"delegation": approval}))
         });
         b.op("runs.input", |tx, i| {
             let r = tx.get(RUNS, text(&i, "run"))?.ok_or_else(|| Error::not_found("run"))?;
@@ -332,6 +353,7 @@ impl Plugin for Runs {
         b.op("runs.finish", |tx, i| {
             let run = text(&i, "run");
             let mut r = tx.get(RUNS, run)?.ok_or_else(|| Error::not_found("run"))?;
+            release(tx, &mut r.body)?;
             // a run the person stopped stays stopped, but what it used before the stop is still what was spent
             if r.body["status"] == "cancelled" {
                 for k in ["usage", "cost", "cost_source", "currency"] {

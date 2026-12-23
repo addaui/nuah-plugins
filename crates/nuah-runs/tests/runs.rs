@@ -14,7 +14,7 @@ impl Plugin for Counter {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({
             "id": "@test/counter", "version": "1", "namespaces": ["counter"],
-            "requires": {"capabilities": ["call"]},
+            "requires": {"capabilities": ["call:@nuah/runs:runs.status", "call:@nuah/runs:runs.record"]},
             "permissions": {"counter.use": {"default": ["member"]}},
             "operations": {"counter.run": {"kind": "outbound", "permission": "counter.use"}}
         }))
@@ -38,16 +38,40 @@ impl Plugin for Counter {
     }
 }
 
+/// Sign-in that knows everybody by name, so an approval can be worked under as the person who gave it.
+static GONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(vec![]);
+struct Everybody;
+impl Auth for Everybody {
+    fn name(&self) -> &str {
+        "everybody"
+    }
+    fn authenticate(&self, _: &dyn DbRead, credential: &str, _: Millis) -> Result<Option<Identity>> {
+        Ok(Some(who(credential)))
+    }
+    fn person(&self, _: &dyn DbRead, subject: &str) -> Result<Option<Identity>> {
+        Ok((!GONE.lock().unwrap().iter().any(|g| g == subject)).then(|| who(subject)))
+    }
+}
+struct EverybodyPlugin;
+impl Plugin for EverybodyPlugin {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/everybody", "version": "1", "fills": "auth"})).unwrap()
+    }
+    fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
+        Ok(Some(PortImpl::Auth(Arc::new(Everybody))))
+    }
+}
+
 fn start() -> (Core, Services) {
     start_with(Runs::default())
 }
 fn start_with(runs: Runs) -> (Core, Services) {
-    let mut enabled: Vec<String> = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@nuah/runs", "@test/counter"].map(String::from).to_vec();
+    let mut enabled: Vec<String> = ["@nuah/db-memory", "@test/everybody", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@nuah/runs", "@test/counter"].map(String::from).to_vec();
     enabled.sort();
     let mut p = Profile { name: "test".into(), enabled, ..Default::default() };
-    p.grants.insert("@nuah/runs".into(), vec!["emit".into(), "serve".into(), "call".into()]);
-    p.grants.insert("@test/counter".into(), vec!["call".into()]);
-    let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds)]);
+    p.grants.insert("@nuah/runs".into(), vec!["emit".into(), "serve".into(), "delegate".into()]);
+    p.grants.insert("@test/counter".into(), vec!["call:@nuah/runs:runs.status".into(), "call:@nuah/runs:runs.record".into()]);
+    let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds)]);
     cat.0.push(Arc::new(runs));
     cat.0.push(Arc::new(Counter));
     let core = Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}"));
@@ -152,4 +176,24 @@ fn settle_ends_a_run_from_a_gone_process_and_answers_how_many() {
     assert_eq!(call(&c, &a, "runs.settle", json!({})).unwrap()["ended"], 0, "a second look finds nothing");
     let kinds: Vec<String> = call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap().to_string()).collect();
     assert_eq!(kinds, ["run.started", "run.interrupted"], "its log says what happened");
+}
+
+#[test]
+fn a_run_needs_its_persons_approval_and_stops_when_the_person_is_gone() {
+    let (c, _s) = start();
+    let a = who("alice");
+    assert_eq!(call(&c, &a, "runs.start", json!({"executor": "nobody.has_this"})).unwrap_err().category, Category::NotFound, "only an operation that is there");
+    let mut key = who("alice");
+    key.via = Some("key-1".into());
+    assert_eq!(call(&c, &key, "runs.start", json!({"executor": "counter.run"})).unwrap_err().category, Category::Denied, "a key gives no approval");
+    let z = who("zoe");
+    let run = call(&c, &z, "runs.start", json!({"executor": "counter.run", "input": {"n": 50}})).unwrap()["run"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(150));
+    GONE.lock().unwrap().push("zoe".into());
+    std::thread::sleep(Duration::from_millis(150));
+    let steps = || call(&c, &z, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().len();
+    let n = steps();
+    assert!(n > 1 && n < 20, "{n}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(steps(), n, "no step for an account that is closed");
 }

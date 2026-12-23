@@ -32,7 +32,6 @@ fn core(with_pictures: bool) -> Core {
     }
     let mut profile = Profile { name: "t".into(), enabled, ..Default::default() };
     profile.grants.insert("@nuah/prefs".into(), vec!["emit".into()]);
-    profile.grants.insert("@nuah/emoji".into(), vec!["call".into()]);
     Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile }).unwrap_or_else(|p| panic!("{p:#?}"))
 }
 

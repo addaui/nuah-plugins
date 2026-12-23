@@ -169,7 +169,7 @@ impl Plugin for FontStore {
         manifest(json!({
             "id": "@nuah/fonts", "version": "0.1.0", "name": "Font store", "namespaces": ["fonts"],
             "description": "Fetches a web-hosted font once, through the net Port, keeps it and serves it, so a viewer's browser contacts only this server (ADR 0090). It fetches only addresses that a font plugin names.",
-            "requires": {"capabilities": ["net", "call"]},
+            "requires": {"capabilities": ["net"]},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/fonts.json")).expect("the schema file is JSON")},
             "permissions": {"fonts.store": {"description": "Keep a font file (only the store itself, after it has fetched and checked it)", "default": ["plugin:@nuah/fonts"]}},
             "operations": {

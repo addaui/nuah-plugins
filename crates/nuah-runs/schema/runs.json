@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "collections": {
     "runs.runs": {
       "type": "object",
@@ -34,6 +34,10 @@
         },
         "boot": {
           "type": "string"
+        },
+        "delegation": {
+          "type": "string",
+          "description": "The person's approval this run works under; it ends with the run"
         },
         "started": {
           "type": "integer",

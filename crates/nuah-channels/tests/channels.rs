@@ -51,16 +51,43 @@ fn StubNetPlugin_net(s: Seen) -> StubNet {
     StubNet(s)
 }
 
+/// Sign-in that knows everybody by name, so an approval can be worked under as the person who gave it.
+static GONE: Mutex<Vec<String>> = Mutex::new(vec![]);
+struct Everybody;
+impl Auth for Everybody {
+    fn name(&self) -> &str {
+        "everybody"
+    }
+    fn authenticate(&self, _: &dyn DbRead, credential: &str, _: Millis) -> Result<Option<Identity>> {
+        Ok(Some(who(credential)))
+    }
+    fn person(&self, _: &dyn DbRead, subject: &str) -> Result<Option<Identity>> {
+        Ok((!GONE.lock().iter().any(|g| g == subject)).then(|| who(subject)))
+    }
+}
+struct EverybodyPlugin;
+impl Plugin for EverybodyPlugin {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/everybody", "version": "1", "fills": "auth"})).unwrap()
+    }
+    fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
+        Ok(Some(PortImpl::Auth(Arc::new(Everybody))))
+    }
+}
+
 /// A product: lists two topics.
 struct Product;
 impl Plugin for Product {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/product", "version": "1", "namespaces": ["test"],
-            "provides": [{"extension_point": "channels.topic"}, {"extension_point": "channels.inbound"}],
-            "operations": {"test.reply": {"kind": "command", "permission": "channels.use", "input": {"type": "object"}}}})).unwrap()
+            "provides": [{"extension_point": "channels.topic"}, {"extension_point": "channels.inbound", "operations": ["test.reply"]}],
+            "operations": {"test.reply": {"kind": "command", "permission": "channels.use", "input": {"type": "object"}},
+                "test.unlisted": {"kind": "command", "permission": "channels.use", "input": {"type": "object"}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
-        b.provide("channels.inbound", |_, _| Ok(json!({"op": "test.reply"})));
+        b.provide("channels.inbound", |_, _| Ok(json!({"op": ["test.unlisted", "test.reply"]})));
+        // it answers this one too, and never offered it: nobody granted it, so it is not run
+        b.op("test.unlisted", |_, _| Ok(json!({"handled": true, "reply": "I should not have been asked."})));
         b.op("test.reply", |_, i| {
             let t = i["text"].as_str().unwrap_or("").to_lowercase();
             Ok(if t == "yes" { json!({"handled": true, "reply": "Allowed."}) } else { json!({"handled": false}) })
@@ -71,16 +98,22 @@ impl Plugin for Product {
 
 fn core() -> (Core, Seen) {
     let seen: Seen = Arc::new(Mutex::new(vec![]));
-    let mut enabled: Vec<String> = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@nuah/net-stub", "@nuah/channels", "@test/product"].map(String::from).to_vec();
-    let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(StubNetPlugin(seen.clone())), Arc::new(Channels), Arc::new(Product)]);
+    let mut enabled: Vec<String> = ["@nuah/db-memory", "@test/everybody", "@nuah/secrets-file", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@nuah/net-stub", "@nuah/channels", "@test/product"].map(String::from).to_vec();
+    let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(nuah_adapters::SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(StubNetPlugin(seen.clone())), Arc::new(Channels), Arc::new(Product)]);
     let mut p = Profile { name: "test".into(), ..Default::default() };
-    p.grants.insert("@nuah/channels".into(), vec!["call".into()]);
+    let mut sends = vec!["call:@test/product:test.reply".to_string()];
     for k in kind_plugins() {
         let m = k.manifest();
         enabled.push(m.id.clone());
-        p.grants.insert(m.id.clone(), if m.id == "@nuah/channel-inbox" { vec![] } else if m.id == "@nuah/channel-telegram" { vec!["net".into(), "secrets".into(), "call".into(), "serve".into()] } else { vec!["net".into(), "secrets".into(), "call".into()] });
+        p.grants.insert(m.id.clone(), if m.id == "@nuah/channel-inbox" { vec![] } else if m.id == "@nuah/channel-telegram" { vec!["net".into(), "secrets".into(), "call:@nuah/channels:channels.receive".into(), "serve".into(), "delegate".into()] } else { vec!["net".into(), "secrets".into()] });
+        sends.push(format!("call:{}:{}.send", m.id, m.namespaces[0]));
         cat.0.push(k);
     }
+    p.grants.insert("@nuah/channels".into(), sends);
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let key = std::env::temp_dir().join(format!("nuah-channels-{}-{}.key", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": key}));
+    p.settings.insert("@nuah/channel-telegram".into(), json!({"poll_seconds": 1}));
     p.enabled = enabled;
     (Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}")), seen)
 }
@@ -241,21 +274,31 @@ fn a_telegram_connection_receives_only_from_its_own_private_chat_skips_the_backl
 }
 
 #[test]
-fn the_clock_polls_for_each_watched_connection_as_its_owner_and_removing_a_connection_stops_it() {
-    let (c, _) = core();
-    let ana = who("ana");
+fn the_clock_polls_under_the_owners_approval_and_stops_when_it_or_the_owner_is_gone() {
+    let (c, seen) = core();
+    let _services = c.start_services().unwrap();
+    let cleo = who("cleo");
     let token = "222222:token-for-the-clock-test";
-    let id = call(&c, &ana, "telegram.add", json!({"label": "me", "fields": {"token": token, "chat_id": "7"}})).unwrap()["id"].as_str().unwrap().to_string();
-    let system = Identity::new("channels", "Channels", &["admin"]);
-    assert_eq!(call(&c, &system, "telegram.watching", json!({})).unwrap()["watch"].as_array().unwrap().len(), 1);
-    // only the instance's clock reads the list
-    assert!(call(&c, &ana, "telegram.watching", json!({})).is_err());
-    assert_eq!(nuah_channels::poll_all(&c), 1);
-    call(&c, &ana, "telegram.update", json!({"id": id, "enabled": false})).unwrap();
-    assert_eq!(nuah_channels::poll_all(&c), 0, "a switched-off connection is not polled");
-    call(&c, &ana, "telegram.update", json!({"id": id, "enabled": true})).unwrap();
-    call(&c, &ana, "telegram.remove", json!({"id": id})).unwrap();
-    assert_eq!(nuah_channels::poll_all(&c), 0);
+    let id = call(&c, &cleo, "telegram.add", json!({"label": "me", "fields": {"token": token, "chat_id": "7"}})).unwrap()["id"].as_str().unwrap().to_string();
+    let looks = || {
+        let before = seen.lock().len();
+        std::thread::sleep(std::time::Duration::from_millis(1600));
+        seen.lock()[before..].iter().filter(|r| r.0.contains(token) && r.0.contains("getUpdates")).count()
+    };
+    assert!(looks() >= 1, "it is polled");
+    // nobody else reads the list or acts from it, an administrator neither
+    for who in [who("cleo"), Identity::new("root", "root", &["admin"])] {
+        assert_eq!(call(&c, &who, "telegram.watching", json!({})).unwrap_err().category, Category::Denied);
+    }
+    call(&c, &cleo, "telegram.update", json!({"id": id, "enabled": false})).unwrap();
+    assert_eq!(looks(), 0, "a switched-off connection is not polled");
+    call(&c, &cleo, "telegram.update", json!({"id": id, "enabled": true})).unwrap();
+    assert!(looks() >= 1, "switched on again, it is");
+    GONE.lock().push("cleo".into());
+    assert_eq!(looks(), 0, "nobody works for an account that is closed");
+    let mut key = who("ana");
+    key.via = Some("key-1".into());
+    assert_eq!(call(&c, &key, "telegram.add", json!({"label": "x", "fields": {"token": "444444:abcdefgh", "chat_id": "7"}})).unwrap_err().category, Category::Denied, "a key gives no standing approval");
 }
 
 #[test]

@@ -13,7 +13,7 @@ use std::sync::Arc;
 mod inbox;
 mod kinds;
 pub use inbox::Inbox;
-pub use kinds::{poll_all, Field, Kind, Msg, Req, Spec, SPECS};
+pub use kinds::{Field, Kind, Msg, Req, Spec, SPECS};
 
 pub const ROUTES: &str = "channels.routes";
 pub const HISTORY: &str = "channels.history";
@@ -68,12 +68,12 @@ impl Plugin for Channels {
         manifest(json!({
             "id": "@nuah/channels", "version": "0.1.0", "name": "Channels", "namespaces": ["channels"],
             "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
-            "requires": {"capabilities": ["call"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1"]},
+            "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1"]},
             "defines": {"extension_points": {
                 "channels.kind": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                    "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. Its send operation takes {id, title, text, link} and sends to that connection"},
+                    "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
                 "channels.inbound": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The first that says handled wins and its reply goes back on the same connection"},
+                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection"},
                 "channels.topic": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "What a product can tell a person about. Input {}; each provider answers {topics: [{topic, title, description, default}]}"}}},
             "permissions": {"channels.use": {"description": "Manage your own channels and be notified through them", "default": ["admin", "member"]}},

@@ -69,7 +69,7 @@ impl Plugin for Emoji {
         manifest(json!({
             "id": "@nuah/emoji", "version": "0.1.0", "name": "Emoji", "namespaces": ["emoji"],
             "description": "Which picture set shows the emoji: the device's own, a look from a font, or a set a plugin ships",
-            "requires": {"capabilities": ["call"], "extension_points": ["emoji.set"]},
+            "requires": {"extension_points": ["emoji.set"]},
             "defines": {"extension_points": {"emoji.set": {"policy": "many",
                 "description": "A plugin answers with the emoji sets it offers: {sets: [{id, name: {en, ar?}, kind: \"font\"|\"images\", family?, url?}]}. A font set names a family the device may have; an images set gives a URL with {code} in it.",
                 "input": {"type": "object"}}}},

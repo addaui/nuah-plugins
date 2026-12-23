@@ -117,6 +117,8 @@ impl Plugin for BoardOptions {
             "items": [
                 {"key": "board_cards", "group": "board", "type": "choice", "choices": ["roomy", "tight"], "per_scheme": false, "basic": true, "label": {"en": "Cards", "ar": "البطاقات"}},
                 {"key": "board_ids", "group": "board", "type": "bool", "per_scheme": false, "basic": true, "label": {"en": "Ids", "ar": "المعرفات"}},
+                {"key": "sig.ids", "group": "board", "type": "bool", "per_scheme": false, "basic": false, "label": {"en": "Mono ids", "ar": "معرّفات"}},
+                {"key": "accent", "group": "board", "type": "bool", "per_scheme": false, "basic": false, "label": {"en": "Not its own", "ar": "ليست له"}},
                 {"key": "board_wip", "group": "board", "type": "number", "min": 1, "max": 9, "per_scheme": false, "basic": false, "label": {"en": "Work in progress", "ar": "قيد العمل"}},
             ],
         })));
@@ -197,4 +199,12 @@ fn what_a_provider_stored_drops_out_when_its_plugin_is_gone_and_the_rest_stays()
     let plain = Core::start(&dist(&["@nuah/appearance"], true)).unwrap_or_else(|p| panic!("{p:#?}"));
     let _ = plain;
     assert_eq!(core.call_as(&me(), "appearance.get", json!({}), None).unwrap().output["overrides"]["r"], 11);
+}
+
+#[test]
+fn a_product_lists_the_signature_elements_it_draws_and_takes_no_other_name_of_appearance() {
+    let keys = list(&with_board());
+    assert_eq!(keys.iter().filter(|k| *k == "sig.ids").count(), 1);
+    assert_eq!(keys.iter().filter(|k| *k == "accent").count(), 1, "the accent stays Appearance's own");
+    assert!(!keys.contains(&"sig.orbit".to_string()), "an element nobody draws is not listed");
 }

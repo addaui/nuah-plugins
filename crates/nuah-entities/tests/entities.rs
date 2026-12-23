@@ -77,6 +77,8 @@ fn core() -> Core {
     let enabled = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-allow-all", "@nuah/clock-system", "@nuah/ids-random", "@nuah/entities", "@test/notes"];
     let mut profile = Profile { name: "t".into(), enabled: enabled.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     profile.grants.insert("@test/notes".into(), vec!["emit".into()]);
+    // the index hears exactly the events it was given
+    profile.grants.insert("@nuah/entities".into(), ["saved", "removed", "odd", "cleared"].iter().map(|k| format!("event:@test/notes:notes.{k}")).collect());
     Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile }).unwrap_or_else(|p| panic!("{p:#?}"))
 }
 
