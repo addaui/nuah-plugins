@@ -1,13 +1,26 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "fonts.files": {
       "type": "object",
-      "required": ["url", "size", "data"],
+      "x-refs": "complete",
+      "required": [
+        "url",
+        "size",
+        "data"
+      ],
       "properties": {
-        "url": {"type": "string"},
-        "size": {"type": "integer", "minimum": 0},
-        "data": {"type": "string", "description": "The font file, base64"}
+        "url": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "data": {
+          "type": "string",
+          "description": "The font file, base64"
+        }
       }
     }
   }

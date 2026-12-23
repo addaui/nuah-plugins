@@ -144,7 +144,7 @@ pub struct Editor;
 impl Plugin for Editor {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({
-            "id": "@nuah/editor", "version": "0.1.0", "name": "Editor", "namespaces": ["editor"],
+            "id": "@nuah/editor", "version": "0.2.0", "name": "Editor", "namespaces": ["editor"],
             "description": "The editor: a host that knows no feature; element plugins bring every element as a Browser module",
             "defines": {"extension_points": {
                 "editor.element": {"policy": "many", "browser": true, "version": "1.0.0", "input": {"type": "object"}, "data": kinds_schema(),

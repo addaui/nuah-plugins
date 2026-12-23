@@ -205,7 +205,7 @@ impl Plugin for Entities {
         let kind = json!({"type": "string", "minLength": 3, "maxLength": 80});
         let id = json!({"type": "string", "minLength": 1, "maxLength": 200});
         serde_json::from_value(json!({
-            "id": "@nuah/entities", "version": "0.1.0", "name": "Entities", "namespaces": ["entities"],
+            "id": "@nuah/entities", "version": "0.2.0", "name": "Entities", "namespaces": ["entities"],
             "description": "One index of everything that can be found or referred to; plugins announce their entities in their events",
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/entities.json")).expect("the schema file is JSON")},
             "listeners": [{"id": "entities.record", "on": ["*"], "handler": "entities.record"}],

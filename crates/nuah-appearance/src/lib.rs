@@ -398,7 +398,7 @@ pub struct Appearance;
 impl Plugin for Appearance {
     fn manifest(&self) -> Manifest {
         manifest(json!({
-            "id": "@nuah/appearance", "version": "0.1.0", "name": "Appearance", "namespaces": ["appearance"],
+            "id": "@nuah/appearance", "version": "0.2.0", "name": "Appearance", "namespaces": ["appearance"],
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
             "requires": {"capabilities": ["emit"], "extension_points": ["appearance.items@^1"]},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"}}},

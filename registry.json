@@ -47,7 +47,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -455,7 +455,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-files",
@@ -568,7 +568,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-fonts",
@@ -791,7 +791,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-runs",

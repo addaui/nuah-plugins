@@ -1,11 +1,17 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "appearance.overrides": {
       "type": "object",
-      "required": ["overrides"],
+      "x-refs": "complete",
+      "required": [
+        "overrides"
+      ],
       "properties": {
-        "overrides": {"type": "object", "description": "Token name to value, each checked against the token schema by this plugin"}
+        "overrides": {
+          "type": "object",
+          "description": "Token name to value, each checked against the token schema by this plugin"
+        }
       }
     }
   }
