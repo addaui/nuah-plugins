@@ -1646,6 +1646,7 @@ dependencies = [
 [[package]]
 name = "nuah-adapters"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1678,6 +1679,7 @@ dependencies = [
 [[package]]
 name = "nuah-author"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "nuah-behaviours",
  "nuah-kernel",
@@ -1690,6 +1692,7 @@ dependencies = [
 [[package]]
 name = "nuah-behaviours"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "nuah-kernel",
  "serde",
@@ -1814,6 +1817,7 @@ dependencies = [
 [[package]]
 name = "nuah-http"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "async-stream",
  "axum",
@@ -1829,6 +1833,7 @@ dependencies = [
 [[package]]
 name = "nuah-kernel"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "semver",
  "serde",
@@ -1937,6 +1942,7 @@ dependencies = [
 [[package]]
 name = "nuah-rules"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "nuah-kernel",
  "serde",
@@ -1957,6 +1963,7 @@ dependencies = [
 [[package]]
 name = "nuah-shell"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "clap",
  "nuah-adapters",
@@ -1982,6 +1989,7 @@ dependencies = [
 [[package]]
 name = "nuah-verify"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "nuah-adapters",
  "nuah-author",
@@ -1995,6 +2003,7 @@ dependencies = [
 [[package]]
 name = "nuah-worker"
 version = "0.24.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.24.0#b44abc07bda1b500548fe24b6da3433e0e2c68dc"
 dependencies = [
  "base64 0.22.1",
  "nuah-kernel",
