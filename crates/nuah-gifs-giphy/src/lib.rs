@@ -48,9 +48,9 @@ pub fn descriptor(settings: &Value) -> Value {
 impl Plugin for GifsGiphy {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({
-            "id": "@nuah/gifs-giphy", "version": "0.1.0", "name": "GIPHY", "namespaces": ["gifs-giphy"],
+            "id": "@nuah/gifs-giphy", "version": "0.2.0", "name": "GIPHY", "namespaces": ["gifs-giphy"],
             "description": "GIPHY as the GIF source. The browser calls GIPHY itself, as GIPHY's rules ask; this plugin only describes the calls and allows the site.",
-            "requires": {"plugins": ["@nuah/gifs"]},
+            "requires": {"extension_points": ["gifs.provider@^1"]},
             "provides": [{"extension_point": "gifs.provider"}],
             "connect": ["https://api.giphy.com"],
             "images": ["https://media.giphy.com", "https://media0.giphy.com", "https://media1.giphy.com", "https://media2.giphy.com", "https://media3.giphy.com", "https://media4.giphy.com", "https://i.giphy.com"],

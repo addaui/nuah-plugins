@@ -21,4 +21,13 @@ nuah-link-analyzer = { path = "../nuah-link-analyzer" }
 nuah-metric-prometheus = { path = "../nuah-metric-prometheus" }
 nuah-files = { path = "../nuah-files" }
 nuah-tasks = { path = "../nuah-tasks" }
+nuah-features = { path = "../nuah-features" }
+nuah-mcp = { path = "../nuah-mcp" }
+nuah-previews = { path = "../nuah-previews" }
+nuah-editor = { path = "../nuah-editor" }
+nuah-editor-basic = { path = "../nuah-editor-basic" }
+nuah-mermaid = { path = "../nuah-mermaid" }
+nuah-excalidraw = { path = "../nuah-excalidraw" }
+nuah-notebook = { path = "../nuah-notebook" }
+nuah-python = { path = "../nuah-python" }
 serde_json = { workspace = true }

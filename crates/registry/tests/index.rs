@@ -24,6 +24,48 @@ fn ids_are_unique_and_settings_are_annotated() {
     }
 }
 
+/// A plugin that only fills a point names the point at a version, never the plugin that defines it (Nuah ADR 0095, BIND-02): whoever
+/// offers that point will do. One that also calls the other plugin by name, hears its events or reads its data needs that very plugin.
+#[test]
+fn a_plugin_that_only_fills_a_point_does_not_name_who_defines_it() {
+    let all: Vec<_> = registry::plugins().into_iter().map(|(_, p)| p.manifest()).collect();
+    let mut wrong = vec![];
+    for m in &all {
+        for dep in m.requires.plugins.iter().filter_map(|d| all.iter().find(|o| &o.id == d)) {
+            let fills = m.provides.iter().any(|p| dep.defines.extension_points.contains_key(&p.extension_point));
+            let by_name = m.requires.capabilities.iter().any(|c| c.starts_with(&format!("call:{}:", dep.id)))
+                || m.data.reads.keys().any(|c| dep.data.collections.contains(c))
+                || m.listeners.iter().any(|l| l.on.iter().any(|e| dep.events.contains_key(e)));
+            if fills && !by_name {
+                wrong.push(format!("{} names {}", m.id, dep.id));
+            }
+        }
+        for p in m.provides.iter().filter(|p| !p.optional && !m.defines.extension_points.contains_key(&p.extension_point)) {
+            if !m.requires.extension_points.iter().any(|r| r.starts_with(&format!("{}@", p.extension_point))) {
+                wrong.push(format!("{} does not say which version of {} it fills", m.id, p.extension_point));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The index says it holds every plugin of this repository, so a crate with a plugin that is not in it is an omission.
+#[test]
+fn every_crate_with_a_plugin_is_in_the_index() {
+    let there: std::collections::BTreeSet<&str> = registry::plugins().iter().map(|(krate, _)| *krate).collect();
+    let mut missing = vec![];
+    for dir in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).unwrap().flatten() {
+        let name = dir.file_name().to_string_lossy().to_string();
+        let src = dir.path().join("src");
+        let has = std::fs::read_dir(&src).into_iter().flatten().flatten().any(|f| std::fs::read_to_string(f.path()).is_ok_and(|s| s.contains("impl Plugin for")));
+        if has && !there.contains(name.as_str()) {
+            missing.push(name);
+        }
+    }
+    missing.sort();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
 /// The class of every plugin here (ADR 0080), written down. The Core works it out from the Manifest; this table fails when a change
 /// to a plugin (a new capability, a Port, a setting for the operator) moves it to the other side without anyone meaning it.
 #[test]
@@ -51,6 +93,15 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/channel-discord", Platform),
         ("@nuah/channel-sms", Platform),
         ("@nuah/channel-webhook", Platform),
+        ("@nuah/features", Platform),
+        ("@nuah/mcp", Feature),
+        ("@nuah/previews", Platform),
+        ("@nuah/editor", Feature),
+        ("@nuah/editor-basic", Feature),
+        ("@nuah/mermaid", Feature),
+        ("@nuah/excalidraw", Feature),
+        ("@nuah/notebook", Feature),
+        ("@nuah/python", Feature),
     ];
     let mut seen = vec![];
     for (_, p) in registry::plugins() {

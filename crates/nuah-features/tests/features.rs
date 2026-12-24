@@ -22,6 +22,7 @@ fn catalog() -> Catalog {
         Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(FixedClock::at(1_700_000_000_000))), Arc::new(TestIds),
         Arc::new(NetPublic::default()), Arc::new(nuah_prefs::Prefs), Arc::new(nuah_emoji::Emoji), Arc::new(nuah_gifs::Gifs), Arc::new(nuah_gifs_giphy::GifsGiphy),
         Arc::new(nuah_link_analyzer::LinkAnalyzer::default()), Arc::new(nuah_features::Features), Arc::new(Notes),
+        Arc::new(Board("@test/board")), Arc::new(Cards),
     ])
 }
 
@@ -29,6 +30,9 @@ fn rig(name: &str) -> Rig {
     rig_with(name, |_| {})
 }
 fn rig_with(name: &str, change: impl Fn(&mut Profile)) -> Rig {
+    rig_of(name, catalog(), change)
+}
+fn rig_of(name: &str, catalog: Catalog, change: impl Fn(&mut Profile)) -> Rig {
     let enabled = ["@nuah/db-memory", "@nuah/auth-local", "@nuah/policy-roles", "@nuah/clock-fixed", "@nuah/ids-sequential", "@nuah/prefs", "@nuah/emoji", "@nuah/features"];
     let mut p = Profile { name: "test".into(), enabled: enabled.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     p.grants.insert("@nuah/features".into(), vec!["shell".into()]);
@@ -39,7 +43,7 @@ fn rig_with(name: &str, change: impl Fn(&mut Profile)) -> Rig {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("nuah.json");
     write_profile(&path, &p).unwrap();
-    let dist = Distribution { name: "test".into(), catalog: catalog(), profile: p.clone() };
+    let dist = Distribution { name: "test".into(), catalog, profile: p.clone() };
     let store = Arc::new(ProfileStore::new("test", dist.catalog.clone(), p, path.clone()));
     let core = Core::start(&dist).unwrap_or_else(|e| panic!("{e:#?}"));
     core.attach_shell(store);
@@ -247,3 +251,56 @@ fn only_a_person_with_the_permission_may_change_features() {
     assert!(!r.on("@nuah/gifs"));
 }
 
+
+/// A feature others add cards to, at a point that takes several of them and works with none. Any plugin may offer the same point.
+struct Board(&'static str);
+impl Plugin for Board {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": self.0, "version": "1", "namespaces": ["board"], "requires": {"extension_points": ["board.card@^1"]},
+            "defines": {"extension_points": {"board.card": {"policy": "many", "version": "1.2.0", "input": {"type": "object"}}}}})).unwrap()
+    }
+}
+/// A card: it needs the point at a version, whoever defines it.
+struct Cards;
+impl Plugin for Cards {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/cards", "version": "1", "requires": {"extension_points": ["board.card@^1"]}, "provides": [{"extension_point": "board.card"}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("board.card", |_, _| Ok(json!({})));
+    }
+}
+
+fn needs(r: &Rig, id: &str) -> Value {
+    r.ok("features.list", json!({}))["features"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["needs"].clone()
+}
+
+#[test]
+fn a_feature_that_needs_a_point_brings_the_plugin_that_defines_it_and_falls_with_it() {
+    let r = rig("point");
+    assert_eq!(needs(&r, "@test/cards"), json!(["@test/board"]));
+    assert_eq!(needs(&r, "@test/board"), json!([]), "its own point is no need");
+    let out = r.ok("features.enable", json!({"id": "@test/cards"}));
+    assert_eq!(out["changed"], json!(["@test/cards", "@test/board"]));
+    let e = r.err("features.disable", json!({"id": "@test/board"}));
+    assert_eq!(e.reason.as_deref(), Some("features.needed_by"), "{e}");
+    assert!(e.message.contains("@test/cards"), "{}", e.message);
+    let out = r.ok("features.disable", json!({"id": "@test/board", "cascade": true}));
+    assert_eq!(out["changed"], json!(["@test/board", "@test/cards"]));
+    // a board without a card is still a board
+    r.ok("features.enable", json!({"id": "@test/cards"}));
+    assert_eq!(r.ok("features.disable", json!({"id": "@test/cards"}))["changed"], json!(["@test/cards"]));
+    assert!(r.on("@test/board"));
+}
+
+#[test]
+fn whichever_plugin_defines_the_point_will_do_and_between_two_that_are_off_the_person_chooses() {
+    let both = || Catalog(catalog().0.into_iter().chain([Arc::new(Board("@test/other-board")) as Arc<dyn Plugin>]).collect());
+    let r = rig_of("partner", both(), |p| p.enabled.push("@test/other-board".into()));
+    assert_eq!(needs(&r, "@test/cards"), json!(["@test/other-board"]));
+    assert_eq!(r.ok("features.enable", json!({"id": "@test/cards"}))["changed"], json!(["@test/cards"]));
+    let r = rig_of("choose", both(), |_| {});
+    let e = r.err("features.enable", json!({"id": "@test/cards"}));
+    assert_eq!(e.reason.as_deref(), Some("features.problems"), "{e}");
+    assert!(!r.on("@test/cards"));
+}

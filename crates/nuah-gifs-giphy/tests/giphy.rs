@@ -61,3 +61,19 @@ fn the_settings_are_annotated_and_the_key_is_a_secret() {
     assert_eq!(setup::settings_annotation_problems(&m.settings_schema), Vec::<String>::new());
     assert_eq!(m.settings_schema["properties"]["api_key"]["x-secret"], true);
 }
+
+/// Another feature that wants GIFs: it defines the point as `@nuah/gifs` does, and has its own id.
+struct OtherGifs;
+impl Plugin for OtherGifs {
+    fn manifest(&self) -> Manifest {
+        let point = Gifs.manifest().defines.extension_points["gifs.provider"].clone();
+        serde_json::from_value(json!({"id": "@test/other-gifs", "version": "1", "namespaces": ["gifs"], "requires": {"extension_points": ["gifs.provider@^1"]}, "defines": {"extension_points": {"gifs.provider": point}}})).unwrap()
+    }
+}
+
+#[test]
+fn giphy_serves_whichever_plugin_defines_the_point() {
+    let list: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyAllowAll), Arc::new(StdClock), Arc::new(StdIds), Arc::new(OtherGifs), Arc::new(GifsGiphy)];
+    let enabled = list.iter().map(|p| p.manifest().id).collect();
+    Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile: Profile { name: "t".into(), enabled, ..Default::default() } }).unwrap_or_else(|p| panic!("{p:#?}"));
+}

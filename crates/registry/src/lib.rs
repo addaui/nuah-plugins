@@ -24,6 +24,15 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-files", Arc::new(nuah_files::Files)),
         ("nuah-files", Arc::new(nuah_files::FilesDb)),
         ("nuah-tasks", Arc::new(nuah_tasks::Tasks)),
+        ("nuah-features", Arc::new(nuah_features::Features)),
+        ("nuah-mcp", Arc::new(nuah_mcp::Mcp)),
+        ("nuah-previews", Arc::new(nuah_previews::Previews::default())),
+        ("nuah-editor", Arc::new(nuah_editor::Editor)),
+        ("nuah-editor-basic", Arc::new(nuah_editor_basic::EditorBasic)),
+        ("nuah-mermaid", Arc::new(nuah_mermaid::Mermaid)),
+        ("nuah-excalidraw", Arc::new(nuah_excalidraw::Excalidraw)),
+        ("nuah-notebook", Arc::new(nuah_notebook::Notebook)),
+        ("nuah-python", Arc::new(nuah_python::Python)),
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));
