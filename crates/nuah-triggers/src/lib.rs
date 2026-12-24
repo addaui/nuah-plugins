@@ -168,6 +168,7 @@ pub struct Triggers;
 
 impl Plugin for Triggers {
     fn manifest(&self) -> Manifest {
+        let rule = json!({"type": "object", "required": ["id", "name", "event", "only", "action", "input", "state", "last", "until"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "event": {"type": "string"}, "only": {"type": "array", "items": {"type": "object", "required": ["field", "is", "value"], "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not"]}, "value": {"type": "string"}}}}, "action": {"type": "string"}, "input": {"type": "object"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         serde_json::from_value(json!({
             "id": "@nuah/triggers", "version": "0.1.0", "name": "Rules", "namespaces": ["triggers"],
@@ -188,18 +189,18 @@ impl Plugin for Triggers {
                 "per_hour": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 30, "title": "Times one rule may run in an hour", "x-tier": "owner", "x-apply": "live"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/triggers.json")).expect("the schema file is JSON")},
             "operations": {
-                "triggers.events": {"kind": "query", "permission": "triggers.use", "description": "What can happen that a rule may wait for, and the words each brings", "output": {"type": "object", "required": ["events"]}},
-                "triggers.list": {"kind": "query", "permission": "triggers.use", "description": "Your rules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["rules"]}},
-                "triggers.save": {"kind": "command", "permission": "triggers.use", "description": "Add a rule, or change the one with this id. Saving is your yes to it, for as long as `until` says. Words of the action may hold `{field}` of what happened",
+                "triggers.events": {"kind": "query", "permission": "triggers.use", "description": "What can happen that a rule may wait for, and the words each brings", "output": {"type": "object", "required": ["events"], "properties": {"events": {"type": "array", "items": {"type": "object", "required": ["id", "title", "plugin"], "properties": {"id": {"type": "string"}, "plugin": {"type": "string"}, "kind": {"type": "string"}, "title": {"type": "string"}, "icon": {"type": "string"}, "to": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object", "required": ["name", "title"], "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "path": {"type": "string"}}}}}}}}}},
+                "triggers.list": {"kind": "query", "permission": "triggers.use", "description": "Your rules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["rules"], "properties": {"rules": {"type": "array", "items": rule}}}},
+                "triggers.save": {"kind": "command", "output": rule, "permission": "triggers.use", "description": "Add a rule, or change the one with this id. Saving is your yes to it, for as long as `until` says. Words of the action may hold `{field}` of what happened",
                     "input": {"type": "object", "required": ["name", "event", "action"], "additionalProperties": false, "properties": {
                         "id": {"type": "string"}, "name": {"type": "string", "minLength": 1, "maxLength": 100}, "event": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "object"}, "enabled": {"type": "boolean"},
                         "only": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["field", "is", "value"], "additionalProperties": false, "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not"]}, "value": {"type": "string", "minLength": 1, "maxLength": 200}}}}}},
                     "reasons": {"triggers.no_event": "Nothing here announces that", "triggers.no_field": "What happens there has no such word", "triggers.too_many": "You have as many rules as one person may have"}},
-                "triggers.delete": {"kind": "command", "permission": "triggers.use", "description": "Remove a rule and take back your yes", "input": by_id},
-                "triggers.take": {"kind": "command", "permission": "triggers.use", "description": "Look at something that happened for one of your rules and answer what to do about it (used by triggers.fire)", "input": by_id},
-                "triggers.fire": {"kind": "outbound", "permission": "triggers.use", "description": "Do what a rule says about something that happened (the service calls it, with your yes)", "input": by_id},
-                "triggers.pending": {"kind": "query", "permission": "triggers.watch", "description": "Which rules have something to look at"},
-                "triggers.drop": {"kind": "command", "permission": "triggers.watch", "description": "Forget something that was looked at, and a rule whose yes has ended",
+                "triggers.delete": {"kind": "command", "output": {"type": "object"}, "permission": "triggers.use", "description": "Remove a rule and take back your yes", "input": by_id},
+                "triggers.take": {"kind": "command", "output": {"type": "object"}, "permission": "triggers.use", "description": "Look at something that happened for one of your rules and answer what to do about it (used by triggers.fire)", "input": by_id},
+                "triggers.fire": {"kind": "outbound", "output": {"type": "object", "required": ["status"], "properties": {"status": {"type": "string"}, "why": {"type": "string"}}}, "permission": "triggers.use", "description": "Do what a rule says about something that happened (the service calls it, with your yes)", "input": by_id},
+                "triggers.pending": {"kind": "query", "output": {"type": "object"}, "permission": "triggers.watch", "description": "Which rules have something to look at"},
+                "triggers.drop": {"kind": "command", "output": {"type": "object"}, "permission": "triggers.watch", "description": "Forget something that was looked at, and a rule whose yes has ended",
                     "input": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "rule": {"type": ["string", "null"]}, "delegation": {"type": "string"}}, "additionalProperties": false}}
             }
         }))

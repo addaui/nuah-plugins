@@ -3,6 +3,7 @@
   "collections": {
     "triggers.rules": {
       "type": "object",
+      "x-refs": "complete",
       "per_subject": true,
       "required": ["name", "event", "action"],
       "properties": {
@@ -10,7 +11,7 @@
         "event": {"type": "string", "maxLength": 120},
         "only": {"type": "array", "maxItems": 5, "items": {"type": "object"}},
         "action": {"type": "string", "maxLength": 120},
-        "input": {"type": "object"},
+        "input": {"type": "object", "description": "The words for the action. What they mean is known only to the plugin that does it, so an id in them is no reference here"},
         "enabled": {"type": "boolean"},
         "last": {"type": "integer"},
         "until": {"type": "integer"},
@@ -21,6 +22,7 @@
     },
     "triggers.index": {
       "type": "object",
+      "x-refs": "complete",
       "required": ["kind", "event", "delegation"],
       "properties": {
         "kind": {"type": "string", "index": true},
@@ -31,9 +33,10 @@
     },
     "triggers.waiting": {
       "type": "object",
+      "x-refs": "complete",
       "required": ["rule", "delegation", "seq", "at"],
       "properties": {
-        "rule": {"type": "string"},
+        "rule": {"type": "string", "x-ref": {"to": "triggers.rules", "as": "link"}},
         "delegation": {"type": "string"},
         "seq": {"type": "integer", "index": true},
         "at": {"type": "integer"},

@@ -3,12 +3,13 @@
   "collections": {
     "schedule.jobs": {
       "type": "object",
+      "x-refs": "complete",
       "per_subject": true,
       "required": ["name", "action", "when", "zone"],
       "properties": {
         "name": {"type": "string", "maxLength": 100},
         "action": {"type": "string", "maxLength": 120},
-        "input": {"type": "object"},
+        "input": {"type": "object", "description": "The words for the action. What they mean is known only to the plugin that does it, so an id in them is no reference here"},
         "when": {"type": "object"},
         "zone": {"type": "string", "maxLength": 80},
         "enabled": {"type": "boolean"},
@@ -20,6 +21,7 @@
     },
     "schedule.queue": {
       "type": "object",
+      "x-refs": "complete",
       "required": ["next", "delegation"],
       "properties": {
         "next": {"type": "integer", "index": true},

@@ -13,7 +13,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
-use zone::{date_of, days_of, month_length, weekday, Zone};
+use zone::{date_of, month_length, weekday, Zone};
 
 pub const JOBS: &str = "schedule.jobs";
 /// The times alone, for the clock: no words of anyone's.
@@ -154,6 +154,8 @@ pub struct Schedule;
 
 impl Plugin for Schedule {
     fn manifest(&self) -> Manifest {
+        let job = json!({"type": "object", "required": ["id", "name", "action", "input", "when", "zone", "state", "next", "last", "until"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "object"}, "when": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "enum": ["minutes", "day", "week", "month"]}, "minutes": {"type": "integer"}, "at": {"type": "string"}, "days": {"type": "array", "items": {"type": "integer"}}, "day": {"type": "integer"}}}, "zone": {"type": "string"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "next": {"type": ["integer", "null"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
+        let ran = json!({"type": "object", "required": ["status"], "properties": {"status": {"type": "string"}, "why": {"type": "string"}}});
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         serde_json::from_value(json!({
             "id": "@nuah/schedule", "version": "0.1.0", "name": "Schedule", "namespaces": ["schedule"],
@@ -167,22 +169,22 @@ impl Plugin for Schedule {
                 "yes_days": {"type": "integer", "minimum": 1, "maximum": 730, "default": 180, "title": "Days until a person is asked again", "x-tier": "owner", "x-apply": "live"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/schedule.json")).expect("the schema file is JSON")},
             "operations": {
-                "schedule.list": {"kind": "query", "permission": "schedule.use", "description": "Your schedules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["jobs"]}},
-                "schedule.save": {"kind": "command", "permission": "schedule.use", "description": "Add a schedule, or change the one with this id. Saving is your yes to it, for as long as `until` says",
+                "schedule.list": {"kind": "query", "permission": "schedule.use", "description": "Your schedules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["jobs"], "properties": {"jobs": {"type": "array", "items": job}}}},
+                "schedule.save": {"kind": "command", "output": job, "permission": "schedule.use", "description": "Add a schedule, or change the one with this id. Saving is your yes to it, for as long as `until` says",
                     "input": {"type": "object", "required": ["name", "action", "when", "zone"], "additionalProperties": false, "properties": {
                         "id": {"type": "string"}, "name": {"type": "string", "minLength": 1, "maxLength": 100}, "action": {"type": "string"}, "input": {"type": "object"},
                         "when": {"type": "object", "required": ["kind"], "additionalProperties": false, "description": "minutes: every `minutes`; day: `at`; week: `at` on `days` (1 is Monday); month: `at` on `day`, or the last day of a shorter month", "properties": {
                             "kind": {"type": "string", "enum": ["minutes", "day", "week", "month"]}, "minutes": {"type": "integer"}, "at": {"type": "string"}, "days": {"type": "array", "items": {"type": "integer"}, "maxItems": 7}, "day": {"type": "integer"}}},
                         "zone": {"type": "string", "description": "The city whose clock counts, such as Asia/Riyadh"}, "enabled": {"type": "boolean"}}},
                     "reasons": {"schedule.bad_time": "That is not a time that can come round", "schedule.no_zone": "This computer does not know the time in that place", "schedule.too_many": "You have as many schedules as one person may have"}},
-                "schedule.delete": {"kind": "command", "permission": "schedule.use", "description": "Remove a schedule and take back your yes", "input": by_id},
-                "schedule.run": {"kind": "outbound", "permission": "schedule.use", "description": "Do it now, once; its times stay as they are", "input": by_id},
-                "schedule.take": {"kind": "command", "permission": "schedule.use", "description": "Set the next time of a due schedule and answer what to do now (used by schedule.fire)",
+                "schedule.delete": {"kind": "command", "output": {"type": "object"}, "permission": "schedule.use", "description": "Remove a schedule and take back your yes", "input": by_id},
+                "schedule.run": {"kind": "outbound", "output": ran, "permission": "schedule.use", "description": "Do it now, once; its times stay as they are", "input": by_id},
+                "schedule.take": {"kind": "command", "output": {"type": "object"}, "permission": "schedule.use", "description": "Set the next time of a due schedule and answer what to do now (used by schedule.fire)",
                     "input": {"type": "object", "required": ["id", "due"], "properties": {"id": {"type": "string"}, "due": {"type": "integer"}}, "additionalProperties": false}},
-                "schedule.fire": {"kind": "outbound", "permission": "schedule.use", "description": "Do what a due schedule says (the clock calls it, with your yes)",
+                "schedule.fire": {"kind": "outbound", "output": ran, "permission": "schedule.use", "description": "Do what a due schedule says (the clock calls it, with your yes)",
                     "input": {"type": "object", "required": ["id", "due"], "properties": {"id": {"type": "string"}, "due": {"type": "integer"}}, "additionalProperties": false}},
-                "schedule.due": {"kind": "query", "permission": "schedule.clock", "description": "Which schedules are due"},
-                "schedule.drop": {"kind": "command", "permission": "schedule.clock", "description": "Stop looking at a schedule whose yes has ended",
+                "schedule.due": {"kind": "query", "output": {"type": "object"}, "permission": "schedule.clock", "description": "Which schedules are due"},
+                "schedule.drop": {"kind": "command", "output": {"type": "object"}, "permission": "schedule.clock", "description": "Stop looking at a schedule whose yes has ended",
                     "input": {"type": "object", "required": ["id", "delegation"], "properties": {"id": {"type": "string"}, "delegation": {"type": "string"}}, "additionalProperties": false}}
             }
         }))

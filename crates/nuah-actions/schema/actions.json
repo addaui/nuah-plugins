@@ -3,6 +3,7 @@
   "collections": {
     "actions.log": {
       "type": "object",
+      "x-refs": "complete",
       "per_subject": true,
       "required": ["action", "status", "at"],
       "properties": {
