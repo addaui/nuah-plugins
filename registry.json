@@ -102,7 +102,7 @@
         },
         "type": "object"
       },
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-channels",
@@ -846,7 +846,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "crate": "nuah-runs",
