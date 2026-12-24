@@ -43,6 +43,60 @@
             "type": "string",
             "x-apply": "live",
             "x-tier": "owner"
+          },
+          "locked": {
+            "description": "Everyone gets the theme's values there; with theme, everyone gets the theme for a new person. Text size, movement, contrast and light or dark always stay a person's own",
+            "items": {
+              "enum": [
+                "theme",
+                "colour",
+                "shape",
+                "depth",
+                "space",
+                "type",
+                "texture",
+                "look"
+              ],
+              "type": "string",
+              "x-choices": {
+                "colour": {
+                  "ar": "الألوان",
+                  "en": "Colour"
+                },
+                "depth": {
+                  "ar": "العمق",
+                  "en": "Depth"
+                },
+                "look": {
+                  "ar": "خيارات التصميم",
+                  "en": "Design options"
+                },
+                "shape": {
+                  "ar": "الخامة والشكل",
+                  "en": "Material and shape"
+                },
+                "space": {
+                  "ar": "المساحات",
+                  "en": "Space"
+                },
+                "texture": {
+                  "ar": "الملمس",
+                  "en": "Texture"
+                },
+                "theme": {
+                  "ar": "السمة",
+                  "en": "Theme"
+                },
+                "type": {
+                  "ar": "الخطوط",
+                  "en": "Type"
+                }
+              }
+            },
+            "title": "Parts of the look only you choose",
+            "type": "array",
+            "x-apply": "live",
+            "x-tier": "owner"
           }
         },
         "type": "object"

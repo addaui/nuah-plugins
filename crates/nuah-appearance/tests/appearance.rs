@@ -347,6 +347,9 @@ fn an_option_of_a_switched_off_plugin_comes_back() {
             assert_eq!(call(&core, "appearance.save", with(json!({"overrides": {"r": 5}})))["overrides"], json!({"r": 5}), "kept, not returned");
             assert_eq!(call(&core, "appearance.reset", with(json!({})))["overrides"], json!({}));
         }
+        // a Face that said what it draws may send the hidden key back: it is ignored and the stored value stays
+        let out = call(&core, "appearance.save", json!({"face": "pocket", "overrides": {"r": 5, "board_cards": "roomy"}}));
+        assert_eq!(out["overrides"], json!({"r": 5}));
         call(&core, "appearance.save", json!({"overrides": {"r": 5}}));
     }
     assert_eq!(call(&start(true), "appearance.get", json!({}))["overrides"], json!({"board_cards": "tight", "r": 5}));
@@ -363,5 +366,178 @@ fn a_theme_need_not_name_signature_flags() {
     for bad in [json!("yes"), json!(1), Value::Null] {
         theme["sig"] = json!({"orbit": bad});
         assert!(nuah_appearance::validate_preset(&theme).is_err(), "{bad}");
+    }
+}
+
+// ---- what the owner locked ----------------------------------------------------------------------------
+
+const ALL_LOCKS: [&str; 8] = ["theme", "colour", "shape", "depth", "space", "type", "texture", "look"];
+
+/// Appearance, preferences and a board's options over one database file, so a changed lock meets the same stored choices.
+struct Owned(std::path::PathBuf);
+impl Owned {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("appearance-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("data.db"));
+        Owned(dir)
+    }
+    fn start(&self, locked: &[&str]) -> Core {
+        let mut d = dist(&["@nuah/prefs", "@nuah/appearance", "@test/board-options"], true);
+        d.catalog.0.push(Arc::new(AdapterSqlite));
+        d.catalog.0.push(Arc::new(BoardOptions));
+        for id in &mut d.profile.enabled {
+            if id == "@nuah/db-memory" {
+                *id = "@nuah/db-sqlite".into();
+            }
+        }
+        d.profile.settings.insert("@nuah/db-sqlite".into(), json!({"path": self.0.join("data.db")}));
+        d.profile.settings.insert("@nuah/appearance".into(), json!({"locked": locked}));
+        d.profile.grants.insert("@test/board-options".into(), vec![]);
+        with_faces(d, vec![pocket()])
+    }
+}
+impl Drop for Owned {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn refused(core: &Core, input: Value) {
+    let e = core.call_as(&me(), "appearance.save", input.clone(), None).expect_err(&input.to_string());
+    assert_eq!((e.category, e.reason.as_deref()), (Category::Denied, Some("appearance.locked")), "{input}");
+}
+
+#[test]
+fn a_locked_group_takes_the_themes_values_and_comes_back() {
+    let owned = Owned::new("locked-group");
+    let chosen = json!({"light:accent": "#111111", "r": 12, "board_cards": "tight", "board_wip": 3, "hw": 700});
+    call(&owned.start(&[]), "appearance.save", json!({"overrides": chosen}));
+    {
+        let core = owned.start(&["colour", "shape", "type"]);
+        assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({"board_cards": "tight", "board_wip": 3}), "locked values are not returned");
+        for face in [None, Some("pocket")] {
+            let mut input = json!({"overrides": {"r": 5, "board_wip": 4}});
+            if let Some(face) = face {
+                input["face"] = face.into();
+            }
+            refused(&core, input);
+        }
+        for bad in [json!({"light:accent": "#222222"}), json!({"dark:accent": "#111111"}), json!({"hw": 400}), json!({"r": 99})] {
+            refused(&core, json!({"overrides": bad}));
+        }
+        assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({"board_cards": "tight", "board_wip": 3}), "nothing of a refused save is applied");
+        for input in [json!({}), json!({"face": "pocket"})] {
+            assert_eq!(entry(&core, input.clone(), "r")["locked"], true, "{input}");
+            assert_eq!(entry(&core, input.clone(), "primary")["locked"], true, "{input}");
+            assert!(entry(&core, input.clone(), "texture").get("locked").is_none(), "{input}");
+            assert!(entry(&core, input, "board_cards").get("locked").is_none(), "its group cannot be locked");
+        }
+        call(&core, "appearance.reset", json!({}));
+        call(&core, "appearance.reset", json!({"face": "pocket"}));
+    }
+    assert_eq!(call(&owned.start(&[]), "appearance.get", json!({}))["overrides"], json!({"light:accent": "#111111", "r": 12, "hw": 700}), "a reset keeps what was locked");
+}
+
+#[test]
+fn an_option_a_product_supplies_is_locked_with_the_group_it_is_listed_in() {
+    let mut d = dist(&["@nuah/appearance", "@test/shaped-option"], true);
+    d.catalog.0.push(Arc::new(ShapedOption));
+    d.profile.grants.insert("@test/shaped-option".into(), vec![]);
+    d.profile.settings.insert("@nuah/appearance".into(), json!({"locked": ["shape"]}));
+    let core = Core::start(&d).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert_eq!(entry(&core, json!({}), "corner_cut")["locked"], true);
+    refused(&core, json!({"overrides": {"corner_cut": true}}));
+}
+
+#[test]
+fn a_draft_that_leaves_locked_values_alone_is_saved() {
+    let owned = Owned::new("locked-draft");
+    let chosen = json!({"light:accent": "#aabbcc", "r": 12});
+    call(&owned.start(&[]), "appearance.save", json!({"overrides": chosen}));
+    {
+        let core = owned.start(&["colour", "shape"]);
+        for draft in [
+            json!({"hw": 700}),
+            json!({"hw": 700, "r": 12, "light:accent": "#AABBCC"}),
+            json!({"hw": 700, "r": 12.0, "light:accent": null}),
+        ] {
+            for face in [None, Some("pocket")] {
+                let mut input = json!({"overrides": draft});
+                if let Some(face) = face {
+                    input["face"] = face.into();
+                }
+                call(&core, "appearance.save", input);
+            }
+        }
+        assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({"hw": 700}));
+    }
+    assert_eq!(call(&owned.start(&[]), "appearance.get", json!({}))["overrides"], json!({"light:accent": "#aabbcc", "r": 12, "hw": 700}), "what was locked is as it was stored");
+}
+
+#[test]
+fn reading_choices_are_never_locked() {
+    let owned = Owned::new("never-locked");
+    let core = owned.start(&ALL_LOCKS);
+    let chosen = json!({"fs": 18, "motion": "off", "contrast": "strong"});
+    assert_eq!(call(&core, "appearance.save", json!({"overrides": chosen}))["overrides"], chosen);
+    assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], chosen);
+    for key in ["fs", "motion", "contrast"] {
+        assert!(entry(&core, json!({}), key).get("locked").is_none(), "{key}");
+    }
+    assert_eq!(call(&core, "prefs.set", json!({"scheme": "dark"}))["scheme"], "dark");
+    assert_eq!(call(&core, "appearance.reset", json!({}))["overrides"], json!({}), "and they are reset like before");
+}
+
+#[test]
+fn naming_them_is_refused() {
+    let mut d = dist(&["@nuah/appearance"], true);
+    d.profile.settings.insert("@nuah/appearance".into(), json!({"locked": ALL_LOCKS}));
+    assert!(Core::check(&d).is_empty());
+    for name in ["fs", "motion", "contrast", "scheme"] {
+        let mut d = dist(&["@nuah/appearance"], true);
+        d.profile.settings.insert("@nuah/appearance".into(), json!({"locked": [name]}));
+        let problems = Core::check(&d);
+        assert!(problems.iter().any(|p| p.code == "invalid_settings"), "{name}: {problems:#?}");
+    }
+}
+
+#[test]
+fn a_locked_theme_is_the_owners() {
+    let owned = Owned::new("locked-theme");
+    call(&owned.start(&[]), "prefs.set", json!({"theme": "terminal"}));
+    {
+        let core = owned.start(&["theme"]);
+        assert_eq!(call(&core, "prefs.get", json!({}))["theme"], "shadcn");
+        let e = core.call_as(&me(), "prefs.set", json!({"theme": "ventablack"}), None).unwrap_err();
+        assert_eq!(e.reason.as_deref(), Some("prefs.locked"));
+        let items = call(&core, "prefs.schema", json!({}))["items"].clone();
+        assert_eq!(items.as_array().unwrap().iter().find(|i| i["key"] == "theme").unwrap()["locked"], true);
+    }
+    assert_eq!(call(&owned.start(&[]), "prefs.get", json!({}))["theme"], "terminal");
+}
+
+#[test]
+fn contrast_is_a_choice_a_theme_may_leave_out() {
+    let core = Core::start(&dist(&["@nuah/appearance"], true)).unwrap_or_else(|p| panic!("{p:#?}"));
+    let it = entry(&core, json!({}), "contrast");
+    assert_eq!((&it["group"], &it["choices"], &it["basic"]), (&json!("look"), &json!(["normal", "strong"]), &json!(true)));
+    assert!(core.call_as(&me(), "appearance.save", json!({"overrides": {"contrast": "max"}}), None).is_err());
+    for p in themes() {
+        assert!(p.3["tokens"].get("contrast").is_none());
+        nuah_appearance::validate_preset(&p.3).unwrap();
+    }
+}
+
+/// A product's option listed in one of the common groups.
+struct ShapedOption;
+impl Plugin for ShapedOption {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/shaped-option", "version": "0.1.0", "requires": {"plugins": ["@nuah/appearance"]}, "provides": [{"extension_point": "appearance.items"}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("appearance.items", |_tx, _| Ok(json!({"items": [
+            {"key": "corner_cut", "group": "shape", "type": "bool", "per_scheme": false, "basic": true, "label": {"en": "Cut corners", "ar": "زوايا مقصوصة"}},
+        ]})));
     }
 }

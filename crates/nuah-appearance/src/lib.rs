@@ -20,6 +20,14 @@ fn choices(list: &[(&str, &str, &str)]) -> Value {
 
 pub const OVERRIDES: &str = "appearance.overrides";
 
+/// The groups of the Appearance page.
+const GROUPS: [(&str, &str, &str); 7] = [
+    ("colour", "Colour", "الألوان"), ("shape", "Material and shape", "الخامة والشكل"), ("depth", "Depth", "العمق"), ("space", "Space", "المساحات"),
+    ("type", "Type", "الخطوط"), ("texture", "Texture", "الملمس"), ("look", "Design options", "خيارات التصميم"),
+];
+/// What people need to read by: never locked, whatever group it is listed in.
+const FREE: [&str; 3] = ["fs", "motion", "contrast"];
+
 enum Kind {
     Num(f64, f64),
     NumAuto(f64, f64),
@@ -52,6 +60,7 @@ const BRIGHTS: &[&str] = &["arcade", "aurora", "ember", "lime"];
 /// `levels` is frosted glass in four heights (Nuah Harness ADR 0210): the theme's blur and opacity set the second level, the rest follow from them.
 const GLASSES: &[&str] = &["quiet", "frosted", "liquid", "levels"];
 const MOTIONS: &[&str] = &["off", "calm", "lively"];
+const CONTRASTS: &[&str] = &["normal", "strong"];
 /// `lit` is the border light drawn still, without the sweep.
 const RIMS: &[&str] = &["off", "slow", "lively", "lit"];
 /// How the person's own messages look: quiet (plain: how they always looked, so it is the first and what a theme that names none has), glass (frosted,
@@ -117,6 +126,7 @@ fn tokens() -> Vec<Tok> {
     for (k, en, ar, list) in [
         ("bright", "Bright colours", "الألوان الزاهية", BRIGHTS), ("glass", "Glass", "الزجاج", GLASSES), ("motion", "Movement", "الحركة", MOTIONS),
         ("rim", "Light sweeping round glass borders", "ضوء يدور حول حواف الزجاج", RIMS), ("icons", "Icons", "الأيقونات", ICON_SETS), ("headface", "Headings", "العناوين", HEADFACES),
+        ("contrast", "Contrast", "التباين", CONTRASTS),
     ] {
         let mut t = tok(k, "look", Kind::Choice(list), en, ar);
         t.optional = true;
@@ -234,7 +244,7 @@ fn check_item(it: &Value, key: &str, v: &Value) -> Result<Value> {
 }
 
 /// The options products supplied that this plugin can check: a plain key, a known type, no name of its own already taken.
-/// The signature elements are checked here (every theme has them) and listed only by the product that draws them.
+/// The signature elements are checked here (a theme may name them) and listed only by the product that draws them.
 fn usable(item: &Value) -> bool {
     let key = item["key"].as_str().unwrap_or("");
     !key.is_empty() && key.len() <= 40 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.') && !tokens().iter().any(|t| t.key == key && t.group != "signature")
@@ -286,6 +296,56 @@ fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
     (items, groups)
 }
 
+/// The owner's setting `locked`: the parts of the look a person may not change. It is read on each call, so a change applies at once.
+struct Lock(Value);
+
+impl Lock {
+    fn read(tx: &Tx) -> Self {
+        Lock(tx.settings()["locked"].clone())
+    }
+
+    fn names(&self, part: &str) -> bool {
+        self.0.as_array().is_some_and(|l| l.iter().any(|x| x == part))
+    }
+
+    /// Is this stored or sent key locked? An option a product supplied goes with the group it is listed in.
+    fn holds(&self, key: &str, supplied: &[Value]) -> bool {
+        let key = plain(key);
+        if FREE.contains(&key) {
+            return false;
+        }
+        match supplied.iter().find(|i| i["key"] == key) {
+            Some(it) => it["group"].as_str().is_some_and(|g| self.names(g)),
+            None => tokens().iter().any(|t| t.key == key && self.names(t.group)),
+        }
+    }
+
+    /// The stored values a person gets: those that still pass and are not locked.
+    fn shown(&self, stored: &Value, supplied: &[Value]) -> Map<String, Value> {
+        let mut kept = keep_valid_with(stored, supplied);
+        kept.retain(|k, _| !self.holds(k, supplied));
+        kept
+    }
+
+    /// Says on each item of the list that it is locked.
+    fn mark(&self, list: &mut Value, supplied: &[Value]) {
+        for it in list["items"].as_array_mut().into_iter().flatten() {
+            if it["key"].as_str().is_some_and(|k| self.holds(k, supplied)) {
+                it["locked"] = true.into();
+            }
+        }
+    }
+}
+
+/// Is `sent` the same choice as `stored`, however each is written?
+fn same(sent: &Value, key: &str, stored: Option<&Value>, supplied: &[Value]) -> bool {
+    let read = |v: &Value| validate_overrides_with(&json!({ key: v }), supplied).ok()?.remove(key);
+    match (read(sent), stored.and_then(read)) {
+        (Some(a), Some(b)) => a == b || a.as_f64().is_some_and(|a| b.as_f64() == Some(a)),
+        _ => false,
+    }
+}
+
 /// The key a Face offers an option by: one for a colour in both schemes.
 fn plain(key: &str) -> &str {
     key.strip_prefix("light:").or_else(|| key.strip_prefix("dark:")).unwrap_or(key)
@@ -314,7 +374,8 @@ fn mark_used(list: &mut Value, offers: &FaceOffers) {
 }
 
 /// Saves `input` over the person's stored overrides. It replaces the declared ones, and with a Face that said what it draws only those it uses;
-/// every other stored value stays, so nothing is lost when a plugin is off or another product saves.
+/// every other stored value stays, so nothing is lost when a plugin is off or another product saves. A locked value is never replaced:
+/// the input may leave it out or send it as stored, anything else refuses the whole save.
 fn replace(tx: &mut Tx, i: &Value, input: Value) -> Result<Value> {
     let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
     let offers = said(tx, i);
@@ -325,18 +386,25 @@ fn replace(tx: &mut Tx, i: &Value, input: Value) -> Result<Value> {
     let all = tokens();
     let declared = |key: &str| find(&all, key).is_some() || items.iter().any(|it| it["key"] == key);
     let replaced = |key: &str| declared(key) && offers.as_ref().is_none_or(|o| uses(o, key));
+    let lock = Lock::read(tx);
     let mut input = input;
-    if let (Some(_), Some(input)) = (&offers, input.as_object_mut()) {
-        // what this Face does not use is not its to change; a key nobody knows is still refused
-        input.retain(|k, _| replaced(k) || !(declared(k) || stored.contains_key(k)));
+    if let Some(input) = input.as_object_mut() {
+        if offers.is_some() {
+            // what this Face does not use is not its to change; a key nobody knows is still refused
+            input.retain(|k, _| replaced(k) || !(declared(k) || stored.contains_key(k)));
+        }
+        if let Some((k, _)) = input.iter().find(|(k, v)| !v.is_null() && lock.holds(k, &items) && !same(v, k, stored.get(*k), &items)) {
+            return Err(Error::reason(Category::Denied, "appearance.locked", &format!("{k} is locked")));
+        }
+        input.retain(|k, _| !lock.holds(k, &items));
     }
     let new = validate_overrides_with(&input, &items)?;
-    stored.retain(|k, _| !replaced(k));
+    stored.retain(|k, _| !replaced(k) || lock.holds(k, &items));
     stored.extend(new);
 
     let stored = Value::Object(stored);
     tx.put(OVERRIDES, &me, json!({"overrides": stored}), cur.map(|d| Expect::Rev(d.rev)).unwrap_or(Expect::Absent))?;
-    let out = json!({"overrides": keep_valid_with(&stored, &items)});
+    let out = json!({"overrides": lock.shown(&stored, &items)});
     tx.emit("appearance.changed", Audience::subject(&me), out.clone())?;
     Ok(out)
 }
@@ -433,12 +501,7 @@ fn schema_with(extra_items: &[Value], extra_groups: &[Value]) -> Value {
             it
         })
         .collect();
-    let mut groups = vec![
-        json!({"id": "colour", "label": {"en": "Colour", "ar": "الألوان"}}), json!({"id": "shape", "label": {"en": "Material and shape", "ar": "الخامة والشكل"}}),
-        json!({"id": "depth", "label": {"en": "Depth", "ar": "العمق"}}), json!({"id": "space", "label": {"en": "Space", "ar": "المساحات"}}),
-        json!({"id": "type", "label": {"en": "Type", "ar": "الخطوط"}}), json!({"id": "texture", "label": {"en": "Texture", "ar": "الملمس"}}),
-        json!({"id": "look", "label": {"en": "Design options", "ar": "خيارات التصميم"}}),
-    ];
+    let mut groups: Vec<Value> = GROUPS.iter().map(|(id, en, ar)| json!({"id": id, "label": lbl(en, ar)})).collect();
     for g in extra_groups {
         if g["id"].as_str().is_some_and(|id| !id.is_empty()) && !groups.iter().any(|x| x["id"] == g["id"]) {
             groups.push(g.clone());
@@ -452,11 +515,17 @@ fn schema_with(extra_items: &[Value], extra_groups: &[Value]) -> Value {
 pub struct Appearance;
 impl Plugin for Appearance {
     fn manifest(&self) -> Manifest {
+        // the parts an owner may lock: the theme and the groups of the page
+        let parts: Vec<_> = std::iter::once(("theme", "Theme", "السمة")).chain(GROUPS).collect();
+        let part_ids: Vec<&str> = parts.iter().map(|p| p.0).collect();
+        let part_names: Map<String, Value> = parts.iter().map(|(id, en, ar)| (id.to_string(), lbl(en, ar))).collect();
         manifest(json!({
             "id": "@nuah/appearance", "version": "0.2.0", "name": "Appearance", "namespaces": ["appearance"],
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
             "requires": {"capabilities": ["emit"], "extension_points": ["appearance.items@^1"]},
-            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"}}},
+            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"},
+                "locked": {"type": "array", "items": {"type": "string", "enum": part_ids, "x-choices": part_names}, "title": "Parts of the look only you choose", "x-tier": "owner", "x-apply": "live",
+                    "description": "Everyone gets the theme's values there; with theme, everyone gets the theme for a new person. Text size, movement, contrast and light or dark always stay a person's own"}}},
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "defines": {"extension_points": {"appearance.items": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                 "description": "Options a product has of its own (Madar's task board, say). Input {}; each provider answers {groups: [{id, label}], items: [{key, group, type: color|number|choice|bool, min, max, choices, basic, label: {en, ar}}]}. They are listed on the Appearance page, checked when saved, and a person's saved values drop out when the provider is gone"}}},
@@ -464,10 +533,11 @@ impl Plugin for Appearance {
             "events": {"appearance.changed": {}},
             "operations": {
                 "appearance.schema": {"kind": "query", "description": "Every token a person may change, with its range or choices; with a Face name, each says whether that Face uses it", "input": {"type":"object","properties":{"face":{"type":"string"}}}, "output": {"type":"object","required":["items"]}},
-                "appearance.get": {"kind": "query", "description": "Your overrides of the theme preset", "output": {"type":"object","required":["overrides"]}},
+                "appearance.get": {"kind": "query", "description": "Your overrides of the theme preset (not those of locked parts)", "output": {"type":"object","required":["overrides"]}},
                 "appearance.save": {"kind": "command", "description": "Replace your overrides (with a Face name, only those that Face uses); every value is checked, nothing unknown is taken",
                     "input": {"type":"object","required":["overrides"],"properties":{"overrides":{"type":"object","maxProperties":120},"face":{"type":"string"}},"additionalProperties":false},
-                    "output": {"type":"object","required":["overrides"]}},
+                    "output": {"type":"object","required":["overrides"]},
+                    "reasons": {"appearance.locked": "The owner locked this part of the look"}},
                 "appearance.reset": {"kind": "command", "description": "Drop your overrides (with a Face name, only those that Face uses) and return to the preset", "input": {"type":"object","properties":{"face":{"type":"string"}}}, "output": {"type":"object","required":["overrides"]}}
             }
         }))
@@ -476,8 +546,12 @@ impl Plugin for Appearance {
         // The choices a person makes in the preferences window (when `prefs` is on): which preset, light or dark, how dense.
         b.provide("prefs.item", |tx, _i| {
             let start = tx.settings()["default_theme"].as_str().filter(|t| !t.is_empty()).unwrap_or("shadcn").to_string();
+            let mut theme = json!({"key": "theme", "group": "appearance", "type": "string", "default": start, "label": lbl("Theme", "السمة")});
+            if Lock::read(tx).names("theme") {
+                theme["locked"] = true.into();
+            }
             Ok(json!({"items": [
-                json!({"key": "theme", "group": "appearance", "type": "string", "default": start, "label": lbl("Theme", "السمة")}),
+                theme,
                 json!({"key": "scheme", "group": "appearance", "type": "choice", "default": "auto", "label": lbl("Mode", "الوضع"), "choices": choices(&[("auto", "Follow the device", "حسب الجهاز"), ("light", "Light", "فاتح"), ("dark", "Dark", "داكن")])}),
                 json!({"key": "density", "group": "appearance", "type": "choice", "default": "comfortable", "label": lbl("Density", "الكثافة"), "choices": choices(&[("comfortable", "Comfortable", "مريح"), ("compact", "Compact", "مضغوط")])}),
             ]}))
@@ -488,6 +562,7 @@ impl Plugin for Appearance {
             if let Some(offers) = said(tx, &i) {
                 mark_used(&mut list, &offers);
             }
+            Lock::read(tx).mark(&mut list, &items);
             Ok(list)
         });
         b.op("appearance.get", |tx, _| {
@@ -495,7 +570,7 @@ impl Plugin for Appearance {
             let body = tx.get(OVERRIDES, &me)?.map(|d| d.body).unwrap_or(json!({}));
             // a stored token that no longer validates (the schema changed) is dropped on read
             let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
-            let kept = keep_valid_with(&body["overrides"], &items);
+            let kept = Lock::read(tx).shown(&body["overrides"], &items);
             Ok(json!({"overrides": kept}))
         });
         b.op("appearance.save", |tx, i| replace(tx, &i, i["overrides"].clone()));
