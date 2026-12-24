@@ -222,9 +222,9 @@ impl Plugin for Kind {
         let ns = sp.ns;
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         let mut m = json!({
-            "id": sp.id, "version": "0.1.0", "name": sp.title, "namespaces": [ns],
+            "id": sp.id, "version": if ns == "telegram" { "0.1.0" } else { "0.2.0" }, "name": sp.title, "namespaces": [ns],
             "description": sp.description,
-            "requires": {"capabilities": ["net", "secrets"], "extension_points": ["channels.kind@^1"], "plugins": ["@nuah/channels"]},
+            "requires": {"capabilities": ["net", "secrets"], "extension_points": ["channels.kind@^1"]},
             "provides": [{"extension_point": "channels.kind", "operations": [format!("{ns}.send")]}],
             "data": {"schema": {"version": 1, "collections": {
                 conns(ns): {"type": "object", "per_subject": true, "required": ["label"], "properties": {"label": {"type": "string", "maxLength": 100}, "enabled": {"type": "boolean"}, "fields": {"type": "object"}, "created": {"type": "integer"}}}}}},
@@ -242,6 +242,8 @@ impl Plugin for Kind {
         });
         if ns == "telegram" {
             // Telegram also receives (ADR 0148): the poll is a service, so the plugin needs serve
+            // and it hands what came to `channels.receive`, an Operation of that very plugin and not of the point, so it names the plugin
+            m["requires"]["plugins"] = json!(["@nuah/channels"]);
             m["requires"]["capabilities"] = json!(["net", "secrets", "call:@nuah/channels:channels.receive", "serve", "delegate"]);
             m["permissions"] = json!({"telegram.watch": {"description": "Read whom the instance polls for (the instance's own clock)", "default": ["plugin:@nuah/channel-telegram"]}});
             m["settings_schema"] = json!({"type": "object", "properties": {"poll_seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 3, "title": "Seconds between looks for new messages", "x-tier": "operator", "x-apply": "service"}}, "additionalProperties": false});

@@ -16,9 +16,9 @@ impl Plugin for Inbox {
     fn manifest(&self) -> Manifest {
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         manifest(json!({
-            "id": "@nuah/channel-inbox", "version": "0.1.0", "name": "Inbox", "namespaces": ["inbox"],
+            "id": "@nuah/channel-inbox", "version": "0.2.0", "name": "Inbox", "namespaces": ["inbox"],
             "description": "The app itself as a channel: messages kept in your own list, with an unread count",
-            "requires": {"extension_points": ["channels.kind@^1"], "plugins": ["@nuah/channels"]},
+            "requires": {"extension_points": ["channels.kind@^1"]},
             "provides": [{"extension_point": "channels.kind", "operations": ["inbox.send"]}],
             "data": {"schema": {"version": 1, "collections": {
                 "inbox.items": {"type": "object", "per_subject": true, "required": ["text"], "properties": {"title": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": 3000}, "link": {"type": "string", "maxLength": 500}, "read": {"type": "boolean"}, "at": {"type": "integer", "index": true}}},

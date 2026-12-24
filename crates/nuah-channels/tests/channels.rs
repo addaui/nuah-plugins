@@ -312,3 +312,29 @@ fn a_reply_hint_goes_only_where_an_answer_can_come_back() {
     let inbox = call(&c, &ana, "inbox.list", json!({})).unwrap().to_string();
     assert!(inbox.contains("A tool waits.") && !inbox.contains("Reply yes"), "{inbox}");
 }
+
+/// Another plugin that keeps the channels: the same point and permission, under its own id.
+struct OtherChannels;
+impl Plugin for OtherChannels {
+    fn manifest(&self) -> Manifest {
+        let m = Channels.manifest();
+        serde_json::from_value(json!({"id": "@test/other-channels", "version": "1", "namespaces": ["channels"], "permissions": m.permissions,
+            "defines": {"extension_points": {"channels.kind": m.defines.extension_points["channels.kind"]}}})).unwrap()
+    }
+}
+
+/// Telegram alone names `@nuah/channels`: it calls an Operation of that plugin to hand over what came in.
+#[test]
+fn a_kind_serves_whichever_plugin_defines_the_point() {
+    let kinds: Vec<Arc<dyn Plugin>> = kind_plugins().into_iter().filter(|k| k.manifest().id != "@nuah/channel-telegram").collect();
+    assert_eq!(kinds.len(), 6);
+    let mut p = Profile { name: "test".into(), ..Default::default() };
+    for m in kinds.iter().map(|k| k.manifest()) {
+        p.grants.insert(m.id.clone(), m.requires.capabilities.clone());
+    }
+    let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(nuah_adapters::SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(StubNetPlugin(Default::default())), Arc::new(OtherChannels)]);
+    cat.0.extend(kinds);
+    p.enabled = cat.0.iter().map(|x| x.manifest().id).collect();
+    p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": std::env::temp_dir().join(format!("nuah-channels-other-{}.key", std::process::id()))}));
+    Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}"));
+}

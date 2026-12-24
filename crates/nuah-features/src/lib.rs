@@ -138,7 +138,38 @@ fn grant(state: &Value, draft: &mut Value, ids: &[String], accept: &Value) -> Re
     Ok(())
 }
 
-/// The plugin and, when it is being switched on, the plugins it requires that are still off (all must be features: a platform plugin
+/// The point a requirement such as `editor.element@^1` names.
+fn point_of(requirement: &str) -> &str {
+    requirement.split('@').next().unwrap_or(requirement)
+}
+
+fn strs(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect()
+}
+
+fn defines(p: &Value, point: &str) -> bool {
+    p["defines"].as_array().into_iter().flatten().any(|d| d["name"] == point)
+}
+
+/// The plugins another one needs: those it names, and for a point it names the plugin that defines it. That is one that is on when there is
+/// one, and else the only one there is; between several that are off the person chooses, so none is named.
+fn needs(state: &Value, p: &Value) -> Vec<String> {
+    let mut out = strs(&p["requires"]["plugins"]);
+    for point in strs(&p["requires"]["extension_points"]) {
+        let point = point_of(&point);
+        if defines(p, point) {
+            continue;
+        }
+        let all: Vec<&str> = state["plugins"].as_array().into_iter().flatten().filter(|o| defines(o, point)).filter_map(|o| o["id"].as_str()).collect();
+        let on = all.iter().find(|id| state["profile"]["plugins"][**id]["enabled"] == true);
+        if let Some(id) = on.or(if all.len() == 1 { all.first() } else { None }).filter(|id| !out.iter().any(|o| o == **id)) {
+            out.push(id.to_string());
+        }
+    }
+    out
+}
+
+/// The plugin and, when it is being switched on, the plugins it needs that are still off (all must be features: a platform plugin
 /// that is off is for the operator to switch on, and the call says so).
 fn with_dependencies(state: &Value, id: &str) -> Result<Vec<String>> {
     let enabled = |i: &str| state["profile"]["plugins"][i]["enabled"] == true;
@@ -149,8 +180,7 @@ fn with_dependencies(state: &Value, id: &str) -> Result<Vec<String>> {
             continue;
         }
         must_be_feature(state, &next)?;
-        for dep in plugin(state, &next)?["requires"]["plugins"].as_array().cloned().unwrap_or_default() {
-            let dep = dep.as_str().unwrap_or("").to_string();
+        for dep in needs(state, plugin(state, &next)?) {
             if !enabled(&dep) {
                 todo.push(dep);
             }
@@ -178,12 +208,11 @@ fn switch(cx: &Outbound, id: &str, on: bool, cascade: bool, accept: &Value) -> R
     Ok(out)
 }
 
-/// The plugin and the enabled plugins that stop working without it: those that require it by id, and those that need an extension
-/// point it was the last provider of (and so on, until nothing more falls). Without `cascade` a dependent is a refusal that names them.
+/// The plugin and the enabled plugins that stop working without it: those that require it by id, those that need an extension point
+/// nobody else defines, and those that need one it was the last provider of (and so on, until nothing more falls). Without `cascade` a dependent is a refusal that names them.
 fn with_dependents(state: &Value, id: &str, cascade: bool) -> Result<Vec<String>> {
     let all = state["plugins"].as_array().cloned().unwrap_or_default();
     let enabled = |p: &Value| state["profile"]["plugins"][p["id"].as_str().unwrap_or("")]["enabled"] == true;
-    let strs = |v: &Value| -> Vec<String> { v.as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)).collect() };
     let mut off: Vec<String> = vec![id.to_string()];
     loop {
         let mut grew = false;
@@ -193,9 +222,14 @@ fn with_dependents(state: &Value, id: &str, cascade: bool) -> Result<Vec<String>
                 continue;
             }
             let by_id = strs(&q["requires"]["plugins"]).iter().any(|d| off.contains(d));
-            let by_point = strs(&q["requires"]["extension_points"]).iter().any(|point| {
-                let provides = |p: &Value| strs(&p["provides"]).contains(point);
-                all.iter().any(|p| off.contains(&p["id"].as_str().unwrap_or("").to_string()) && provides(p)) && !all.iter().any(|p| enabled(p) && !off.contains(&p["id"].as_str().unwrap_or("").to_string()) && provides(p))
+            let by_point = strs(&q["requires"]["extension_points"]).iter().any(|r| {
+                let point = point_of(r);
+                let goes = |p: &Value| p["id"].as_str().is_some_and(|i| off.iter().any(|o| o == i));
+                // among the plugins that have it: some go, and none that is on stays
+                let lost = |has: &dyn Fn(&Value) -> bool| all.iter().any(|p| goes(p) && has(p)) && !all.iter().any(|p| enabled(p) && !goes(p) && has(p));
+                // a point that takes several providers works with none, so a plugin that names its version stays without the last one
+                let one = all.iter().flat_map(|p| p["defines"].as_array().into_iter().flatten()).any(|d| d["name"] == point && d["policy"] == "single");
+                lost(&|p| defines(p, point)) || ((one || point == r) && lost(&|p| strs(&p["provides"]).iter().any(|x| x == point)))
             });
             if by_id || by_point {
                 off.push(qid);
@@ -277,7 +311,7 @@ impl Plugin for Features {
                     let asks: Vec<Value> = asks(&state, &state["profile"], id)?.into_iter().map(|(g, o)| json!({"held": held.as_array().is_some_and(|h| h.contains(&json!(g))), "grant": g, "optional": o})).collect();
                     features.push(json!({
                         "id": id, "kind": p["kind"], "name": p["name"], "description": p["description"], "version": p["version"], "enabled": enabled(id), "new": is_new(id),
-                        "needs": p["requires"]["plugins"], "provides": p["provides"], "defines": p["defines"], "asks": asks,
+                        "needs": needs(&state, &p), "provides": p["provides"], "defines": p["defines"], "asks": asks,
                         "settings_schema": p["settings_schema"], "settings": state["profile"]["plugins"][id]["settings"]
                     }));
                 } else {

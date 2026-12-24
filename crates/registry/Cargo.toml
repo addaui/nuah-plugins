@@ -28,4 +28,13 @@ nuah-avatar-orb = { path = "../nuah-avatar-orb" }
 nuah-avatar-scene = { path = "../nuah-avatar-scene" }
 nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }
 nuah-brands = { path = "../nuah-brands" }
+nuah-features = { path = "../nuah-features" }
+nuah-mcp = { path = "../nuah-mcp" }
+nuah-previews = { path = "../nuah-previews" }
+nuah-editor = { path = "../nuah-editor" }
+nuah-editor-basic = { path = "../nuah-editor-basic" }
+nuah-mermaid = { path = "../nuah-mermaid" }
+nuah-excalidraw = { path = "../nuah-excalidraw" }
+nuah-notebook = { path = "../nuah-notebook" }
+nuah-python = { path = "../nuah-python" }
 serde_json = { workspace = true }
