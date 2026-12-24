@@ -13,6 +13,7 @@
       "name": "Appearance",
       "operations": [
         "appearance.get",
+        "appearance.preview",
         "appearance.reset",
         "appearance.save",
         "appearance.schema"

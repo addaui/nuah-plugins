@@ -6,6 +6,8 @@
 use nuah_kernel::*;
 use serde_json::{json, Map, Value};
 
+mod look;
+
 fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).expect("a valid manifest")
 }
@@ -19,6 +21,9 @@ fn choices(list: &[(&str, &str, &str)]) -> Value {
 }
 
 pub const OVERRIDES: &str = "appearance.overrides";
+
+/// The light or dark choice: value, English, Arabic.
+const SCHEMES: [(&str, &str, &str); 3] = [("auto", "Follow the device", "حسب الجهاز"), ("light", "Light", "فاتح"), ("dark", "Dark", "داكن")];
 
 /// The groups of the Appearance page.
 const GROUPS: [(&str, &str, &str); 7] = [
@@ -286,6 +291,11 @@ pub fn keep_valid_with(stored: &Value, supplied: &[Value]) -> Map<String, Value>
     stored.as_object().map(|o| o.iter().filter_map(|(k, v)| validate_overrides_with(&json!({ k: v }), supplied).ok()).flatten().collect()).unwrap_or_default()
 }
 
+/// Is this a token or an option a product supplied, so a key this plugin may replace?
+fn declared(all: &[Tok], supplied: &[Value], key: &str) -> bool {
+    find(all, key).is_some() || supplied.iter().any(|it| it["key"] == key)
+}
+
 /// What the providers of the point answered: every option they declare, and every group.
 fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
     let (mut items, mut groups) = (vec![], vec![]);
@@ -385,14 +395,13 @@ fn replace(tx: &mut Tx, i: &Value, input: Value) -> Result<Value> {
     let mut stored = cur.as_ref().and_then(|d| d.body["overrides"].as_object().cloned()).unwrap_or_default();
 
     let all = tokens();
-    let declared = |key: &str| find(&all, key).is_some() || items.iter().any(|it| it["key"] == key);
-    let replaced = |key: &str| declared(key) && offers.as_ref().is_none_or(|o| uses(o, key));
+    let replaced = |key: &str| declared(&all, &items, key) && offers.as_ref().is_none_or(|o| uses(o, key));
     let lock = Lock::read(tx);
     let mut input = input;
     if let Some(input) = input.as_object_mut() {
         if offers.is_some() {
             // what this Face does not use is not its to change; a key nobody knows is still refused
-            input.retain(|k, _| replaced(k) || !(declared(k) || stored.contains_key(k)));
+            input.retain(|k, _| replaced(k) || !(declared(&all, &items, k) || stored.contains_key(k)));
         }
         if let Some((k, _)) = input.iter().find(|(k, v)| !v.is_null() && lock.holds(k, &items) && !same(v, k, stored.get(*k), &items)) {
             return Err(Error::reason(Category::Denied, "appearance.locked", &format!("{k} is locked")));
@@ -535,6 +544,10 @@ impl Plugin for Appearance {
             "operations": {
                 "appearance.schema": {"kind": "query", "description": "Every token a person may change, with its range or choices; with a Face name, each says whether that Face uses it", "input": {"type":"object","properties":{"face":{"type":"string"}}}, "output": {"type":"object","required":["items"]}},
                 "appearance.get": {"kind": "query", "description": "Your overrides of the theme preset (not those of locked parts)", "output": {"type":"object","required":["overrides"]}},
+                "appearance.preview": {"kind": "query", "description": "What a look copied from another product would change here and what is left out; nothing is changed. With a Face name, only what that Face uses is taken",
+                    "input": {"type":"object","required":["look"],"properties":{"look":{"type":"string","maxLength":look::MAX_BYTES},"face":{"type":"string"}},"additionalProperties":false},
+                    "output": {"type":"object","required":["overrides","settings","changes","left_out"]},
+                    "reasons": {"appearance.not_a_look": "The text is not a look"}},
                 "appearance.save": {"kind": "command", "description": "Replace your overrides (with a Face name, only those that Face uses); every value is checked, nothing unknown is taken",
                     "input": {"type":"object","required":["overrides"],"properties":{"overrides":{"type":"object","maxProperties":120},"face":{"type":"string"}},"additionalProperties":false},
                     "output": {"type":"object","required":["overrides"]},
@@ -553,7 +566,7 @@ impl Plugin for Appearance {
             }
             Ok(json!({"items": [
                 theme,
-                json!({"key": "scheme", "group": "appearance", "type": "choice", "default": "auto", "label": lbl("Mode", "الوضع"), "choices": choices(&[("auto", "Follow the device", "حسب الجهاز"), ("light", "Light", "فاتح"), ("dark", "Dark", "داكن")])}),
+                json!({"key": "scheme", "group": "appearance", "type": "choice", "default": "auto", "label": lbl("Mode", "الوضع"), "choices": choices(&SCHEMES)}),
                 json!({"key": "density", "group": "appearance", "type": "choice", "default": "comfortable", "label": lbl("Density", "الكثافة"), "choices": choices(&[("comfortable", "Comfortable", "مريح"), ("compact", "Compact", "مضغوط")])}),
             ]}))
         });
@@ -574,6 +587,7 @@ impl Plugin for Appearance {
             let kept = Lock::read(tx).shown(&body["overrides"], &items);
             Ok(json!({"overrides": kept}))
         });
+        b.op("appearance.preview", |tx, i| look::preview(tx, &i));
         b.op("appearance.save", |tx, i| replace(tx, &i, i["overrides"].clone()));
         b.op("appearance.reset", |tx, i| replace(tx, &i, json!({})));
     }
