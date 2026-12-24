@@ -7,11 +7,10 @@
 //! caller may not see or change. An agent writes little: a plain `text` for a description, a task found by its number,
 //! `compact` lists, and updates appended as notes rather than edits.
 
-pub mod richtext;
 mod schemas;
 mod util;
 
-pub use richtext::{from_text, text_of};
+pub use nuah_richtext::{self as richtext, from_text, text_of};
 use util::*;
 use nuah_kernel::*;
 use serde_json::{json, Value};

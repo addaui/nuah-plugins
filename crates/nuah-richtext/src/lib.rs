@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rich text (Madar ADR 0020): a JSON tree `{type: "doc", content: [..]}`. Only its shape is checked, so content survives a plugin
-//! being switched off. Moved here from Madar with the tasks so both products share one copy.
+//! being switched off. Not a plugin: what the plugins that keep a text share.
 use nuah_kernel::*;
 use serde_json::{json, Value};
 

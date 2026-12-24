@@ -675,6 +675,65 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-comments",
+      "defines": [
+        "comments.item"
+      ],
+      "description": "Comments and answers on anything: a task, a page, a picture. Whoever keeps the item says who may read and write them",
+      "fills": null,
+      "id": "@nuah/comments",
+      "kind": "plugin",
+      "name": "Comments",
+      "operations": [
+        "comments.add",
+        "comments.counts",
+        "comments.import",
+        "comments.list",
+        "comments.remove"
+      ],
+      "provides": [
+        {
+          "data": {
+            "events": [
+              {
+                "fields": [
+                  {
+                    "name": "comment",
+                    "path": "text",
+                    "title": "Comment"
+                  },
+                  {
+                    "name": "by",
+                    "path": "comment.author_display",
+                    "title": "Written by"
+                  }
+                ],
+                "icon": "comment",
+                "id": "comments.added",
+                "kind": "comments.added",
+                "title": "A comment is added"
+              }
+            ]
+          },
+          "extension_point": "triggers.event",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [
+          "comments.item@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-editor",
       "defines": [
         "editor.element",

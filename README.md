@@ -12,6 +12,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-tasks` | `tasks` | Tasks of a project the product keeps: columns, order, subtasks, labels and notes, with no screen of its own |
 | `nuah-actions` | `actions` | One list of things that can be done, filled by any plugin at the point `actions.action`, and a history of what was done for a person |
 | `nuah-schedule` | `schedule` | Does one of those things at a time a person sets, by the clock of their city |
+| `nuah-comments` | `comments` | Comments and answers on anything; whoever keeps the item says at the point `comments.item` who may read and write them |
 | `nuah-triggers` | `triggers` | Does one of those things when something happens; plugins offer what can happen at the point `triggers.event` |
 | `nuah-avatars` | `avatars` | Each person's saved avatars and the point `avatars.generator`; a Face draws them with `packages/avatar-engine` |
 | `nuah-avatar-*` | `avatar-*` | Avatar generators: pixel bots, spirit orbs, your own picture, scene packs, 3D characters |

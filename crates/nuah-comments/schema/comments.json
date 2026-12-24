@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "collections": {
+    "comments.comments": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Names the item it is on, and what its text mentions, as people wrote it; it holds none of them",
+      "properties": {
+        "on": {"type": "string", "index": true, "description": "The item, as kind:id"},
+        "place": {"type": ["string", "null"], "description": "The part of the item it is about, as the item's plugin names its parts"},
+        "kind": {"type": "string"},
+        "parent": {"type": ["string", "null"], "index": true, "x-ref": {"to": "comments.comments", "as": "part_of"}},
+        "body": {"description": "Plain text or rich text"},
+        "author": {"type": "string"},
+        "author_display": {"type": "string"},
+        "at": {"type": "integer"},
+        "reply_count": {"type": "integer", "minimum": 0},
+        "last_reply_at": {"type": "integer"},
+        "participants": {"type": "array", "items": {"type": "string"}},
+        "about": {"type": "object", "description": "What the item's plugin wants told with the comment, as it gave it"},
+        "audience": {"type": "object", "description": "Who heard of it: told when it goes together with its item, which can no longer say"}
+      },
+      "required": ["on", "kind", "author", "at", "reply_count", "participants", "audience"]
+    }
+  }
+}
