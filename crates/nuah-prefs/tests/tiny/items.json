@@ -1,0 +1,12 @@
+[
+  {"key": "language", "group": "appearance", "type": "choice", "default": "en", "used": true, "label": {"en": "Language", "ar": "اللغة"},
+    "choices": [{"value": "en", "label": {"en": "English", "ar": "English"}}, {"value": "ar", "label": {"en": "Arabic", "ar": "العربية"}}]},
+  {"key": "calendar", "group": "appearance", "type": "choice", "default": "gregorian", "used": true, "label": {"en": "Calendar", "ar": "التقويم"},
+    "choices": [{"value": "gregorian", "label": {"en": "Gregorian", "ar": "ميلادي"}}, {"value": "hijri", "label": {"en": "Hijri", "ar": "هجري"}}, {"value": "both", "label": {"en": "Both", "ar": "كلاهما"}}]},
+  {"key": "avatar_color", "group": "account", "type": "color", "default": "", "used": true, "label": {"en": "Avatar colour", "ar": "لون الصورة الرمزية"}},
+  {"key": "confirm_before_delete", "group": "behaviour", "type": "boolean", "default": true, "used": true, "label": {"en": "Confirm before deleting", "ar": "تأكيد قبل الحذف"}},
+  {"key": "reading.cover", "plugin": "@test/reading", "group": "other", "about": "behaviour", "type": "color", "default": "", "used": false, "label": {"en": "Cover colour", "ar": "لون الغلاف"}},
+  {"key": "reading.time", "plugin": "@test/reading", "group": "other", "about": "behaviour", "type": "boolean", "default": true, "used": true, "label": {"en": "Show reading time", "ar": "إظهار وقت القراءة"}},
+  {"key": "reading.width", "plugin": "@test/reading", "group": "other", "about": "behaviour", "type": "integer", "default": 70, "min": 40, "max": 100, "used": true, "label": {"en": "Line width", "ar": "عرض السطر"}},
+  {"key": "second.greeting", "plugin": "@test/second", "group": "other", "about": "behaviour", "type": "string", "default": "hello", "max_length": 20, "used": true, "label": {"en": "Greeting"}}
+]
