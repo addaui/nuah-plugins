@@ -1,0 +1,11 @@
+[package]
+name = "nuah-avatar-orb"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "An avatar generator (Numas ADR 0162)."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }

@@ -10,6 +10,9 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-metric-prometheus` | `metric-prometheus` | Prometheus scrape endpoint on its own port |
 | `nuah-files` | `files`, `files-db` | Each person's own files of any type, in pieces behind `files.store`; the first provider keeps them in the database |
 | `nuah-tasks` | `tasks` | Tasks of a project the product keeps: columns, order, subtasks, labels and notes, with no screen of its own |
+| `nuah-avatars` | `avatars` | Each person's saved avatars and the point `avatars.generator`; a Face draws them with `packages/avatar-engine` |
+| `nuah-avatar-*` | `avatar-*` | Avatar generators: pixel bots, spirit orbs, your own picture, scene packs, 3D characters |
+| `nuah-brands` | `brands` | Logos of services a person may connect, fetched once from a pinned release and kept |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml

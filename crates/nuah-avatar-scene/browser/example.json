@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "mochi-sprite",
+  "name": "Mochi sprites",
+  "options": [{ "key": "body", "label": "Colour", "choices": ["#d9f99d", "#fbcfe8", "#bae6fd", "#fde68a"] }],
+  "background": { "radial": ["#1f2a44", "#0b1020"] },
+  "layers": [
+    { "shape": "ellipse", "x": 50, "y": 86, "rx": 22, "ry": 4, "fill": "$body", "opacity": 0.25 },
+    { "shape": "circle", "x": 50, "y": 50, "r": 2, "fill": "$body", "opacity": 0.7,
+      "repeat": { "count": 9, "orbit": { "x": 50, "y": 52, "r": 36 } },
+      "motion": [{ "prop": "orbit", "by": 360, "period": 14, "wave": "loop" }],
+      "when": { "thinking": { "motion": [{ "prop": "orbit", "by": 360, "period": 3, "wave": "loop" }] } }, "except": ["asleep"] },
+    { "shape": "circle", "x": 50, "y": 55, "r": 25, "fill": "$body", "glow": 8, "motion": [{ "prop": "y", "by": 2.5, "period": 2.8 }] },
+    { "shape": "path", "d": "M50 30 C50 20 42 16 35 18 C38 27 44 30 50 30 C52 22 59 19 66 20 C63 28 57 31 50 30 Z", "fill": "#4ade80", "motion": [{ "prop": "y", "by": 2.5, "period": 2.8 }] },
+    { "shape": "ellipse", "x": 41, "y": 52, "rx": 3, "ry": 4.2, "fill": "#14162b", "follow": 3, "motion": [{ "prop": "y", "by": 2.5, "period": 2.8 }, { "prop": "scaleY", "by": -0.9, "period": 4.5, "wave": "blink" }], "except": ["asleep", "success", "failed"] },
+    { "shape": "ellipse", "x": 59, "y": 52, "rx": 3, "ry": 4.2, "fill": "#14162b", "follow": 3, "motion": [{ "prop": "y", "by": 2.5, "period": 2.8 }, { "prop": "scaleY", "by": -0.9, "period": 4.5, "wave": "blink" }], "except": ["asleep", "success", "failed"] },
+    { "shape": "path", "d": "M37 53 Q41 56 45 53 M55 53 Q59 56 63 53", "stroke": "#14162b", "width": 1.8, "only": ["asleep"] },
+    { "shape": "path", "d": "M37 54 Q41 49 45 54 M55 54 Q59 49 63 54", "stroke": "#14162b", "width": 1.8, "only": ["success"] },
+    { "shape": "path", "d": "M38 49 L44 55 M44 49 L38 55 M56 49 L62 55 M62 49 L56 55", "stroke": "#14162b", "width": 1.8, "only": ["failed"] },
+    { "shape": "path", "d": "M45 62 Q50 66 55 62", "stroke": "#14162b", "width": 1.6, "except": ["speaking", "failed"], "motion": [{ "prop": "y", "by": 2.5, "period": 2.8 }] },
+    { "shape": "ellipse", "x": 50, "y": 63, "rx": 4, "ry": 3, "fill": "#14162b", "only": ["speaking"], "motion": [{ "prop": "scaleY", "by": -0.7, "period": 0.35 }] },
+    { "shape": "text", "text": "z", "x": 74, "y": 32, "size": 13, "fill": "#e2e8f0", "only": ["asleep"], "motion": [{ "prop": "y", "by": -6, "period": 2.4, "wave": "loop" }] },
+    { "shape": "text", "text": "?", "x": 78, "y": 30, "size": 17, "fill": "#fde047", "only": ["waiting"], "motion": [{ "prop": "scale", "by": 0.25, "period": 0.9 }] },
+    { "shape": "circle", "x": 68, "y": 22, "r": 2.4, "fill": "#ffffff", "only": ["thinking", "working", "writing"], "repeat": { "count": 3, "step": { "x": 7, "y": -2 } }, "motion": [{ "prop": "opacity", "by": -0.8, "period": 1, "phase": 0.2 }] }
+  ]
+}

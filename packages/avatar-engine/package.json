@@ -1,0 +1,23 @@
+{
+  "name": "@nuah/avatar-engine",
+  "version": "0.1.0",
+  "description": "The browser half of @nuah/avatars: an avatar's states and what stands in for one a generator does not draw, the stage that draws avatars in boxes a Face owns, and the stills kept for clients that cannot. No framework.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./src/engine.d.ts",
+      "default": "./src/engine.js"
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9",
+    "vitest": "^3",
+    "jsdom": "^26"
+  }
+}

@@ -1690,12 +1690,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-avatar-orb"
+version = "0.23.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-avatar-pixelbot"
+version = "0.23.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-avatar-pixijs3d"
+version = "0.23.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-avatar-scene"
+version = "0.23.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-avatar-upload"
+version = "0.23.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-avatars"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-avatar-orb",
+ "nuah-avatar-pixelbot",
+ "nuah-avatar-pixijs3d",
+ "nuah-avatar-scene",
+ "nuah-avatar-upload",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-behaviours"
 version = "0.26.0"
 source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "nuah-kernel",
  "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
+name = "nuah-brands"
+version = "0.23.0"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-kernel",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2449,6 +2514,13 @@ version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-appearance",
+ "nuah-avatar-orb",
+ "nuah-avatar-pixelbot",
+ "nuah-avatar-pixijs3d",
+ "nuah-avatar-scene",
+ "nuah-avatar-upload",
+ "nuah-avatars",
+ "nuah-brands",
  "nuah-channels",
  "nuah-emoji",
  "nuah-entities",

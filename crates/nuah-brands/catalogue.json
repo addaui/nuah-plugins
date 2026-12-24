@@ -1,0 +1,1550 @@
+{
+ "schema": "brands/1",
+ "source": {
+  "name": "thesvg",
+  "address": "https://github.com/glincker/thesvg",
+  "release": "thesvg@4.0.20",
+  "commit": "114be1e454e8e90480b3f9ba8ebf7c17152c8c3f",
+  "licence": "The code is MIT; each icon keeps its own licence, listed here. Icons are trademarks of their owners, used only to identify the service.",
+  "read": "2026-11-28"
+ },
+ "icons": [
+  {
+   "slug": "github",
+   "title": "GitHub",
+   "hex": "181717",
+   "licence": "CC0-1.0",
+   "url": "https://github.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "gitlab",
+   "title": "GitLab",
+   "hex": "FC6D26",
+   "licence": "CC0-1.0",
+   "url": "https://gitlab.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "bitbucket",
+   "title": "Bitbucket",
+   "hex": "0052CC",
+   "licence": "CC0-1.0",
+   "url": "https://atlassian.design/resources/logo-library",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "gitea",
+   "title": "Gitea",
+   "hex": "609926",
+   "licence": "CC0-1.0",
+   "url": "https://github.com/go-gitea/gitea/blob/e0c753e770a64cda5e3900aa1da3d7e1f3263c9a/assets/logo.svg",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "codeberg",
+   "title": "Codeberg",
+   "hex": "2185D0",
+   "licence": "CC0-1.0",
+   "url": "https://codeberg.org/Codeberg/Design/src/commit/ac514aa9aaa2457d4af3c3e13df3ab136d22a49a/logo/special/codeberg-logo_special_fake-transaprency.svg",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "sourcegraph",
+   "title": "Sourcegraph",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://about.sourcegraph.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "telegram",
+   "title": "Telegram",
+   "hex": "26A5E4",
+   "licence": "CC0-1.0",
+   "url": "https://web.telegram.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "slack",
+   "title": "Slack",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.slack.com",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "discord",
+   "title": "Discord",
+   "hex": "5865F2",
+   "licence": "CC0-1.0",
+   "url": "https://discord.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "whatsapp",
+   "title": "WhatsApp",
+   "hex": "25D366",
+   "licence": "CC0-1.0",
+   "url": "https://web.whatsapp.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "signal",
+   "title": "Signal",
+   "hex": "3B45FD",
+   "licence": "CC0-1.0",
+   "url": "https://signal.org/brand",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "matrix",
+   "title": "Matrix",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://matrix.org/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "imessage",
+   "title": "iMessage",
+   "hex": "34DA50",
+   "licence": "CC0-1.0",
+   "url": "https://commons.wikimedia.org/wiki/File:IMessage_logo.svg",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "mastodon",
+   "title": "Mastodon",
+   "hex": "6364FF",
+   "licence": "CC0-1.0",
+   "url": "https://joinmastodon.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "bluesky",
+   "title": "Bluesky",
+   "hex": "1185FE",
+   "licence": "CC0-1.0",
+   "url": "https://blueskyweb.xyz/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "threads",
+   "title": "Threads",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://threads.net/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "x",
+   "title": "X",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://x.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "linkedin",
+   "title": "LinkedIn",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.linkedin.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "instagram",
+   "title": "Instagram",
+   "hex": "FF0069",
+   "licence": "CC0-1.0",
+   "url": "https://www.instagram.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "facebook",
+   "title": "Facebook",
+   "hex": "0866FF",
+   "licence": "CC0-1.0",
+   "url": "https://www.facebook.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "reddit",
+   "title": "Reddit",
+   "hex": "FF4500",
+   "licence": "CC0-1.0",
+   "url": "https://www.reddit.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "tiktok",
+   "title": "TikTok",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://www.tiktok.com",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "pinterest",
+   "title": "Pinterest",
+   "hex": "BD081C",
+   "licence": "CC0-1.0",
+   "url": "https://pinterest.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "snapchat",
+   "title": "Snapchat",
+   "hex": "FFFC00",
+   "licence": "CC0-1.0",
+   "url": "https://www.snapchat.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "youtube",
+   "title": "YouTube",
+   "hex": "FF0000",
+   "licence": "CC0-1.0",
+   "url": "https://www.youtube.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "vimeo",
+   "title": "Vimeo",
+   "hex": "1AB7EA",
+   "licence": "CC0-1.0",
+   "url": "https://press.vimeo.com/brand-guidelines",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "twitch",
+   "title": "Twitch",
+   "hex": "9146FF",
+   "licence": "CC0-1.0",
+   "url": "https://twitch.tv",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "spotify",
+   "title": "Spotify",
+   "hex": "1ED760",
+   "licence": "CC0-1.0",
+   "url": "https://www.spotify.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "apple-music",
+   "title": "Apple Music",
+   "hex": "FA243C",
+   "licence": "CC0-1.0",
+   "url": "https://music.apple.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "netflix",
+   "title": "Netflix",
+   "hex": "E50914",
+   "licence": "CC0-1.0",
+   "url": "https://www.netflix.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "steam",
+   "title": "Steam",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://store.steampowered.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "medium",
+   "title": "Medium",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://medium.design/logos-and-brand-guidelines-f1a01a733592",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "substack",
+   "title": "Substack",
+   "hex": "FF6719",
+   "licence": "CC0-1.0",
+   "url": "https://on.substack.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "ghost",
+   "title": "Ghost",
+   "hex": "15171A",
+   "licence": "CC0-1.0",
+   "url": "https://github.com/TryGhost/Admin/blob/e3e1fa3353767c3729b1658ad42cc35f883470c5/public/assets/icons/icon.svg",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "wordpress",
+   "title": "WordPress",
+   "hex": "21759B",
+   "licence": "CC0-1.0",
+   "url": "https://wordpress.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "webflow",
+   "title": "Webflow",
+   "hex": "146EF5",
+   "licence": "CC0-1.0",
+   "url": "https://www.webflow.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "framer",
+   "title": "Framer",
+   "hex": "0055FF",
+   "licence": "CC0-1.0",
+   "url": "https://framer.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "figma",
+   "title": "Figma",
+   "hex": "F24E1E",
+   "licence": "CC0-1.0",
+   "url": "https://www.figma.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "canva",
+   "title": "Canva",
+   "hex": "00C4CC",
+   "licence": "MIT",
+   "url": "https://www.canva.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "adobe",
+   "title": "Adobe",
+   "hex": "EB1000",
+   "licence": "MIT",
+   "url": "https://www.adobe.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "sketch",
+   "title": "Sketch",
+   "hex": "F7B500",
+   "licence": "CC0-1.0",
+   "url": "https://www.sketch.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "miro",
+   "title": "Miro",
+   "hex": "050038",
+   "licence": "CC0-1.0",
+   "url": "https://miro.com",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "excalidraw",
+   "title": "Excalidraw",
+   "hex": "6965DB",
+   "licence": "CC0-1.0",
+   "url": "https://excalidraw.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "notion",
+   "title": "Notion",
+   "hex": "fff",
+   "licence": "CC0-1.0",
+   "url": "https://notion.so/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "coda",
+   "title": "Coda",
+   "hex": "F46A54",
+   "licence": "CC0-1.0",
+   "url": "https://coda.io",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "confluence",
+   "title": "Confluence",
+   "hex": "1868DB",
+   "licence": "CC0-1.0",
+   "url": "https://www.atlassian.com/company/news/press-kit",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "trello",
+   "title": "Trello",
+   "hex": "0052CC",
+   "licence": "CC0-1.0",
+   "url": "https://atlassian.design/resources/logo-library",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "jira",
+   "title": "Jira",
+   "hex": "0052CC",
+   "licence": "CC0-1.0",
+   "url": "https://atlassian.design/resources/logo-library",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "asana",
+   "title": "Asana",
+   "hex": "F06A6A",
+   "licence": "CC0-1.0",
+   "url": "https://asana.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "clickup",
+   "title": "ClickUp",
+   "hex": "7B68EE",
+   "licence": "CC0-1.0",
+   "url": "https://clickup.com/brand",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "linear",
+   "title": "Linear",
+   "hex": "5E6AD2",
+   "licence": "CC0-1.0",
+   "url": "https://linear.app/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "airtable",
+   "title": "Airtable",
+   "hex": "18BFFF",
+   "licence": "CC0-1.0",
+   "url": "https://airtable.com/newsroom",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "stripe",
+   "title": "Stripe",
+   "hex": "635BFF",
+   "licence": "CC0-1.0",
+   "url": "https://stripe.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "shopify",
+   "title": "Shopify",
+   "hex": "7AB55C",
+   "licence": "CC0-1.0",
+   "url": "https://www.shopify.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "hubspot",
+   "title": "HubSpot",
+   "hex": "FF7A59",
+   "licence": "CC0-1.0",
+   "url": "https://www.hubspot.com/style-guide",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "salesforce",
+   "title": "Salesforce",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.salesforce.com",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "mailchimp",
+   "title": "MailChimp",
+   "hex": "FFE01B",
+   "licence": "CC0-1.0",
+   "url": "https://mailchimp.com/about/brand-assets",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "intercom",
+   "title": "Intercom",
+   "hex": "6AFDEF",
+   "licence": "CC0-1.0",
+   "url": "https://www.intercom.com/press",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "dropbox",
+   "title": "Dropbox",
+   "hex": "0061FF",
+   "licence": "CC0-1.0",
+   "url": "https://www.dropbox.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "zoom",
+   "title": "Zoom",
+   "hex": "0B5CFF",
+   "licence": "CC0-1.0",
+   "url": "https://zoom.us/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "calendly",
+   "title": "Calendly",
+   "hex": "006BFF",
+   "licence": "CC0-1.0",
+   "url": "https://calendly.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "cal-com",
+   "title": "Cal.com",
+   "hex": "292929",
+   "licence": "CC0-1.0",
+   "url": "https://cal.com",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "google-meet",
+   "title": "Google Meet",
+   "hex": "00897B",
+   "licence": "CC0-1.0",
+   "url": "https://meet.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google",
+   "title": "Google",
+   "hex": "4285F4",
+   "licence": "CC0-1.0",
+   "url": "https://www.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "gmail",
+   "title": "Gmail",
+   "hex": "EA4335",
+   "licence": "CC0-1.0",
+   "url": "https://www.gmail.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-drive",
+   "title": "Google Drive",
+   "hex": "4285F4",
+   "licence": "CC0-1.0",
+   "url": "https://www.google.com/drive/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-docs",
+   "title": "Google Docs",
+   "hex": "4285F4",
+   "licence": "CC0-1.0",
+   "url": "https://www.google.com/docs/about",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-sheets",
+   "title": "Google Sheets",
+   "hex": "34A853",
+   "licence": "CC0-1.0",
+   "url": "https://sheets.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-calendar",
+   "title": "Google Calendar",
+   "hex": "4285F4",
+   "licence": "CC0-1.0",
+   "url": "https://calendar.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-analytics",
+   "title": "Google Analytics",
+   "hex": "E37400",
+   "licence": "CC0-1.0",
+   "url": "https://analytics.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "google-cloud",
+   "title": "Google Cloud",
+   "hex": "4285F4",
+   "licence": "CC0-1.0",
+   "url": "https://cloud.google.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "microsoft",
+   "title": "Microsoft",
+   "hex": "00A4EF",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-azure",
+   "title": "Microsoft Azure",
+   "hex": "fff",
+   "licence": "MIT",
+   "url": "https://azure.microsoft.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-outlook",
+   "title": "Microsoft Outlook",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/outlook/email-and-calendar-software-application",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-onedrive",
+   "title": "Microsoft OneDrive",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/onedrive/online-cloud-storage",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-sharepoint",
+   "title": "Microsoft SharePoint",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/sharepoint/collaboration-software",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-teams",
+   "title": "Microsoft Teams",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-teams/group-chat-software",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-excel",
+   "title": "Microsoft Excel",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/excel",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-word",
+   "title": "Microsoft Word",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/word",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-powerpoint",
+   "title": "Microsoft PowerPoint",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/powerpoint",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-onenote",
+   "title": "Microsoft OneNote",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/microsoft-365/onenote/digital-note-taking-app",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "microsoft-todo",
+   "title": "Microsoft Todo",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://to-do.office.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "apple",
+   "title": "Apple",
+   "hex": "fff",
+   "licence": "CC0-1.0",
+   "url": "https://www.apple.com",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "windows",
+   "title": "Windows",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.microsoft.com/windows",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "linux",
+   "title": "Linux",
+   "hex": "FCC624",
+   "licence": "CC0-1.0",
+   "url": "https://www.linux.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "anthropic",
+   "title": "Anthropic",
+   "hex": "191919",
+   "licence": "CC0-1.0",
+   "url": "https://www.anthropic.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "claude",
+   "title": "Claude",
+   "hex": "D97757",
+   "licence": "CC0-1.0",
+   "url": "https://claude.ai",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "claude-code",
+   "title": "Claude Code",
+   "hex": "D97757",
+   "licence": "MIT",
+   "url": "https://code.claude.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "gemini",
+   "title": "Gemini",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://gemini.google.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "google-gemini",
+   "title": "Google Gemini",
+   "hex": "8E75B2",
+   "licence": "CC0-1.0",
+   "url": "https://gemini.google.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "hugging-face",
+   "title": "Hugging Face",
+   "hex": "FFD21E",
+   "licence": "CC0-1.0",
+   "url": "https://huggingface.co/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "docker",
+   "title": "Docker",
+   "hex": "2496ED",
+   "licence": "CC0-1.0",
+   "url": "https://www.docker.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "kubernetes",
+   "title": "Kubernetes",
+   "hex": "326CE5",
+   "licence": "CC0-1.0",
+   "url": "https://kubernetes.io/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "cloudflare",
+   "title": "Cloudflare",
+   "hex": "F38020",
+   "licence": "CC0-1.0",
+   "url": "https://www.cloudflare.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "vercel",
+   "title": "Vercel",
+   "hex": "000",
+   "licence": "CC0-1.0",
+   "url": "https://vercel.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "netlify",
+   "title": "Netlify",
+   "hex": "00C7B7",
+   "licence": "CC0-1.0",
+   "url": "https://www.netlify.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "render",
+   "title": "Render",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://render.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "railway",
+   "title": "Railway",
+   "hex": "0B0D0E",
+   "licence": "CC0-1.0",
+   "url": "https://railway.app/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "flydotio",
+   "title": "Fly.io",
+   "hex": "24175B",
+   "licence": "CC0-1.0",
+   "url": "https://fly.io/docs/about/brand",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "digitalocean",
+   "title": "DigitalOcean",
+   "hex": "0080FF",
+   "licence": "CC0-1.0",
+   "url": "https://www.digitalocean.com/press/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "heroku",
+   "title": "Heroku",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://www.heroku.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "terraform",
+   "title": "Terraform",
+   "hex": "844FBA",
+   "licence": "CC0-1.0",
+   "url": "https://terraform.io",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "supabase",
+   "title": "Supabase",
+   "hex": "3FCF8E",
+   "licence": "CC0-1.0",
+   "url": "https://supabase.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "postgresql",
+   "title": "PostgreSQL",
+   "hex": "4169E1",
+   "licence": "CC0-1.0",
+   "url": "https://www.postgresql.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "mongodb",
+   "title": "MongoDB",
+   "hex": "47A248",
+   "licence": "CC0-1.0",
+   "url": "https://www.mongodb.com",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "mysql",
+   "title": "MySQL",
+   "hex": "4479A1",
+   "licence": "CC0-1.0",
+   "url": "https://www.mysql.com",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "redis",
+   "title": "Redis",
+   "hex": "FF4438",
+   "licence": "CC0-1.0",
+   "url": "https://redis.io/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "sqlite",
+   "title": "SQLite",
+   "hex": "003B57",
+   "licence": "CC0-1.0",
+   "url": "https://www.sqlite.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "prisma",
+   "title": "Prisma",
+   "hex": "2D3748",
+   "licence": "CC0-1.0",
+   "url": "https://prisma.io/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "elasticsearch",
+   "title": "Elasticsearch",
+   "hex": "005571",
+   "licence": "CC0-1.0",
+   "url": "https://www.elastic.co/brand",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "algolia",
+   "title": "Algolia",
+   "hex": "003DFF",
+   "licence": "CC0-1.0",
+   "url": "https://www.algolia.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "npm",
+   "title": "npm",
+   "hex": "CB3837",
+   "licence": "CC0-1.0",
+   "url": "https://www.npmjs.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "pypi",
+   "title": "PyPI",
+   "hex": "3775A9",
+   "licence": "CC0-1.0",
+   "url": "https://pypi.org",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "python",
+   "title": "Python",
+   "hex": "3776AB",
+   "licence": "CC0-1.0",
+   "url": "https://www.python.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "deno",
+   "title": "Deno",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://deno.com/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "bun",
+   "title": "Bun",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://bun.sh",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "go",
+   "title": "Go",
+   "hex": "00ADD8",
+   "licence": "CC0-1.0",
+   "url": "https://go.dev/",
+   "variants": [
+    "default",
+    "mono",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "java",
+   "title": "Java",
+   "hex": "5382A1",
+   "licence": "MIT",
+   "url": "https://www.java.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "grafana",
+   "title": "Grafana",
+   "hex": "F46800",
+   "licence": "CC0-1.0",
+   "url": "https://grafana.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "prometheus",
+   "title": "Prometheus",
+   "hex": "E6522C",
+   "licence": "CC0-1.0",
+   "url": "https://prometheus.io",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "sentry",
+   "title": "Sentry",
+   "hex": "362D59",
+   "licence": "CC0-1.0",
+   "url": "https://sentry.io/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "datadog",
+   "title": "Datadog",
+   "hex": "632CA6",
+   "licence": "CC0-1.0",
+   "url": "https://www.datadoghq.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "posthog",
+   "title": "PostHog",
+   "hex": "1D4AFF",
+   "licence": "CC0-1.0",
+   "url": "https://posthog.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "amplitude",
+   "title": "Amplitude",
+   "hex": "1E61F0",
+   "licence": "CC0-1.0",
+   "url": "https://amplitude.com",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "postman",
+   "title": "Postman",
+   "hex": "FF6C37",
+   "licence": "CC0-1.0",
+   "url": "https://www.getpostman.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "jetbrains",
+   "title": "JetBrains",
+   "hex": "000000",
+   "licence": "CC0-1.0",
+   "url": "https://www.jetbrains.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "vim",
+   "title": "Vim",
+   "hex": "019733",
+   "licence": "CC0-1.0",
+   "url": "https://www.vim.org/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "zed",
+   "title": "Zed",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://zed.dev/",
+   "variants": [
+    "default",
+    "light",
+    "dark"
+   ]
+  },
+  {
+   "slug": "obsidian",
+   "title": "Obsidian",
+   "hex": "7C3AED",
+   "licence": "CC0-1.0",
+   "url": "https://obsidian.md/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "logseq",
+   "title": "Logseq",
+   "hex": "85C8C8",
+   "licence": "CC0-1.0",
+   "url": "https://github.com/logseq/logseq/blob/c4d15ec8487c9fb6b6f41780fc1abddab89491e4/resources/icon.png",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "todoist",
+   "title": "Todoist",
+   "hex": "E44332",
+   "licence": "CC0-1.0",
+   "url": "https://todoist.com/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "evernote",
+   "title": "Evernote",
+   "hex": "00A82D",
+   "licence": "CC0-1.0",
+   "url": "https://evernote.com/about-us",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "feedly",
+   "title": "Feedly",
+   "hex": "2BB24C",
+   "licence": "CC0-1.0",
+   "url": "https://blog.feedly.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "rss",
+   "title": "RSS",
+   "hex": "FFA500",
+   "licence": "CC0-1.0",
+   "url": "https://en.wikipedia.org/wiki/Feed_icon",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "instapaper",
+   "title": "Instapaper",
+   "hex": "1F1F1F",
+   "licence": "CC0-1.0",
+   "url": "https://www.instapaper.com",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "brave",
+   "title": "Brave",
+   "hex": "FB542B",
+   "licence": "CC0-1.0",
+   "url": "https://brave.com/brave-branding-assets",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "firefox",
+   "title": "Firefox",
+   "hex": "FF7139",
+   "licence": "CC0-1.0",
+   "url": "https://www.mozilla.org/en-US/firefox/",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  },
+  {
+   "slug": "chrome",
+   "title": "Chrome",
+   "hex": "000000",
+   "licence": "MIT",
+   "url": "https://chrome.com/",
+   "variants": [
+    "default"
+   ]
+  },
+  {
+   "slug": "safari",
+   "title": "Safari",
+   "hex": "006CFF",
+   "licence": "CC0-1.0",
+   "url": "https://www.apple.com/safari",
+   "variants": [
+    "default",
+    "mono"
+   ]
+  }
+ ]
+}

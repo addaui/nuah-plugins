@@ -1,0 +1,16 @@
+[package]
+name = "nuah-brands"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Brand icons (Numas ADR 0180): a curated catalogue from a pinned thesvg release, fetched once through the net guard and served as a picture."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.22"
+sha2 = "0.10"
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }

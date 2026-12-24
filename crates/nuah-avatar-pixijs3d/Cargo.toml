@@ -1,0 +1,11 @@
+[package]
+name = "nuah-avatar-pixijs3d"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "An avatar generator: 3D characters on PixiJS 3D (Numas ADR 0163)."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }

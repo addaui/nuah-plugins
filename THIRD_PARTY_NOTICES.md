@@ -1,6 +1,14 @@
 # Third-party notices
 
-The plugins in this repository are under the [Apache License 2.0](LICENSE). `nuah-emoji` ships the following material, which keeps its own license. Credit goes to the people who made it, whether or not the license asks for it.
+The plugins in this repository are under the [Apache License 2.0](LICENSE). Some ship the following material, which keeps its own license. Credit goes to the people who made it, whether or not the license asks for it.
+
+## 3D avatars (`crates/nuah-avatar-pixijs3d/browser`)
+
+The built module carries the npm packages `pixi.js` 8.23.0 and `@pixi/3d` 0.1.0 (https://pixijs.com), both MIT. Their license texts are in `crates/nuah-avatar-pixijs3d/browser/LICENSES.txt`.
+
+## Service logos (`crates/nuah-brands/catalogue.json`)
+
+No logo is shipped. The catalogue names icons of **theSVG** (https://github.com/glincker/thesvg, release 4.0.20) with the license that release states for each; an instance fetches one when it is first shown. Only icons whose license allows an unmodified copy to be kept are listed. The logos themselves belong to their owners.
 
 ## Emoji font (`crates/nuah-emoji/assets/twemoji.woff2`)
 

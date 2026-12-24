@@ -51,6 +51,13 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/channel-discord", Platform),
         ("@nuah/channel-sms", Platform),
         ("@nuah/channel-webhook", Platform),
+        ("@nuah/avatars", Feature),
+        ("@nuah/avatar-pixelbot", Feature),
+        ("@nuah/avatar-upload", Feature),
+        ("@nuah/avatar-orb", Feature),
+        ("@nuah/avatar-scene", Feature),
+        ("@nuah/avatar-pixijs3d", Feature),
+        ("@nuah/brands", Platform),
     ];
     let mut seen = vec![];
     for (_, p) in registry::plugins() {

@@ -1,0 +1,19 @@
+[package]
+name = "nuah-avatars"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Avatars (Numas ADR 0162): the engine, its saved records and the point generators fill."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
+nuah-avatar-pixelbot = { path = "../nuah-avatar-pixelbot" }
+nuah-avatar-upload = { path = "../nuah-avatar-upload" }
+nuah-avatar-orb = { path = "../nuah-avatar-orb" }
+nuah-avatar-scene = { path = "../nuah-avatar-scene" }
+nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }

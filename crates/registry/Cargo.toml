@@ -21,4 +21,11 @@ nuah-link-analyzer = { path = "../nuah-link-analyzer" }
 nuah-metric-prometheus = { path = "../nuah-metric-prometheus" }
 nuah-files = { path = "../nuah-files" }
 nuah-tasks = { path = "../nuah-tasks" }
+nuah-avatars = { path = "../nuah-avatars" }
+nuah-avatar-pixelbot = { path = "../nuah-avatar-pixelbot" }
+nuah-avatar-upload = { path = "../nuah-avatar-upload" }
+nuah-avatar-orb = { path = "../nuah-avatar-orb" }
+nuah-avatar-scene = { path = "../nuah-avatar-scene" }
+nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }
+nuah-brands = { path = "../nuah-brands" }
 serde_json = { workspace = true }

@@ -1,0 +1,22 @@
+{
+  "name": "nuah-avatar-pixijs3d-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "The sources of the Browser module of @nuah/avatar-pixijs3d; `pnpm build` writes it to ../browser.",
+  "scripts": {
+    "build": "node --experimental-strip-types build.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test test/avatar.test.ts"
+  },
+  "dependencies": {
+    "@pixi/3d": "0.1.0",
+    "pixi.js": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/web": "0.0.367",
+    "esbuild": "0.25.12",
+    "typescript": "6.0.3"
+  }
+}

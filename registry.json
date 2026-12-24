@@ -110,6 +110,205 @@
       "version": "0.4.0"
     },
     {
+      "crate": "nuah-avatar-orb",
+      "defines": [],
+      "description": "Glowing orbs with eyes, drawn live by a shader",
+      "fills": null,
+      "id": "@nuah/avatar-orb",
+      "kind": "plugin",
+      "name": "Avatar generator: spirit orbs",
+      "operations": [],
+      "provides": [
+        {
+          "data": {},
+          "extension_point": "avatars.generator",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "avatars.generator@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-avatar-pixelbot",
+      "defines": [],
+      "description": "Small robots in 42 by 42 pixels, a new one for every seed",
+      "fills": null,
+      "id": "@nuah/avatar-pixelbot",
+      "kind": "plugin",
+      "name": "Avatar generator: pixel bots",
+      "operations": [],
+      "provides": [
+        {
+          "data": {},
+          "extension_point": "avatars.generator",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "avatars.generator@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-avatar-pixijs3d",
+      "defines": [],
+      "description": "Little characters drawn live in 3D with PixiJS 3D",
+      "fills": null,
+      "id": "@nuah/avatar-pixijs3d",
+      "kind": "plugin",
+      "name": "Avatar generator: 3D characters",
+      "operations": [],
+      "provides": [
+        {
+          "data": {},
+          "extension_point": "avatars.generator",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "avatars.generator@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-avatar-scene",
+      "defines": [],
+      "description": "Avatar generators written as data, which a person can ask any agent to write; some come with it, and each person adds their own",
+      "fills": null,
+      "id": "@nuah/avatar-scene",
+      "kind": "plugin",
+      "name": "Avatar generator: scene packs",
+      "operations": [
+        "avatarscene.check",
+        "avatarscene.install",
+        "avatarscene.list",
+        "avatarscene.remove"
+      ],
+      "provides": [
+        {
+          "data": {},
+          "extension_point": "avatars.generator",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "avatars.generator@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.2.0"
+    },
+    {
+      "crate": "nuah-avatar-upload",
+      "defines": [],
+      "description": "A picture you upload, with a ring that shows what is happening",
+      "fills": null,
+      "id": "@nuah/avatar-upload",
+      "kind": "plugin",
+      "name": "Avatar generator: your picture",
+      "operations": [],
+      "provides": [
+        {
+          "data": {},
+          "extension_point": "avatars.generator",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "avatars.generator@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-avatars",
+      "defines": [
+        "avatars.generator"
+      ],
+      "description": "Avatars that react to what is happening, drawn by generator plugins, saved so every client can show them",
+      "fills": null,
+      "id": "@nuah/avatars",
+      "kind": "plugin",
+      "name": "Avatars",
+      "operations": [
+        "avatars.copy",
+        "avatars.many",
+        "avatars.remove",
+        "avatars.save"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-brands",
+      "defines": [],
+      "description": "A service's logo, fetched once from a pinned thesvg release through the public-address guard, kept and given to the Face as a picture. A browser never contacts the icon host.",
+      "fills": null,
+      "id": "@nuah/brands",
+      "kind": "plugin",
+      "name": "Brand icons",
+      "operations": [
+        "brands.catalogue",
+        "brands.held",
+        "brands.icon",
+        "brands.store"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "net",
+          "call:@nuah/brands:brands.held",
+          "call:@nuah/brands:brands.store"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.2.0"
+    },
+    {
       "crate": "nuah-channels",
       "defines": [],
       "description": "A message to a Discord channel through a webhook",
