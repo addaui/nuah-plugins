@@ -93,6 +93,9 @@ fn declared_item(setting: &Value) -> Item {
         shown["min"] = s["minimum"].clone();
         shown["max"] = s["maximum"].clone();
     }
+    if kind == "string" && s.get("maxLength").is_some() {
+        shown["max_length"] = s["maxLength"].clone();
+    }
     Item { shown, declared: Some(s.clone()) }
 }
 

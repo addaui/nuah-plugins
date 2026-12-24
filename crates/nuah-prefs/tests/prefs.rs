@@ -110,7 +110,8 @@ fn a_declared_setting_is_listed_read_and_saved() {
     let order = item(&list, ORDER);
     assert_eq!(order["type"], "choice");
     assert_eq!(order["choices"], json!([{"value": "new", "label": {"en": "Newest"}}, {"value": "old", "label": {"en": "Oldest"}}]));
-    assert_eq!(item(&list, NOTE)["type"], "string");
+    let note = item(&list, NOTE);
+    assert_eq!((&note["type"], &note["max_length"]), (&json!("string"), &json!(3)));
     assert_eq!(item(&list, MARK)["type"], "color");
 
     let before = call(&core, "ann", "prefs.get", json!({})).unwrap();
@@ -219,5 +220,21 @@ fn a_locked_item_answers_its_default_and_refuses_a_change() {
         assert_eq!((&set["own.switch"], &set["language"]), (&json!(false), &json!("en")));
     }
     assert_eq!(call(&with(false), "ann", "prefs.get", json!({})).unwrap()["own.switch"], true);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_value_that_no_longer_fits_gives_the_default() {
+    let dir = std::env::temp_dir().join(format!("nuah-prefs-fit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("t.db");
+    call(&start(vec![reading()], Some(&db)), "ann", "prefs.set", json!({SIZE: 4})).unwrap();
+    {
+        let mut narrower = reading();
+        narrower.manifest["person_settings"]["properties"][SIZE]["maximum"] = json!(3);
+        let core = start(vec![narrower], Some(&db));
+        assert_eq!(call(&core, "ann", "prefs.get", json!({})).unwrap()[SIZE], 2);
+        assert_eq!(call(&core, "ann", "prefs.set", json!({"language": "ar"})).unwrap()[SIZE], 2);
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
