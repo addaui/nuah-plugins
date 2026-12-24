@@ -28,6 +28,9 @@ nuah-avatar-orb = { path = "../nuah-avatar-orb" }
 nuah-avatar-scene = { path = "../nuah-avatar-scene" }
 nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }
 nuah-brands = { path = "../nuah-brands" }
+nuah-actions = { path = "../nuah-actions" }
+nuah-schedule = { path = "../nuah-schedule" }
+nuah-triggers = { path = "../nuah-triggers" }
 nuah-features = { path = "../nuah-features" }
 nuah-mcp = { path = "../nuah-mcp" }
 nuah-previews = { path = "../nuah-previews" }

@@ -2,6 +2,37 @@
   "nuah": "0.5",
   "plugins": [
     {
+      "crate": "nuah-actions",
+      "defines": [
+        "actions.action"
+      ],
+      "description": "One list of things that can be done for you, filled by any plugin, and what was done",
+      "fills": null,
+      "id": "@nuah/actions",
+      "kind": "plugin",
+      "name": "Actions",
+      "operations": [
+        "actions.check",
+        "actions.history",
+        "actions.list",
+        "actions.note",
+        "actions.run"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:actions.action"
+        ],
+        "extension_points": [
+          "actions.action@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-appearance",
       "defines": [
         "appearance.items"
@@ -2662,6 +2693,64 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-schedule",
+      "defines": [],
+      "description": "Does something for you at a time you set, by the clock of your city",
+      "fills": null,
+      "id": "@nuah/schedule",
+      "kind": "plugin",
+      "name": "Schedule",
+      "operations": [
+        "schedule.delete",
+        "schedule.drop",
+        "schedule.due",
+        "schedule.fire",
+        "schedule.list",
+        "schedule.run",
+        "schedule.save",
+        "schedule.take"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "serve",
+          "delegate",
+          "call:@nuah/actions:actions.check",
+          "call:@nuah/actions:actions.run"
+        ],
+        "extension_points": [],
+        "plugins": [
+          "@nuah/actions"
+        ],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "look_seconds": {
+            "default": 10,
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Seconds between looks at the clock",
+            "type": "integer",
+            "x-apply": "service",
+            "x-tier": "operator"
+          },
+          "yes_days": {
+            "default": 180,
+            "maximum": 730,
+            "minimum": 1,
+            "title": "Days until a person is asked again",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-tasks",
       "defines": [
         "tasks.project"
@@ -2983,6 +3072,69 @@
       },
       "settings_schema": null,
       "version": "0.3.0"
+    },
+    {
+      "crate": "nuah-triggers",
+      "defines": [
+        "triggers.event"
+      ],
+      "description": "Your own rules: when this happens, and this is true, do that",
+      "fills": null,
+      "id": "@nuah/triggers",
+      "kind": "plugin",
+      "name": "Rules",
+      "operations": [
+        "triggers.delete",
+        "triggers.drop",
+        "triggers.events",
+        "triggers.fire",
+        "triggers.list",
+        "triggers.pending",
+        "triggers.save",
+        "triggers.take"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "serve",
+          "delegate",
+          "call:@nuah/actions:actions.check",
+          "call:@nuah/actions:actions.run",
+          "call:@nuah/actions:actions.note"
+        ],
+        "extension_points": [
+          "triggers.event@^1"
+        ],
+        "plugins": [
+          "@nuah/actions"
+        ],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "per_hour": {
+            "default": 30,
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Times one rule may run in an hour",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "yes_days": {
+            "default": 180,
+            "maximum": 730,
+            "minimum": 1,
+            "title": "Days until a person is asked again",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
     }
   ]
 }

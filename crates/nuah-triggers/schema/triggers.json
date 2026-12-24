@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "collections": {
+    "triggers.rules": {
+      "type": "object",
+      "per_subject": true,
+      "required": ["name", "event", "action"],
+      "properties": {
+        "name": {"type": "string", "maxLength": 100},
+        "event": {"type": "string", "maxLength": 120},
+        "only": {"type": "array", "maxItems": 5, "items": {"type": "object"}},
+        "action": {"type": "string", "maxLength": 120},
+        "input": {"type": "object"},
+        "enabled": {"type": "boolean"},
+        "last": {"type": "integer"},
+        "until": {"type": "integer"},
+        "created": {"type": "integer"},
+        "hour": {"type": "integer"},
+        "in_hour": {"type": "integer"}
+      }
+    },
+    "triggers.index": {
+      "type": "object",
+      "required": ["kind", "event", "delegation"],
+      "properties": {
+        "kind": {"type": "string", "index": true},
+        "event": {"type": "string"},
+        "delegation": {"type": "string", "index": true},
+        "before": {"type": "string", "index": true}
+      }
+    },
+    "triggers.waiting": {
+      "type": "object",
+      "required": ["rule", "delegation", "seq", "at"],
+      "properties": {
+        "rule": {"type": "string"},
+        "delegation": {"type": "string"},
+        "seq": {"type": "integer", "index": true},
+        "at": {"type": "integer"},
+        "words": {"type": "object"},
+        "to": {"type": ["string", "null"]},
+        "audience": {"type": "object"}
+      }
+    }
+  }
+}

@@ -1644,6 +1644,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-actions"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-adapters"
 version = "0.26.0"
 source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
@@ -2027,6 +2036,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-schedule"
+version = "0.23.0"
+dependencies = [
+ "nuah-actions",
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-shell"
 version = "0.26.0"
 source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
@@ -2047,6 +2066,16 @@ dependencies = [
 name = "nuah-tasks"
 version = "0.23.0"
 dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-triggers"
+version = "0.23.0"
+dependencies = [
+ "nuah-actions",
  "nuah-adapters",
  "nuah-kernel",
  "serde_json",
@@ -2512,6 +2541,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "registry"
 version = "0.23.0"
 dependencies = [
+ "nuah-actions",
  "nuah-adapters",
  "nuah-appearance",
  "nuah-avatar-orb",
@@ -2542,7 +2572,9 @@ dependencies = [
  "nuah-previews",
  "nuah-python",
  "nuah-runs",
+ "nuah-schedule",
  "nuah-tasks",
+ "nuah-triggers",
  "serde_json",
 ]
 
