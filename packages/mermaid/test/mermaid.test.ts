@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LoroDoc, LoroText } from "loro-crdt";
 import { runElementCompliance, openPage, BASIC, tick } from "@nuah/editor/testing";
-import register, { KIND, DECL, applyEdit, firstLine } from "../src/index";
+import register, { KIND, DECL, applyEdit, drawnAs, firstLine } from "../src/index";
 
 const mod = { default: register };
 runElementCompliance({
@@ -36,6 +36,34 @@ describe("mermaid", () => {
     await tick(800);
     expect(m.place.querySelector(".nuah-mermaid-error")?.textContent?.length).toBeGreaterThan(0);
     m.handle.destroy();
+  });
+
+  it("a_diagram_nobody_chose_a_theme_for_follows_the_page", () => {
+    expect(DECL.options!.find((o) => o.id === "theme")!.default).toBe("page");
+    expect([drawnAs("page", false), drawnAs("page", true), drawnAs(undefined, true)]).toEqual(["default", "dark", "dark"]);
+    // what a person chose stays, on a dark page too
+    expect([drawnAs("default", true), drawnAs("forest", true)]).toEqual(["default", "forest"]);
+  });
+
+  it("the_card_is_drawn_again_when_the_page_turns_dark", async () => {
+    const place = document.createElement("div");
+    document.body.append(place);
+    let def: any;
+    register({ element: (d: any) => (def = d) } as never);
+    const said: string[] = [];
+    const ctx = { state: null, options: { theme: "page" }, data: {}, lang: "en", editable: false, openFull() {} };
+    const v = def.views.card(place, ctx);
+    const box = place.querySelector<HTMLElement>(".nuah-mermaid")!;
+    said.push(box.dataset.theme!);
+    document.documentElement.style.colorScheme = "dark";
+    await tick(10);
+    said.push(box.dataset.theme!);
+    v.destroy();
+    document.documentElement.style.colorScheme = "light";
+    await tick(10);
+    said.push(box.dataset.theme!);
+    expect(said).toEqual(["default", "dark", "dark"]);
+    document.documentElement.removeAttribute("style");
   });
 
   it("theme_option_pinned", () => {

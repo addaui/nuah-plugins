@@ -23,6 +23,7 @@
     "properties": {
      "theme": {
       "enum": [
+       "page",
        "default",
        "dark",
        "neutral",
@@ -48,12 +49,13 @@
       },
       "theme": {
        "enum": [
+        "page",
         "default",
         "dark",
         "neutral",
         "forest"
        ],
-       "description": "How it is drawn"
+       "description": "How it is drawn; page (the usual) follows the page, light or dark"
       }
      }
     }
@@ -64,34 +66,45 @@
      "type": "choice",
      "pinned": true,
      "inherit": true,
-     "default": "default",
+     "default": "page",
      "label": {
       "en": "Theme",
       "ar": "النمط"
      },
      "choices": [
       {
+       "value": "page",
+       "label": {
+        "en": "Like the page",
+        "ar": "مثل الصفحة"
+       }
+      },
+      {
        "value": "default",
        "label": {
-        "en": "default"
+        "en": "Light",
+        "ar": "فاتح"
        }
       },
       {
        "value": "dark",
        "label": {
-        "en": "dark"
+        "en": "Dark",
+        "ar": "داكن"
        }
       },
       {
        "value": "neutral",
        "label": {
-        "en": "neutral"
+        "en": "Grey",
+        "ar": "رمادي"
        }
       },
       {
        "value": "forest",
        "label": {
-        "en": "forest"
+        "en": "Green",
+        "ar": "أخضر"
        }
       }
      ]

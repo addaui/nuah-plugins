@@ -6,6 +6,28 @@ settings:
 
 importers:
 
+  packages/appearance:
+    dependencies:
+      '@nuah/theme-engine':
+        specifier: workspace:*
+        version: link:../theme-engine
+    devDependencies:
+      '@nuah/browser-kit':
+        specifier: workspace:*
+        version: link:../browser-kit
+      '@types/node':
+        specifier: ^22
+        version: 22.20.5
+      jsdom:
+        specifier: 26.1.0
+        version: 26.1.0
+      typescript:
+        specifier: ^5.9
+        version: 5.9.3
+      vitest:
+        specifier: ^3
+        version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)
+
   packages/browser-kit:
     dependencies:
       esbuild:

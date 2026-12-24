@@ -531,21 +531,28 @@ fn schema_with(extra_items: &[Value], extra_groups: &[Value]) -> Value {
     json!({"version": "theme/1", "groups": groups, "items": items})
 }
 
+/// The look as a Browser module, for a Face that asks for it (`packages/appearance`, written by its build).
+const FILES: &[(&str, &[u8])] = include!("../browser/files.rs");
+
 pub struct Appearance;
 impl Plugin for Appearance {
+    fn browser_files(&self) -> &'static [(&'static str, &'static [u8])] {
+        FILES
+    }
     fn manifest(&self) -> Manifest {
         // the parts an owner may lock: the theme and the groups of the page
         let parts: Vec<_> = std::iter::once(("theme", "Theme", "السمة")).chain(GROUPS).collect();
         let part_ids: Vec<&str> = parts.iter().map(|p| p.0).collect();
         let part_names: Map<String, Value> = parts.iter().map(|(id, en, ar)| (id.to_string(), lbl(en, ar))).collect();
         manifest(json!({
-            "id": "@nuah/appearance", "version": "0.3.0", "name": "Appearance", "namespaces": ["appearance"],
+            "id": "@nuah/appearance", "version": "0.4.0", "name": "Appearance", "namespaces": ["appearance"],
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
             "requires": {"capabilities": ["emit"], "extension_points": ["appearance.items@^1"]},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"},
                 "locked": {"type": "array", "items": {"type": "string", "enum": part_ids, "x-choices": part_names}, "title": "Parts of the look only you choose", "x-tier": "owner", "x-apply": "restart",
                     "description": "Everyone gets the theme's values there; with theme, everyone gets the theme for a new person. Text size, movement, contrast and light or dark always stay a person's own"}}},
-            "provides": [{"extension_point": "prefs.item", "optional": true}],
+            "provides": [{"extension_point": "prefs.item", "optional": true}, {"extension_point": "console.look", "optional": true}],
+            "browser": {"console.look": "look.js"},
             "defines": {"extension_points": {"appearance.items": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                 "description": "Options a product has of its own (Madar's task board, say). Input {}; each provider answers {groups: [{id, label}], items: [{key, group, type: color|number|choice|bool, min, max, choices, basic, label: {en, ar}}]}. They are listed on the Appearance page, checked when saved, and a person's saved values drop out when the provider is gone"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/appearance.json")).expect("the schema file is JSON")},

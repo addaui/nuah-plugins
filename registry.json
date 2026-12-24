@@ -23,6 +23,11 @@
           "extension_point": "prefs.item",
           "optional": true,
           "priority": 0
+        },
+        {
+          "extension_point": "console.look",
+          "optional": true,
+          "priority": 0
         }
       ],
       "requires": {
@@ -102,7 +107,7 @@
         },
         "type": "object"
       },
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-channels",

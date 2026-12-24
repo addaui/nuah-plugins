@@ -597,3 +597,24 @@ fn light_or_dark_is_never_locked_whoever_offers_it() {
     assert!(entry(&core, json!({}), "scheme").get("locked").is_none());
     assert_eq!(call(&core, "appearance.save", json!({"overrides": {"scheme": true}}))["overrides"], json!({"scheme": true}));
 }
+
+/// The look goes to a Face that asks for it, as a small Browser module. No Face has to be there, and none is named: only the point is.
+#[test]
+fn a_face_that_asks_gets_the_persons_look() {
+    struct Asks;
+    impl Plugin for Asks {
+        fn manifest(&self) -> Manifest {
+            serde_json::from_value(json!({"id": "@test/asks", "version": "1.0.0", "namespaces": ["console"], "defines": {"extension_points": {
+                "console.look": {"policy": "single", "browser": true, "version": "1.0.0", "input": {"type": "object"}, "description": "A look"}}}})).unwrap()
+        }
+    }
+    Core::start(&dist(&["@nuah/prefs", "@nuah/appearance"], true)).unwrap_or_else(|p| panic!("nobody asks: {p:#?}"));
+    let mut d = dist(&["@nuah/prefs", "@nuah/appearance", "@test/asks"], true);
+    d.catalog.0.push(Arc::new(Asks));
+    let core = Core::start(&d).unwrap_or_else(|p| panic!("{p:#?}"));
+    let seen = core.describe(&me());
+    let part = seen["browser"].as_array().unwrap().iter().find(|b| b["point"] == "console.look").expect("the look is offered").clone();
+    assert_eq!(part["plugin"], "@nuah/appearance");
+    let file = Appearance.browser_files().iter().find(|(name, _)| *name == "look.js").expect("the file is in the program").1;
+    assert!(file.len() < 40_000, "a Face loads it before anything is drawn: keep it small ({} bytes)", file.len());
+}

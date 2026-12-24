@@ -1,0 +1,26 @@
+{
+  "name": "@nuah/appearance-look",
+  "version": "0.1.0",
+  "description": "What @nuah/appearance brings to a Face that asks for a person's look (`console.look`): the chosen theme, mode, own changes and language, as values.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build": "node --experimental-strip-types build.ts"
+  },
+  "dependencies": {
+    "@nuah/theme-engine": "workspace:*"
+  },
+  "devDependencies": {
+    "@nuah/browser-kit": "workspace:*",
+    "@types/node": "^22",
+    "jsdom": "26.1.0",
+    "typescript": "^5.9",
+    "vitest": "^3"
+  }
+}

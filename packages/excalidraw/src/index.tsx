@@ -6,6 +6,7 @@
  * the fonts come from the plugin, so nothing leaves the instance.
  */
 import type { EditorApi, ElementCtx, View } from "@nuah/editor-api";
+import { onPageTurn, pageIsDark } from "@nuah/browser-kit/page";
 import type { LoroMap } from "loro-crdt";
 import { applyDiff, diffScene, readScene, textOf, versions, type Shape } from "./scene";
 
@@ -44,14 +45,17 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
   const draw = async (c: ElementCtx) => {
     cur = c;
     const shapes = live(readScene(map(c)));
-    const key = JSON.stringify([c.data.height, [...versions(shapes)]]);
+    const dark = pageIsDark(place);
+    const key = JSON.stringify([c.data.height, dark, [...versions(shapes)]]);
     if (key === last) return;
     last = key;
     box.style.height = `${Number(c.data.height ?? 360)}px`;
     if (!shapes.length) { box.textContent = c.lang === "ar" ? "رسم فارغ: انقر للرسم" : "An empty sketch: click to draw"; return; }
     try {
       const { exportToSvg } = await excalidraw();
-      const svg = await exportToSvg({ elements: shapes as never, appState: { exportBackground: false, exportWithDarkMode: false } as never, files: null });
+      const svg = await exportToSvg({ elements: shapes as never, appState: { exportBackground: false, exportWithDarkMode: dark } as never, files: null });
+      // the page turned, or a shape changed, while this one was drawn
+      if (key !== last) return;
       const img = document.createElement("img");
       img.alt = textOf(shapes);
       img.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(new XMLSerializer().serializeToString(svg))));
@@ -64,13 +68,14 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
   box.addEventListener("click", open);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   void draw(ctx);
-  return { update: (c) => void draw(c), destroy() {} };
+  const stop = onPageTurn(() => void draw(cur));
+  return { update: (c) => void draw(c), destroy: stop };
 }
 
 /** Excalidraw full size. Its changes go into the map shape by shape, committed as the element's own; others' come in without entering its undo. */
 function full(place: HTMLElement, ctx: ElementCtx): View {
   stylesheet();
-  let cur = ctx, written = versions(readScene(map(ctx))), changed = false, unmount = () => {};
+  let cur = ctx, written = versions(readScene(map(ctx))), changed = false, gone = false, unmount = () => {}, show = () => {};
   let api: { updateScene(s: Record<string, unknown>): void; getSceneElements(): readonly Shape[] } | null = null;
   const holder = document.createElement("div");
   holder.className = "nuah-sketch-full";
@@ -82,9 +87,11 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
     const react = await import("react");
     const { createRoot } = await import("react-dom/client");
     const root = createRoot(holder);
+    const X = x;
     unmount = () => root.unmount();
-    root.render(react.createElement(x.Excalidraw as never, {
-      // the full view is Excalidraw's own canvas, background included; only the card's preview follows the page
+    // the full view is Excalidraw's own canvas; it is drawn dark on a dark page, and what is kept stays the same
+    show = () => root.render(react.createElement(X.Excalidraw as never, {
+      theme: pageIsDark(place) ? "dark" : "light",
       initialData: { elements: readScene(map(cur)) },
       viewModeEnabled: !cur.editable,
       // the full view is opened to draw: its shortcuts work at once
@@ -102,7 +109,9 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
         cur.commit();
       },
     }));
+    if (!gone) show();
   })();
+  const stop = onPageTurn(() => show());
   return {
     update(c) {
       cur = c;
@@ -112,6 +121,8 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
       api?.updateScene({ elements: shapes, captureUpdate: (x as unknown as { CaptureUpdateAction?: { NEVER: unknown } })?.CaptureUpdateAction?.NEVER ?? "NEVER" });
     },
     destroy() {
+      gone = true;
+      stop();
       unmount();
       // a picture of the sketch for its Fallback (readers and exports without this plugin)
       if (!changed || !cur.editable || !x) return;

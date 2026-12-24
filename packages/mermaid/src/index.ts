@@ -5,6 +5,7 @@
  * server code, nothing leaves the instance. Mermaid itself loads only when a diagram is drawn.
  */
 import type { EditorApi, ElementCtx, View } from "@nuah/editor-api";
+import { onPageTurn, pageIsDark } from "@nuah/browser-kit/page";
 import { textEdit, type ElementKindDecl } from "@nuah/editor-core";
 import type { LoroText } from "loro-crdt";
 
@@ -24,6 +25,9 @@ export function applyEdit(t: LoroText, before: string, after: string) {
   if (e.remove) t.delete(e.at, e.remove);
   if (e.insert) t.insert(e.at, e.insert);
 }
+
+/** Mermaid's theme for the option: `page`, or nothing chosen, goes with the page. */
+export const drawnAs = (theme: unknown, dark: boolean): string => (theme && theme !== "page" ? String(theme) : dark ? "dark" : "default");
 
 const text = (ctx: ElementCtx) => (ctx.state as LoroText | null)?.toString() ?? "";
 let seq = 0;
@@ -58,11 +62,13 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
   let last = "", timer: ReturnType<typeof setTimeout> | undefined, cur = ctx;
   const redraw = (c: ElementCtx) => {
     cur = c;
-    const key = `${c.options.theme}\n${text(c)}`;
+    const theme = drawnAs(c.options.theme, pageIsDark(place));
+    box.dataset.theme = theme;
+    const key = `${theme}\n${text(c)}`;
     if (key === last) return;
     last = key;
     clearTimeout(timer);
-    timer = setTimeout(() => void draw(box, text(c), String(c.options.theme ?? "default"), c.lang), 300);
+    timer = setTimeout(() => void draw(box, text(c), theme, c.lang), 300);
   };
   if (ctx.editable) {
     const edit = document.createElement("button");
@@ -74,7 +80,8 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
   }
   box.addEventListener("dblclick", () => cur.openFull());
   redraw(ctx);
-  return { update: redraw, destroy: () => clearTimeout(timer) };
+  const stop = onPageTurn(() => redraw(cur));
+  return { update: redraw, destroy: () => { stop(); clearTimeout(timer); } };
 }
 
 /** The source in a text area bound to the element's Loro text (each change is one edit, committed as the element's own). */
