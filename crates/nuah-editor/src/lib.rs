@@ -155,6 +155,12 @@ impl Plugin for Editor {
             "provides": [{"extension_point": "face.editor", "optional": true}, {"extension_point": "prefs.item", "optional": true}],
             "browser": {"face.editor": "host.js"},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/editor.json")).expect("the schema file is JSON")},
+            "person_settings": {"type": "object", "additionalProperties": false, "properties": {
+                "editor.element_type_in_tab": {"type": "boolean", "default": false, "x-about": "looks", "x-group": "appearance", "x-drawn-by": "face.editor",
+                    "x-label": {"en": "Show the element's type under the Element tab's name", "ar": "إظهار نوع العنصر تحت اسم تبويب العنصر"}},
+                // ADR 0097: a small bar of the basic Format items over selected text
+                "editor.selection_bar": {"type": "boolean", "default": false, "x-about": "looks", "x-group": "appearance", "x-drawn-by": "face.editor",
+                    "x-label": {"en": "Show a formatting bar over selected text", "ar": "إظهار شريط تنسيق فوق النص المحدد"}}}},
             "permissions": {"editor.manage": {"description": "Choose which plugin opens each kind of element", "default": ["admin", "owner"]}},
             "operations": {
                 "editor.elements": {"kind": "query", "description": "Every element kind the enabled plugins bring, with its plugin, module address, Openers and the Owner's default; every Runner",
@@ -195,11 +201,7 @@ impl Plugin for Editor {
         });
         b.provide("prefs.item", |tx, _| {
             let all = elements(tx)?;
-            let mut items = vec![json!({"key": "editor.element_type_in_tab", "group": "appearance", "type": "boolean", "default": false,
-                "label": {"en": "Show the element's type under the Element tab's name", "ar": "إظهار نوع العنصر تحت اسم تبويب العنصر"}}),
-                // ADR 0097: a small bar of the basic Format items over selected text
-                json!({"key": "editor.selection_bar", "group": "appearance", "type": "boolean", "default": false,
-                "label": {"en": "Show a formatting bar over selected text", "ar": "إظهار شريط تنسيق فوق النص المحدد"}})];
+            let mut items = vec![];
             for k in all["kinds"].as_array().into_iter().flatten() {
                 let openers = k["openers"].as_array().cloned().unwrap_or_default();
                 if openers.len() < 2 {

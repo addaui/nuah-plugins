@@ -2,6 +2,7 @@
 use nuah_adapters::*;
 use nuah_editor::{check_elements, check_elements_since, Editor};
 use nuah_kernel::*;
+use nuah_prefs::{pref_answer, Prefs};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -161,4 +162,82 @@ fn inputs_lists_the_kinds_that_declare_an_input_with_its_schema() {
     ], &["@nuah/editor", "@t/mermaid"]);
     let out = core.call_as(&who(&["member"]), "editor.inputs", json!({}), None).unwrap().output;
     assert_eq!(out["kinds"], json!([{"kind": "@t/mermaid/diagram", "label": "@t/mermaid/diagram", "shape": "card", "input": input["schema"]}]));
+}
+
+/// A plugin that is only its Manifest; `items` is what it answers to `prefs.item`, and `asker.ask` gives back what every
+/// other provider answers.
+struct Code {
+    manifest: Value,
+    items: Vec<Value>,
+}
+impl Plugin for Code {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(self.manifest.clone()).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        if self.manifest["operations"].is_object() {
+            b.op("asker.ask", |tx, _| tx.extension_call("prefs.item", json!({})));
+        } else {
+            let items = self.items.clone();
+            b.provide("prefs.item", move |_tx, _| Ok(pref_answer(items.clone())));
+        }
+    }
+}
+
+/// A Core with a data file, so that what one start saved the next one reads.
+fn start_saved(db: &std::path::Path, plugins: Vec<Arc<dyn Plugin>>) -> Core {
+    let mut list: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterSqlite), Arc::new(AuthLocal), Arc::new(PolicyAllowAll), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Prefs)];
+    let mut enabled: Vec<String> = ["@nuah/db-sqlite", "@nuah/auth-local", "@nuah/policy-allow-all", "@nuah/clock-system", "@nuah/ids-random", "@nuah/prefs"].map(String::from).to_vec();
+    for p in plugins {
+        enabled.push(p.manifest().id);
+        list.push(p);
+    }
+    let mut profile = Profile { name: "t".into(), enabled, ..Default::default() };
+    profile.settings.insert("@nuah/db-sqlite".into(), json!({"path": db}));
+    profile.grants.insert("@nuah/prefs".into(), vec!["emit".into()]);
+    Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile }).unwrap_or_else(|p| panic!("{p:#?}"))
+}
+
+const SWITCHES: [&str; 2] = ["editor.selection_bar", "editor.element_type_in_tab"];
+
+#[test]
+fn the_two_switches_are_declared_with_their_old_keys() {
+    let declared = Editor.manifest().person_settings;
+    let switch = |en: &str, ar: &str| json!({"type": "boolean", "default": false, "x-label": {"en": en, "ar": ar},
+        "x-about": "looks", "x-group": "appearance", "x-drawn-by": "face.editor"});
+    assert_eq!(declared["properties"], json!({
+        "editor.selection_bar": switch("Show a formatting bar over selected text", "إظهار شريط تنسيق فوق النص المحدد"),
+        "editor.element_type_in_tab": switch("Show the element's type under the Element tab's name", "إظهار نوع العنصر تحت اسم تبويب العنصر"),
+    }));
+
+    // code answers the openers only
+    let asker = Code { manifest: json!({"id": "@t/asker", "version": "1.0.0", "namespaces": ["asker", "prefs"], "requires": {"extension_points": ["prefs.item"]},
+        "defines": {"extension_points": {"prefs.item": {"policy": "many", "input": {"type": "object"}}}},
+        "operations": {"asker.ask": {"kind": "query", "output": {"type": "array"}}}}), items: vec![] };
+    let core = start(vec![
+        Arc::new(asker),
+        Arc::new(Editor),
+        Arc::new(element_plugin("@t/mermaid", json!([decl("@t/mermaid/diagram", json!({}))]))),
+        Arc::new(element_plugin("@t/live", json!([decl("@t/live/chart", json!({"opens": ["@t/mermaid/diagram@1"]}))]))),
+    ], &["@t/asker", "@nuah/editor", "@t/mermaid", "@t/live"]);
+    let answers = core.call_as(&who(&["member"]), "asker.ask", json!({}), None).unwrap().output;
+    let answer = answers.as_array().unwrap().iter().find(|a| a["provider"] == "@nuah/editor").expect("the editor answers");
+    let keys: Vec<&str> = answer["output"]["items"].as_array().unwrap().iter().map(|i| i["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["editor.opener.@t/mermaid/diagram"]);
+}
+
+#[test]
+fn a_switch_saved_while_it_came_from_code_is_still_read() {
+    let dir = std::env::temp_dir().join(format!("nuah-editor-switches-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("t.db");
+    let call = |core: &Core, op: &str, input: Value| core.call_as(&who(&["member"]), op, input, None).unwrap().output;
+    let old = Code {
+        manifest: json!({"id": "@t/old-editor", "version": "1.0.0", "provides": [{"extension_point": "prefs.item", "optional": true}]}),
+        items: SWITCHES.map(|key| json!({"key": key, "group": "appearance", "type": "boolean", "default": false, "label": {"en": key}})).to_vec(),
+    };
+    call(&start_saved(&db, vec![Arc::new(old)]), "prefs.set", json!({SWITCHES[0]: true, SWITCHES[1]: true}));
+    let got = call(&start_saved(&db, vec![Arc::new(Editor)]), "prefs.get", json!({}));
+    assert_eq!(SWITCHES.map(|key| got[key].clone()), [json!(true), json!(true)]);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

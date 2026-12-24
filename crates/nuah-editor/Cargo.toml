@@ -11,3 +11,4 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 nuah-adapters = { workspace = true }
+nuah-prefs = { path = "../nuah-prefs" }
