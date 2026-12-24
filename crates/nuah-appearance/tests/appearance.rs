@@ -541,3 +541,41 @@ impl Plugin for ShapedOption {
         ]})));
     }
 }
+
+#[test]
+fn a_signature_flag_no_plugin_lists_is_locked_with_the_look() {
+    let owned = Owned::new("locked-flag");
+    call(&owned.start(&[]), "appearance.save", json!({"overrides": {"sig.orbit": true}}));
+    {
+        let core = owned.start(&["look"]);
+        assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({}));
+        refused(&core, json!({"overrides": {"sig.orbit": false}}));
+        // `sig.ids` is listed by the board, so it goes with the board's group, which cannot be locked
+        call(&core, "appearance.save", json!({"overrides": {"sig.ids": true}}));
+    }
+    assert_eq!(call(&owned.start(&[]), "appearance.get", json!({}))["overrides"], json!({"sig.orbit": true, "sig.ids": true}));
+}
+
+/// A product's option that takes the name of the light or dark choice.
+struct SchemeOption;
+impl Plugin for SchemeOption {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/scheme-option", "version": "0.1.0", "requires": {"plugins": ["@nuah/appearance"]}, "provides": [{"extension_point": "appearance.items"}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("appearance.items", |_tx, _| Ok(json!({"items": [
+            {"key": "scheme", "group": "colour", "type": "bool", "per_scheme": false, "basic": true, "label": {"en": "Mode", "ar": "الوضع"}},
+        ]})));
+    }
+}
+
+#[test]
+fn light_or_dark_is_never_locked_whoever_offers_it() {
+    let mut d = dist(&["@nuah/appearance", "@test/scheme-option"], true);
+    d.catalog.0.push(Arc::new(SchemeOption));
+    d.profile.grants.insert("@test/scheme-option".into(), vec![]);
+    d.profile.settings.insert("@nuah/appearance".into(), json!({"locked": ALL_LOCKS}));
+    let core = Core::start(&d).unwrap_or_else(|p| panic!("{p:#?}"));
+    assert!(entry(&core, json!({}), "scheme").get("locked").is_none());
+    assert_eq!(call(&core, "appearance.save", json!({"overrides": {"scheme": true}}))["overrides"], json!({"scheme": true}));
+}

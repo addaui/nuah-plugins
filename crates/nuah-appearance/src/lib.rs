@@ -25,8 +25,8 @@ const GROUPS: [(&str, &str, &str); 7] = [
     ("colour", "Colour", "الألوان"), ("shape", "Material and shape", "الخامة والشكل"), ("depth", "Depth", "العمق"), ("space", "Space", "المساحات"),
     ("type", "Type", "الخطوط"), ("texture", "Texture", "الملمس"), ("look", "Design options", "خيارات التصميم"),
 ];
-/// What people need to read by: never locked, whatever group it is listed in.
-const FREE: [&str; 3] = ["fs", "motion", "contrast"];
+/// What people need to read by: never locked, whatever group it is listed in and whoever offers it.
+const FREE: [&str; 4] = ["fs", "motion", "contrast", "scheme"];
 
 enum Kind {
     Num(f64, f64),
@@ -316,7 +316,8 @@ impl Lock {
         }
         match supplied.iter().find(|i| i["key"] == key) {
             Some(it) => it["group"].as_str().is_some_and(|g| self.names(g)),
-            None => tokens().iter().any(|t| t.key == key && self.names(t.group)),
+            // a signature flag no plugin lists has no group of the page: it is one of the design options
+            None => tokens().iter().any(|t| t.key == key && self.names(if t.group == "signature" { "look" } else { t.group })),
         }
     }
 
