@@ -19,13 +19,18 @@
    ],
    "input": {
     "content": "scene",
+    "entries": {
+     "list": "elements",
+     "key": "id",
+     "order": "index"
+    },
     "schema": {
      "type": "object",
      "additionalProperties": false,
      "properties": {
       "scene": {
        "type": "object",
-       "description": "The drawing as Excalidraw keeps it: {elements: [...], appState: {...}, files: {...}}"
+       "description": "The drawing as Excalidraw's file has it: {elements: [...]}. A shape needs a type, x, y, width and height; a text also its text"
       },
       "height": {
        "type": "number",

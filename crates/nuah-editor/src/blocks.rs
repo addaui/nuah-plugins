@@ -4,7 +4,9 @@
 //! how an element keeps itself; a later change inside an element changes only its declaration.
 //!
 //! A card's `input` names the field that becomes its own content (`content`) and the field shown as its fallback text (`fallback`);
-//! the other fields its settings schema names go into its settings (`data`). A content kind's `input.node` is a node template:
+//! the other fields its settings schema names go into its settings (`data`). With `entries` (`{list, key, order}`) that content is given
+//! as an object holding a list, and kept as a map: one entry for each item, under the item's `key`, its place in the item's `order`. So
+//! people who change different items at once keep both, and a caller still gives and gets the list. A content kind's `input.node` is a node template:
 //! - an attribute `{"$": "field", "default": v}` takes the field's value (left out when missing and no default);
 //! - in content, `{"$text": "field"}` is inline Markdown (bold, italic, strike, code, links; a new line is a line break),
 //!   `{"$plain": "field"}` is text as it is, `{"$each": "field", "as": template}` repeats the template for each item of a list;
@@ -49,11 +51,70 @@ pub fn build(decl: &Value, input: &Value, id: &str) -> Result<Built> {
         let node_type = if decl["placement"] == "inline" { "elementInline" } else { "element" };
         let node = json!({"type": node_type, "attrs": {"blockId": id, "kind": kind, "v": decl["version"].as_u64().unwrap_or(1),
             "plugin": plugin_of(kind).unwrap_or(""), "data": data, "fallback": fallback}});
-        return Ok(Built { node, content: field("content") });
+        let content = match field("content") {
+            Some(c) if spec["entries"].is_object() => Some(entries(&spec["entries"], c, id).map_err(|why| bad(kind, &why, decl))?),
+            c => c,
+        };
+        return Ok(Built { node, content });
     }
     let mut node = fill(&spec["node"], input).into_iter().next().ok_or_else(|| bad(kind, "its template made no node", decl))?;
     node["attrs"]["blockId"] = json!(id);
     Ok(Built { node, content: None })
+}
+
+/// The names an `entries` declares: the list's, the item's own name, and its place.
+fn entry_names(spec: &Value) -> (&str, &str, &str) {
+    (spec["list"].as_str().unwrap_or("items"), spec["key"].as_str().unwrap_or("id"), spec["order"].as_str().unwrap_or("index"))
+}
+
+/// Content that holds a list, as a map of its items. What stands beside the list is not kept. Content without the list is a map already.
+fn entries(spec: &Value, content: Value, block: &str) -> std::result::Result<Value, String> {
+    let (list, key, order) = entry_names(spec);
+    let Some(items) = content.get(list) else { return Ok(content) };
+    let items = items.as_array().ok_or_else(|| format!("{list} is a list"))?;
+    // an order the items came with is theirs; otherwise they stand as they were given
+    let ordered = items.iter().all(|i| i[order].is_string());
+    let mut out = Map::new();
+    for (n, item) in items.iter().enumerate() {
+        let mut item = item.as_object().cloned().ok_or_else(|| format!("each of {list} is an object"))?;
+        let name = item.get(key).and_then(|k| k.as_str()).filter(|k| !k.is_empty()).map(String::from).unwrap_or_else(|| format!("{block}-{n}"));
+        item.insert(key.into(), json!(name));
+        if !ordered {
+            item.insert(order.into(), json!(place(n)));
+        }
+        if out.insert(name.clone(), Value::Object(item)).is_some() {
+            return Err(format!("two of {list} have the {key} {name}"));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// The list again, from a map of its items; also from content that was kept with its list whole, before `entries`.
+fn listed(spec: &Value, content: &Value) -> Value {
+    let (list, key, order) = entry_names(spec);
+    let mut items: Vec<Value> = content[list].as_array().cloned().unwrap_or_default();
+    let mut own: Vec<Value> = content.as_object().into_iter().flatten().filter(|(_, v)| v[key].is_string()).map(|(_, v)| v.clone()).collect();
+    if items.is_empty() && own.is_empty() {
+        return content.clone();
+    }
+    own.sort_by(|a, b| { let at = |v: &Value| v[order].as_str().or(v[key].as_str()).unwrap_or("").to_string(); at(a).cmp(&at(b)) });
+    items.extend(own);
+    json!({ list: items })
+}
+
+/// The place of the item number `n`, as a text that sorts by its characters: a letter says how many digits follow (`a0`..`az`, `b00`..).
+/// Fractional indexing writes whole numbers this way, so another item fits between any two.
+fn place(n: usize) -> String {
+    const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    let (mut n, mut width, mut room) = (n, 1usize, DIGITS.len());
+    while n >= room {
+        n -= room;
+        room *= DIGITS.len();
+        width += 1;
+    }
+    let mut out = vec![b'a' + width as u8 - 1];
+    out.extend((0..width).rev().map(|at| DIGITS[n / DIGITS.len().pow(at as u32) % DIGITS.len()]));
+    String::from_utf8(out).unwrap_or_default()
 }
 
 fn field<'a>(input: &'a Value, name: &str) -> Option<&'a Value> {
@@ -104,7 +165,7 @@ pub fn read(decl: &Value, node: &Value, content: Option<&Value>) -> Value {
         let mut out = node["attrs"]["data"].as_object().cloned().unwrap_or_default();
         out.retain(|k, _| !k.starts_with("x:"));
         if let (Some(f), Some(c)) = (spec["content"].as_str(), content) {
-            out.insert(f.to_string(), c.clone());
+            out.insert(f.to_string(), if spec["entries"].is_object() { listed(&spec["entries"], c) } else { c.clone() });
         }
         return Value::Object(out);
     }

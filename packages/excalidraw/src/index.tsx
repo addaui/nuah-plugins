@@ -24,6 +24,12 @@ const excalidraw = () => {
   (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = base();
   return (lib ??= import("@excalidraw/excalidraw"));
 };
+/** Shapes as Excalidraw draws them: what one leaves out is filled in, and a text without a size is measured. */
+export function whole(x: Pick<X, "restoreElements" | "convertToExcalidrawElements">, shapes: readonly Shape[]): never {
+  const sized = (s: Shape) => s.type !== "text" || (typeof s.width === "number" && typeof s.height === "number");
+  const all = shapes.map((s) => (sized(s) ? s : { ...x.convertToExcalidrawElements([s as never], { regenerateIds: false })[0], id: s.id, index: s.index }));
+  return x.restoreElements(all as never, null) as never;
+}
 function stylesheet() {
   if (document.querySelector("link[data-nuah-excalidraw]")) return;
   const l = document.createElement("link");
@@ -46,14 +52,15 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
     cur = c;
     const shapes = live(readScene(map(c)));
     const dark = pageIsDark(place);
-    const key = JSON.stringify([c.data.height, dark, [...versions(shapes)]]);
+    // the shapes whole: who writes them without the editor may leave their version as it was
+    const key = JSON.stringify([c.data.height, dark, shapes]);
     if (key === last) return;
     last = key;
     box.style.height = `${Number(c.data.height ?? 360)}px`;
     if (!shapes.length) { box.textContent = c.lang === "ar" ? "رسم فارغ: انقر للرسم" : "An empty sketch: click to draw"; return; }
     try {
-      const { exportToSvg } = await excalidraw();
-      const svg = await exportToSvg({ elements: shapes as never, appState: { exportBackground: false, exportWithDarkMode: dark } as never, files: null });
+      const x = await excalidraw();
+      const svg = await x.exportToSvg({ elements: whole(x, shapes), appState: { exportBackground: false, exportWithDarkMode: dark } as never, files: null });
       // the page turned, or a shape changed, while this one was drawn
       if (key !== last) return;
       const img = document.createElement("img");
@@ -75,7 +82,8 @@ function card(place: HTMLElement, ctx: ElementCtx): View {
 /** Excalidraw full size. Its changes go into the map shape by shape, committed as the element's own; others' come in without entering its undo. */
 function full(place: HTMLElement, ctx: ElementCtx): View {
   stylesheet();
-  let cur = ctx, written = versions(readScene(map(ctx))), changed = false, gone = false, unmount = () => {}, show = () => {};
+  const first = readScene(map(ctx));
+  let cur = ctx, written = versions(first), seen = JSON.stringify(first), changed = false, gone = false, unmount = () => {}, show = () => {};
   let api: { updateScene(s: Record<string, unknown>): void; getSceneElements(): readonly Shape[] } | null = null;
   const holder = document.createElement("div");
   holder.className = "nuah-sketch-full";
@@ -92,7 +100,7 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
     // the full view is Excalidraw's own canvas; it is drawn dark on a dark page, and what is kept stays the same
     show = () => root.render(react.createElement(X.Excalidraw as never, {
       theme: pageIsDark(place) ? "dark" : "light",
-      initialData: { elements: readScene(map(cur)) },
+      initialData: { elements: whole(X, readScene(map(cur))) },
       viewModeEnabled: !cur.editable,
       // the full view is opened to draw: its shortcuts work at once
       autoFocus: true,
@@ -104,7 +112,9 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
         const d = diffScene(written, els);
         if (!d.put.length && !d.remove.length) return;
         applyDiff(m, d);
-        written = versions(readScene(m));
+        const now = readScene(m);
+        written = versions(now);
+        seen = JSON.stringify(now);
         changed = true;
         cur.commit();
       },
@@ -115,10 +125,11 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
   return {
     update(c) {
       cur = c;
-      const shapes = readScene(map(c)), v = versions(shapes);
-      if (JSON.stringify([...v]) === JSON.stringify([...written])) return;
-      written = v;
-      api?.updateScene({ elements: shapes, captureUpdate: (x as unknown as { CaptureUpdateAction?: { NEVER: unknown } })?.CaptureUpdateAction?.NEVER ?? "NEVER" });
+      const shapes = readScene(map(c)), now = JSON.stringify(shapes);
+      if (now === seen || !x) return;
+      seen = now;
+      written = versions(shapes);
+      api?.updateScene({ elements: whole(x, shapes), captureUpdate: (x as unknown as { CaptureUpdateAction?: { NEVER: unknown } })?.CaptureUpdateAction?.NEVER ?? "NEVER" });
     },
     destroy() {
       gone = true;
@@ -127,7 +138,7 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
       // a picture of the sketch for its Fallback (readers and exports without this plugin)
       if (!changed || !cur.editable || !x) return;
       const shapes = live(readScene(map(cur)));
-      void x.exportToBlob({ elements: shapes as never, mimeType: "image/png", appState: { exportBackground: true } as never, files: null })
+      void x.exportToBlob({ elements: whole(x, shapes), mimeType: "image/png", appState: { exportBackground: true } as never, files: null })
         .then((b: Blob) => cur.files.upload(b, "sketch.png"))
         .then((url: string) => cur.set({ picture: url }))
         .catch(() => undefined);

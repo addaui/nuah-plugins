@@ -29,7 +29,8 @@ fn kinds_schema() -> Value {
             "options": {"type": "array"},
             // ADR 0103: the input a caller gives to write a block of this kind, and how it becomes the block (see `blocks`)
             "input": {"type": "object", "required": ["schema"], "properties": {"schema": {"type": "object"}, "content": {"type": "string"},
-                "fallback": {"type": "string"}, "node": {"type": "object"}}}}}}}})
+                "fallback": {"type": "string"}, "node": {"type": "object"},
+                "entries": {"type": "object", "required": ["list", "key", "order"], "properties": {"list": {"type": "string"}, "key": {"type": "string"}, "order": {"type": "string"}}}}}}}}}})
 }
 
 /// `@scope/plugin/name`: the plugin part, or None when it is not a kind.
@@ -144,7 +145,7 @@ pub struct Editor;
 impl Plugin for Editor {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({
-            "id": "@nuah/editor", "version": "0.3.0", "name": "Editor", "namespaces": ["editor"],
+            "id": "@nuah/editor", "version": "0.4.0", "name": "Editor", "namespaces": ["editor"],
             "description": "The editor: a host that knows no feature; element plugins bring every element as a Browser module",
             "defines": {"extension_points": {
                 "editor.element": {"policy": "many", "browser": true, "version": "1.0.0", "input": {"type": "object"}, "data": kinds_schema(),

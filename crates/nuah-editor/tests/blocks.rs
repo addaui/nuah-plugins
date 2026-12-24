@@ -142,3 +142,53 @@ fn every_first_party_kind_with_an_input_builds_a_block_its_own_checks_accept() {
     }
     assert!(built >= 14, "{built}");
 }
+
+fn sketch() -> Value {
+    let kinds: Value = serde_json::from_str(include_str!("../../nuah-excalidraw/browser/kinds.json")).unwrap();
+    kinds["kinds"][0].clone()
+}
+
+/// A drawing is given as one list, and kept shape by shape: that is how the browser reads it, and how two people can draw at once.
+#[test]
+fn a_drawing_given_as_a_list_is_kept_shape_by_shape() {
+    let scene = json!({"type": "excalidraw", "version": 2, "appState": {}, "files": {}, "elements": [
+        {"id": "b", "type": "rectangle", "x": 0}, {"id": "a", "type": "text", "text": "Login"}, {"type": "ellipse"}]});
+    let built = build(&sketch(), &json!({"scene": scene, "height": 300}), "s1").unwrap();
+    let kept = built.content.unwrap();
+    assert_eq!(kept.as_object().unwrap().len(), 3, "the shapes and nothing else: {kept}");
+    assert_eq!(kept["b"]["type"], "rectangle");
+    assert_eq!(kept["a"]["text"], "Login");
+    // read back, it is what was given, in the same order; a shape without an id got one
+    let back = read(&sketch(), &built.node, Some(&kept));
+    let types: Vec<&str> = back["scene"]["elements"].as_array().unwrap().iter().map(|e| e["type"].as_str().unwrap()).collect();
+    assert_eq!(types, ["rectangle", "text", "ellipse"]);
+    assert!(back["scene"]["elements"][2]["id"].as_str().is_some_and(|i| !i.is_empty()));
+    assert_eq!(back["height"], 300);
+    // and given again as it was read, it is the same drawing
+    assert_eq!(build(&sketch(), &back, "s1").unwrap().content.unwrap(), kept);
+}
+
+#[test]
+fn a_long_drawing_keeps_its_order_and_an_order_it_came_with() {
+    let many: Vec<Value> = (0..5000).map(|i| json!({"id": format!("s{}", 5000 - i), "type": "line", "n": i})).collect();
+    let kept = build(&sketch(), &json!({"scene": {"elements": many}}), "s1").unwrap();
+    let back = read(&sketch(), &kept.node, kept.content.as_ref());
+    assert!(back["scene"]["elements"].as_array().unwrap().iter().enumerate().all(|(i, e)| e["n"] == i));
+    let own = json!({"elements": [{"id": "x", "type": "line", "index": "a5"}, {"id": "y", "type": "line", "index": "a7"}]});
+    let kept = build(&sketch(), &json!({"scene": own}), "s1").unwrap().content.unwrap();
+    assert_eq!((&kept["x"]["index"], &kept["y"]["index"]), (&json!("a5"), &json!("a7")));
+}
+
+#[test]
+fn a_drawing_that_is_not_a_list_of_shapes_is_refused_and_an_older_one_still_reads() {
+    for wrong in [json!({"elements": "no"}), json!({"elements": [1]}), json!({"elements": [{"id": "a", "type": "line"}, {"id": "a", "type": "line"}]})] {
+        assert_eq!(build(&sketch(), &json!({"scene": wrong}), "s1").unwrap_err().reason.as_deref(), Some("editor.bad_input"));
+    }
+    // written before this: the list was kept whole
+    let node = build(&sketch(), &json!({}), "s1").unwrap().node;
+    let back = read(&sketch(), &node, Some(&json!({"elements": [{"id": "a", "type": "line"}], "appState": {}, "files": {}})));
+    assert_eq!(back["scene"], json!({"elements": [{"id": "a", "type": "line"}]}));
+    // and one given shape by shape stays as it is
+    let by_id = json!({"a": {"id": "a", "type": "line", "version": 1}});
+    assert_eq!(build(&sketch(), &json!({"scene": by_id}), "s1").unwrap().content.unwrap(), by_id);
+}

@@ -43,6 +43,8 @@ export interface InputDecl {
   content?: string;
   fallback?: string;
   node?: Record<string, unknown>;
+  /** A card's content is given as an object holding a list, and kept as a map: one entry an item, under its `key`, its place in `order`. */
+  entries?: { list: string; key: string; order: string };
 }
 
 /** What every element stores as its attributes. */

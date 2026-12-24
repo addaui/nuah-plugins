@@ -19,19 +19,33 @@ export function diffScene(prev: Map<string, number>, next: readonly Shape[]): Sc
   return { put, remove: [...prev.keys()].filter((id) => !seen.has(id)) };
 }
 
+const isShape = (s: unknown): s is Shape => !!s && typeof s === "object" && typeof (s as Shape).id === "string" && typeof (s as Shape).type === "string";
+
+/** Writes a change. A drawing kept as one list (see `readScene`) is first kept shape by shape, so the change loses none of it. */
 export function applyDiff(map: LoroMap, d: SceneDiff) {
+  const all = map.toJSON() as Record<string, unknown>;
+  if (Array.isArray(all.elements)) {
+    for (const s of all.elements.filter(isShape)) if (!isShape(all[s.id])) map.set(s.id, JSON.parse(JSON.stringify(s)));
+    for (const [k, v] of Object.entries(all)) if (!isShape(v)) map.delete(k);
+  }
   for (const s of d.put) map.set(s.id, JSON.parse(JSON.stringify(s)));
   for (const id of d.remove) map.delete(id);
 }
 
-/** The shapes, in a stable order (by Excalidraw's own `index` when it has one, else by id). */
+/**
+ * The shapes, in a stable order (by Excalidraw's own `index`, which sorts by its characters, else by id). A drawing an agent added
+ * was once kept as Excalidraw's file, its list whole: those shapes are read too, in the list's order.
+ */
 export function readScene(map: LoroMap | null): Shape[] {
   if (!map) return [];
-  const all = Object.values(map.toJSON() as Record<string, Shape>);
-  return all.sort((a, b) => String(a.index ?? a.id).localeCompare(String(b.index ?? b.id)));
+  const all = map.toJSON() as Record<string, unknown>, own = Object.values(all).filter(isShape), has = new Set(own.map((s) => s.id));
+  const at = (s: Shape) => String(s.index ?? s.id);
+  own.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
+  return [...(Array.isArray(all.elements) ? all.elements.filter((s) => isShape(s) && !has.has(s.id)) as Shape[] : []), ...own];
 }
 
-export const versions = (shapes: readonly Shape[]) => new Map(shapes.map((s) => [s.id, s.version]));
+/** The versions written, by id. A shape the editor never wrote whole (no version or place yet) counts as not written, so the first change completes it. */
+export const versions = (shapes: readonly Shape[]) => new Map(shapes.filter((s) => typeof s.version === "number" && typeof s.index === "string").map((s) => [s.id, s.version]));
 
 /** The sketch's words, for its Fallback and for search. */
 export function textOf(shapes: readonly Shape[]): string {
