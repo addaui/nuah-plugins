@@ -77,16 +77,17 @@ export const SIG = ["orbit", "glyph", "ids", "crop", "ruler", "keys", "prompt", 
 const scheme = (pref: string | undefined): Scheme => (pref === "light" || pref === "dark" ? pref : (typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
 /** The contrast (APCA) stronger contrast asks of each colour, against the page and against a surface. */
-const STRONG: Record<string, number> = { text: 90, muted: 75, line: 45 };
-/** Text, quiet text and lines moved toward black or white only as far as their goals need, first toward the one that reaches more on a surface.
+const STRONG: Record<string, number> = { text: 90, muted: 75, line: 45, danger: 75, warn: 75 };
+/** How well a colour reads on the worse of the two backgrounds it is drawn on. */
+const worst = (c: string, pal: Palette) => Math.min(apca(c, pal.bg), apca(c, pal.surface));
+/** Text, quiet text, lines and what warns (danger, warning) moved toward black or white only as far as their goals need, first toward the one that reaches more on a surface.
  *  Where no step meets a goal on both backgrounds, the step that reads best on the worse of the two: never harder to read than before. */
 export function strengthen(pal: Palette): Palette {
   const out = { ...pal }, ends = ["#000000", "#ffffff"];
   if (apca(ends[1]!, pal.surface) > apca(ends[0]!, pal.surface)) ends.reverse();
   for (const [key, goal] of Object.entries(STRONG)) {
-    const worst = (c: string) => Math.min(apca(c, pal.bg), apca(c, pal.surface));
     const steps = [pal[key], ...ends.flatMap((end) => Array.from({ length: 20 }, (_, i) => mix(pal[key], end, (i + 1) / 20)))];
-    out[key] = steps.find((c) => worst(c) >= goal) ?? steps.reduce((best, c) => (worst(c) > worst(best) ? c : best));
+    out[key] = steps.find((c) => worst(c, pal) >= goal) ?? steps.reduce((best, c) => (worst(c, pal) > worst(best, pal) ? c : best));
   }
   return out;
 }
@@ -173,9 +174,11 @@ export function tokens(T: Resolved, preset: Preset): Record<string, string> {
   const hard = mat === "brutal" || P.bcol === "text";
   // stronger contrast is for people who cannot see a faint line: every drawn border is then the solid colour
   const strong = g("contrast") === "strong";
+  // on a light page the warning is a shade deeper than the palette's; under stronger contrast, whichever of the two reads better
+  const deep = dark ? pal.warn : mix(pal.warn, "#000000", .15), warn = strong && worst(pal.warn, pal) > worst(deep, pal) ? pal.warn : deep;
   const v = {
-    "--bg": pal.bg, "--surface": pal.surface, "--text": pal.text, "--muted": pal.muted, "--accent": pal.accent, "--danger": pal.danger, "--on-accent": T.on(pal.accent),
-    "--primary": pal.primary, "--on-primary": T.on(pal.primary), "--warn": dark ? pal.warn : mix(pal.warn, "#000000", .15), "--ok": pal.ok, "--warn-bg": `color-mix(in srgb, ${pal.warn} 18%, ${pal.surface})`,
+    "--bg": pal.bg, "--surface": pal.surface, "--text": pal.text, "--muted": pal.muted, "--accent": pal.accent, "--danger": pal.danger, "--on-danger": strong ? readable(pal.danger) : "#ffffff", "--on-accent": T.on(pal.accent),
+    "--primary": pal.primary, "--on-primary": T.on(pal.primary), "--warn": warn, "--ok": pal.ok, "--warn-bg": `color-mix(in srgb, ${pal.warn} 18%, ${pal.surface})`,
     "--line-strong": hard ? pal.text : pal.line, "--line": hard ? pal.text : strong ? pal.line : rgba(pal.line, .6), "--raised": sig.r_tier ? mix(pal.surface, pal.text, .1) : pal.surface, "--col-bg": glass ? rgba(pal.sunk, Math.max(.25, a - .25)) : pal.sunk,
     "--glass": al(pal.surface), "--glass-side": al(pal.side),
     // frosted glass is the surface at this much, over a blurred and more saturated picture, a grain, and a light along its edge (Fluent's acrylic, Apple's materials)

@@ -107,7 +107,7 @@
         },
         "type": "object"
       },
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "crate": "nuah-channels",
@@ -142,13 +142,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -182,13 +180,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -223,13 +219,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -264,13 +258,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -366,13 +358,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -407,13 +397,11 @@
         "extension_points": [
           "channels.kind@^1"
         ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -449,6 +437,888 @@
           "channels.kind@^1",
           "channels.topic@^1",
           "channels.inbound@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-editor",
+      "defines": [
+        "editor.element",
+        "editor.runner"
+      ],
+      "description": "The editor: a host that knows no feature; element plugins bring every element as a Browser module",
+      "fills": null,
+      "id": "@nuah/editor",
+      "kind": "plugin",
+      "name": "Editor",
+      "operations": [
+        "editor.elements",
+        "editor.inputs",
+        "editor.opener.set"
+      ],
+      "provides": [
+        {
+          "extension_point": "face.editor",
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "extension_point": "prefs.item",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.4.0"
+    },
+    {
+      "crate": "nuah-editor-basic",
+      "defines": [],
+      "description": "Paragraphs, headings, lists, checklists, quotes, dividers, code, callouts, toggles and the text marks",
+      "fills": null,
+      "id": "@nuah/editor-basic",
+      "kind": "plugin",
+      "name": "Basic elements",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "group": "text",
+                "icon": "type",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "align": {
+                        "$": "align"
+                      }
+                    },
+                    "content": [
+                      {
+                        "$text": "text"
+                      }
+                    ],
+                    "type": "paragraph"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "align": {
+                        "enum": [
+                          "start",
+                          "center",
+                          "end",
+                          "justify"
+                        ]
+                      },
+                      "text": {
+                        "description": "The text, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "plain paragraph",
+                "kind": "@nuah/editor-basic/paragraph",
+                "label": {
+                  "ar": "نص",
+                  "en": "Text"
+                },
+                "nodes": [
+                  "paragraph"
+                ],
+                "options": [
+                  {
+                    "attr": "align",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "start"
+                        },
+                        "value": "start"
+                      },
+                      {
+                        "label": {
+                          "en": "center"
+                        },
+                        "value": "center"
+                      },
+                      {
+                        "label": {
+                          "en": "end"
+                        },
+                        "value": "end"
+                      },
+                      {
+                        "label": {
+                          "en": "justify"
+                        },
+                        "value": "justify"
+                      }
+                    ],
+                    "id": "align",
+                    "label": {
+                      "ar": "المحاذاة",
+                      "en": "Alignment"
+                    },
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "text",
+                "icon": "heading-1",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "align": {
+                        "$": "align"
+                      },
+                      "level": {
+                        "$": "level",
+                        "default": 1
+                      }
+                    },
+                    "content": [
+                      {
+                        "$text": "text"
+                      }
+                    ],
+                    "type": "heading"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "align": {
+                        "enum": [
+                          "start",
+                          "center",
+                          "end",
+                          "justify"
+                        ]
+                      },
+                      "level": {
+                        "enum": [
+                          1,
+                          2,
+                          3
+                        ]
+                      },
+                      "text": {
+                        "description": "The heading, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "title h1 h2 h3",
+                "kind": "@nuah/editor-basic/heading",
+                "label": {
+                  "ar": "عنوان",
+                  "en": "Heading"
+                },
+                "nodes": [
+                  "heading"
+                ],
+                "options": [
+                  {
+                    "attr": "level",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "H1"
+                        },
+                        "value": 1
+                      },
+                      {
+                        "label": {
+                          "en": "H2"
+                        },
+                        "value": 2
+                      },
+                      {
+                        "label": {
+                          "en": "H3"
+                        },
+                        "value": 3
+                      }
+                    ],
+                    "default": 1,
+                    "id": "level",
+                    "label": {
+                      "ar": "المستوى",
+                      "en": "Level"
+                    },
+                    "pinned": true,
+                    "type": "choice"
+                  },
+                  {
+                    "attr": "align",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "start"
+                        },
+                        "value": "start"
+                      },
+                      {
+                        "label": {
+                          "en": "center"
+                        },
+                        "value": "center"
+                      },
+                      {
+                        "label": {
+                          "en": "end"
+                        },
+                        "value": "end"
+                      },
+                      {
+                        "label": {
+                          "en": "justify"
+                        },
+                        "value": "justify"
+                      }
+                    ],
+                    "id": "align",
+                    "label": {
+                      "ar": "المحاذاة",
+                      "en": "Alignment"
+                    },
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "list",
+                "icon": "list-bullet",
+                "input": {
+                  "node": {
+                    "content": [
+                      {
+                        "$each": "items",
+                        "as": {
+                          "content": [
+                            {
+                              "content": [
+                                {
+                                  "$text": "."
+                                }
+                              ],
+                              "type": "paragraph"
+                            }
+                          ],
+                          "type": "listItem"
+                        }
+                      }
+                    ],
+                    "type": "bulletList"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "items": {
+                        "items": {
+                          "description": "An item, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                          "maxLength": 20000,
+                          "type": "string"
+                        },
+                        "maxItems": 500,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "ul unordered",
+                "kind": "@nuah/editor-basic/bullet-list",
+                "label": {
+                  "ar": "قائمة نقطية",
+                  "en": "Bullet list"
+                },
+                "nodes": [
+                  "bulletList",
+                  "listItem"
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "list",
+                "icon": "list-ordered",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "start": {
+                        "$": "start",
+                        "default": 1
+                      }
+                    },
+                    "content": [
+                      {
+                        "$each": "items",
+                        "as": {
+                          "content": [
+                            {
+                              "content": [
+                                {
+                                  "$text": "."
+                                }
+                              ],
+                              "type": "paragraph"
+                            }
+                          ],
+                          "type": "listItem"
+                        }
+                      }
+                    ],
+                    "type": "orderedList"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "items": {
+                        "items": {
+                          "description": "An item, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                          "maxLength": 20000,
+                          "type": "string"
+                        },
+                        "maxItems": 500,
+                        "type": "array"
+                      },
+                      "start": {
+                        "maximum": 9999,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "ol ordered",
+                "kind": "@nuah/editor-basic/ordered-list",
+                "label": {
+                  "ar": "قائمة مرقمة",
+                  "en": "Numbered list"
+                },
+                "nodes": [
+                  "orderedList"
+                ],
+                "options": [
+                  {
+                    "attr": "start",
+                    "default": 1,
+                    "id": "start",
+                    "label": {
+                      "ar": "يبدأ من",
+                      "en": "Starts at"
+                    },
+                    "max": 9999,
+                    "min": 1,
+                    "type": "number"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "list",
+                "icon": "list-check",
+                "input": {
+                  "node": {
+                    "content": [
+                      {
+                        "$each": "items",
+                        "as": {
+                          "attrs": {
+                            "checked": {
+                              "$": "done",
+                              "default": false
+                            }
+                          },
+                          "content": [
+                            {
+                              "content": [
+                                {
+                                  "$text": "text"
+                                }
+                              ],
+                              "type": "paragraph"
+                            }
+                          ],
+                          "type": "taskItem"
+                        }
+                      }
+                    ],
+                    "type": "taskList"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "items": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "done": {
+                              "type": "boolean"
+                            },
+                            "text": {
+                              "description": "The item, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                              "maxLength": 20000,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "text"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 500,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "items"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "todo check task",
+                "kind": "@nuah/editor-basic/checklist",
+                "label": {
+                  "ar": "قائمة مهام",
+                  "en": "Checklist"
+                },
+                "nodes": [
+                  "taskList",
+                  "taskItem"
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "text",
+                "icon": "quote",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "align": {
+                        "$": "align"
+                      }
+                    },
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "$text": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "blockquote"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "align": {
+                        "enum": [
+                          "start",
+                          "center",
+                          "end",
+                          "justify"
+                        ]
+                      },
+                      "text": {
+                        "description": "The quote, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "blockquote cite",
+                "kind": "@nuah/editor-basic/quote",
+                "label": {
+                  "ar": "اقتباس",
+                  "en": "Quote"
+                },
+                "nodes": [
+                  "blockquote"
+                ],
+                "options": [
+                  {
+                    "attr": "align",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "start"
+                        },
+                        "value": "start"
+                      },
+                      {
+                        "label": {
+                          "en": "center"
+                        },
+                        "value": "center"
+                      },
+                      {
+                        "label": {
+                          "en": "end"
+                        },
+                        "value": "end"
+                      },
+                      {
+                        "label": {
+                          "en": "justify"
+                        },
+                        "value": "justify"
+                      }
+                    ],
+                    "id": "align",
+                    "label": {
+                      "ar": "المحاذاة",
+                      "en": "Alignment"
+                    },
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "text",
+                "icon": "divider",
+                "input": {
+                  "node": {
+                    "type": "horizontalRule"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {},
+                    "required": [],
+                    "type": "object"
+                  }
+                },
+                "keywords": "line hr separator",
+                "kind": "@nuah/editor-basic/divider",
+                "label": {
+                  "ar": "فاصل",
+                  "en": "Divider"
+                },
+                "nodes": [
+                  "horizontalRule"
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "text",
+                "icon": "code",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "language": {
+                        "$": "language"
+                      }
+                    },
+                    "content": [
+                      {
+                        "$plain": "code"
+                      }
+                    ],
+                    "type": "codeBlock"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "description": "The code, as it is",
+                        "maxLength": 100000,
+                        "type": "string"
+                      },
+                      "language": {
+                        "description": "Its language, for highlighting (python, rust, json, ...)",
+                        "maxLength": 40,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "code snippet",
+                "kind": "@nuah/editor-basic/code",
+                "label": {
+                  "ar": "كتلة شيفرة",
+                  "en": "Code block"
+                },
+                "nodes": [
+                  "codeBlock"
+                ],
+                "options": [
+                  {
+                    "attr": "language",
+                    "id": "language",
+                    "label": {
+                      "ar": "اللغة",
+                      "en": "Language"
+                    },
+                    "pinned": true,
+                    "type": "text"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "layout",
+                "icon": "callout",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "tone": {
+                        "$": "tone",
+                        "default": "info"
+                      }
+                    },
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "$text": "title"
+                          }
+                        ],
+                        "type": "paragraph"
+                      },
+                      {
+                        "content": [
+                          {
+                            "$text": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "callout"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "text": {
+                        "description": "What it says, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      },
+                      "title": {
+                        "description": "Its title, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      },
+                      "tone": {
+                        "enum": [
+                          "info",
+                          "tip",
+                          "warning",
+                          "danger"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "note highlight box",
+                "kind": "@nuah/editor-basic/callout",
+                "label": {
+                  "ar": "تنبيه",
+                  "en": "Callout"
+                },
+                "nodes": [
+                  "callout"
+                ],
+                "options": [
+                  {
+                    "attr": "tone",
+                    "choices": [
+                      {
+                        "label": {
+                          "ar": "معلومة",
+                          "en": "Info"
+                        },
+                        "value": "info"
+                      },
+                      {
+                        "label": {
+                          "ar": "نصيحة",
+                          "en": "Tip"
+                        },
+                        "value": "tip"
+                      },
+                      {
+                        "label": {
+                          "ar": "تحذير",
+                          "en": "Warning"
+                        },
+                        "value": "warning"
+                      },
+                      {
+                        "label": {
+                          "ar": "خطر",
+                          "en": "Danger"
+                        },
+                        "value": "danger"
+                      }
+                    ],
+                    "default": "info",
+                    "id": "tone",
+                    "label": {
+                      "ar": "النوع",
+                      "en": "Kind"
+                    },
+                    "pinned": true,
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "layout",
+                "icon": "toggle",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "open": true
+                    },
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "$text": "summary"
+                          }
+                        ],
+                        "type": "paragraph"
+                      },
+                      {
+                        "content": [
+                          {
+                            "$text": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "toggle"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "summary": {
+                        "description": "What shows when it is folded, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "What it holds, inline Markdown: **bold**, *italic*, ~~strike~~, `code`, [text](address); a new line is a line break",
+                        "maxLength": 20000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "summary"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "collapse fold details",
+                "kind": "@nuah/editor-basic/toggle",
+                "label": {
+                  "ar": "قسم قابل للطي",
+                  "en": "Toggle"
+                },
+                "nodes": [
+                  "toggle"
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "text",
+                "icon": "type",
+                "keywords": "br",
+                "kind": "@nuah/editor-basic/hard-break",
+                "label": {
+                  "ar": "سطر جديد",
+                  "en": "Line break"
+                },
+                "nodes": [
+                  "hardBreak"
+                ],
+                "placement": "inline",
+                "shape": "content",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
         ],
         "plugins": [],
         "ports": []
@@ -516,6 +1386,121 @@
       },
       "settings_schema": null,
       "version": "0.2.0"
+    },
+    {
+      "crate": "nuah-excalidraw",
+      "defines": [],
+      "description": "Sketches drawn with Excalidraw, together, shape by shape",
+      "fills": null,
+      "id": "@nuah/excalidraw",
+      "kind": "plugin",
+      "name": "Sketches",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "accepts": [
+                  ".excalidraw",
+                  "application/vnd.excalidraw+json"
+                ],
+                "group": "media",
+                "icon": "pen",
+                "input": {
+                  "content": "scene",
+                  "entries": {
+                    "key": "id",
+                    "list": "elements",
+                    "order": "index"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "height": {
+                        "description": "Its height on the page, in pixels",
+                        "maximum": 1200,
+                        "minimum": 120,
+                        "type": "number"
+                      },
+                      "scene": {
+                        "description": "The drawing as Excalidraw's file has it: {elements: [...]}. A shape needs a type, x, y, width and height; a text also its text",
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "keywords": "excalidraw drawing whiteboard sketch canvas",
+                "kind": "@nuah/excalidraw/sketch",
+                "label": {
+                  "ar": "رسم",
+                  "en": "Sketch"
+                },
+                "placement": "block",
+                "schema": {
+                  "properties": {
+                    "height": {
+                      "maximum": 1200,
+                      "minimum": 120,
+                      "type": "number"
+                    },
+                    "picture": {
+                      "maxLength": 300,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "shape": "card",
+                "state": "map",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.3.0"
+    },
+    {
+      "crate": "nuah-features",
+      "defines": [],
+      "description": "The Owner switches, replaces and configures the feature plugins of this instance; platform plugins stay with the operator",
+      "fills": null,
+      "id": "@nuah/features",
+      "kind": "plugin",
+      "name": "Features",
+      "operations": [
+        "features.apply",
+        "features.configure",
+        "features.disable",
+        "features.enable",
+        "features.list",
+        "features.replace"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "shell"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
     },
     {
       "crate": "nuah-files",
@@ -715,10 +1700,10 @@
       ],
       "requires": {
         "capabilities": [],
-        "extension_points": [],
-        "plugins": [
-          "@nuah/gifs"
+        "extension_points": [
+          "gifs.provider@^1"
         ],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": {
@@ -751,7 +1736,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-link-analyzer",
@@ -776,6 +1761,167 @@
       },
       "settings_schema": null,
       "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-mcp",
+      "defines": [],
+      "description": "AI agents (Claude, ChatGPT, Cursor...) use this instance through MCP with a person's API key: the tools are the Operations that person may run, nothing more.",
+      "fills": null,
+      "id": "@nuah/mcp",
+      "kind": "plugin",
+      "name": "MCP for agents",
+      "operations": [],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-mermaid",
+      "defines": [],
+      "description": "Mermaid diagrams: the source is edited together and drawn as a picture",
+      "fills": null,
+      "id": "@nuah/mermaid",
+      "kind": "plugin",
+      "name": "Diagrams",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "accepts": [
+                  ".mmd",
+                  ".mermaid",
+                  "text/vnd.mermaid"
+                ],
+                "group": "media",
+                "icon": "flow",
+                "input": {
+                  "content": "source",
+                  "fallback": "source",
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "description": "The diagram in Mermaid's language (flowchart, sequenceDiagram, ...)",
+                        "maxLength": 100000,
+                        "type": "string"
+                      },
+                      "theme": {
+                        "description": "How it is drawn; page (the usual) follows the page, light or dark",
+                        "enum": [
+                          "page",
+                          "default",
+                          "dark",
+                          "neutral",
+                          "forest"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "mermaid flowchart sequence chart graph",
+                "kind": "@nuah/mermaid/diagram",
+                "label": {
+                  "ar": "مخطط",
+                  "en": "Diagram"
+                },
+                "options": [
+                  {
+                    "choices": [
+                      {
+                        "label": {
+                          "ar": "مثل الصفحة",
+                          "en": "Like the page"
+                        },
+                        "value": "page"
+                      },
+                      {
+                        "label": {
+                          "ar": "فاتح",
+                          "en": "Light"
+                        },
+                        "value": "default"
+                      },
+                      {
+                        "label": {
+                          "ar": "داكن",
+                          "en": "Dark"
+                        },
+                        "value": "dark"
+                      },
+                      {
+                        "label": {
+                          "ar": "رمادي",
+                          "en": "Grey"
+                        },
+                        "value": "neutral"
+                      },
+                      {
+                        "label": {
+                          "ar": "أخضر",
+                          "en": "Green"
+                        },
+                        "value": "forest"
+                      }
+                    ],
+                    "default": "page",
+                    "id": "theme",
+                    "inherit": true,
+                    "label": {
+                      "ar": "النمط",
+                      "en": "Theme"
+                    },
+                    "pinned": true,
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "schema": {
+                  "properties": {
+                    "theme": {
+                      "enum": [
+                        "page",
+                        "default",
+                        "dark",
+                        "neutral",
+                        "forest"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                "shape": "card",
+                "state": "text",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-metric-prometheus",
@@ -819,6 +1965,128 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-notebook",
+      "defines": [],
+      "description": "Code cells: the source is edited together, run through a Runner, and the output kept",
+      "fills": null,
+      "id": "@nuah/notebook",
+      "kind": "plugin",
+      "name": "Code cells",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "accepts": [
+                  ".py",
+                  "text/x-python"
+                ],
+                "group": "code",
+                "icon": "code",
+                "input": {
+                  "content": "code",
+                  "fallback": "code",
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "description": "The cell's code",
+                        "maxLength": 100000,
+                        "type": "string"
+                      },
+                      "language": {
+                        "enum": [
+                          "python"
+                        ]
+                      },
+                      "view": {
+                        "description": "What the cell shows",
+                        "enum": [
+                          "both",
+                          "code",
+                          "output"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "python notebook run code cell jupyter",
+                "kind": "@nuah/notebook/cell",
+                "label": {
+                  "ar": "خلية شيفرة",
+                  "en": "Code cell"
+                },
+                "placement": "block",
+                "schema": {
+                  "properties": {
+                    "language": {
+                      "enum": [
+                        "python"
+                      ]
+                    },
+                    "output": {
+                      "properties": {
+                        "at": {
+                          "type": "number"
+                        },
+                        "files": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 20,
+                          "type": "array"
+                        },
+                        "hash": {
+                          "type": "string"
+                        },
+                        "ok": {
+                          "type": "boolean"
+                        },
+                        "text": {
+                          "maxLength": 100000,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "view": {
+                      "enum": [
+                        "both",
+                        "code",
+                        "output"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                },
+                "shape": "card",
+                "state": "text",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-prefs",
       "defines": [
         "prefs.item"
@@ -852,6 +2120,308 @@
       },
       "settings_schema": null,
       "version": "0.5.0"
+    },
+    {
+      "crate": "nuah-previews",
+      "defines": [],
+      "description": "Title, summary and picture of a web address, for the editor's link block. Makes outbound web requests through the net Port.",
+      "fills": null,
+      "id": "@nuah/previews",
+      "kind": "plugin",
+      "name": "Link previews",
+      "operations": [
+        "previews.get"
+      ],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "group": "embed",
+                "icon": "bookmark",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "description": {
+                        "$": "description"
+                      },
+                      "mode": {
+                        "$": "mode",
+                        "default": "card"
+                      },
+                      "title": {
+                        "$": "title"
+                      },
+                      "url": {
+                        "$": "url"
+                      }
+                    },
+                    "type": "linkPreview"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "description": {
+                        "maxLength": 1000,
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "card",
+                          "compact",
+                          "stack",
+                          "side"
+                        ]
+                      },
+                      "title": {
+                        "maxLength": 300,
+                        "type": "string"
+                      },
+                      "url": {
+                        "description": "The web address",
+                        "maxLength": 2000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "url"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "url bookmark link card",
+                "kind": "@nuah/previews/link-card",
+                "label": {
+                  "ar": "معاينة رابط",
+                  "en": "Link preview"
+                },
+                "nodes": [
+                  "linkPreview"
+                ],
+                "options": [
+                  {
+                    "attr": "mode",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "card"
+                        },
+                        "value": "card"
+                      },
+                      {
+                        "label": {
+                          "en": "compact"
+                        },
+                        "value": "compact"
+                      },
+                      {
+                        "label": {
+                          "en": "stack"
+                        },
+                        "value": "stack"
+                      },
+                      {
+                        "label": {
+                          "en": "side"
+                        },
+                        "value": "side"
+                      }
+                    ],
+                    "default": "card",
+                    "id": "mode",
+                    "label": {
+                      "ar": "التخطيط",
+                      "en": "Layout"
+                    },
+                    "pinned": true,
+                    "type": "choice"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              },
+              {
+                "group": "embed",
+                "icon": "video",
+                "input": {
+                  "node": {
+                    "attrs": {
+                      "src": {
+                        "$": "url"
+                      },
+                      "start": {
+                        "$": "start",
+                        "default": 0
+                      }
+                    },
+                    "type": "youtube"
+                  },
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "start": {
+                        "description": "Where it starts, in seconds",
+                        "maximum": 86400,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "url": {
+                        "description": "The YouTube address",
+                        "maxLength": 2000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "url"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "video youtube",
+                "kind": "@nuah/previews/youtube",
+                "label": {
+                  "ar": "يوتيوب",
+                  "en": "YouTube"
+                },
+                "nodes": [
+                  "youtube"
+                ],
+                "options": [
+                  {
+                    "attr": "size",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "small"
+                        },
+                        "value": "small"
+                      },
+                      {
+                        "label": {
+                          "en": "medium"
+                        },
+                        "value": "medium"
+                      },
+                      {
+                        "label": {
+                          "en": "wide"
+                        },
+                        "value": "wide"
+                      },
+                      {
+                        "label": {
+                          "en": "full"
+                        },
+                        "value": "full"
+                      }
+                    ],
+                    "id": "size",
+                    "inherit": true,
+                    "label": {
+                      "ar": "الحجم",
+                      "en": "Size"
+                    },
+                    "pinned": true,
+                    "type": "choice"
+                  },
+                  {
+                    "attr": "ratio",
+                    "choices": [
+                      {
+                        "label": {
+                          "en": "16-9"
+                        },
+                        "value": "16-9"
+                      },
+                      {
+                        "label": {
+                          "en": "4-3"
+                        },
+                        "value": "4-3"
+                      },
+                      {
+                        "label": {
+                          "en": "1-1"
+                        },
+                        "value": "1-1"
+                      }
+                    ],
+                    "id": "ratio",
+                    "inherit": true,
+                    "label": {
+                      "ar": "الشكل",
+                      "en": "Shape"
+                    },
+                    "type": "choice"
+                  },
+                  {
+                    "attr": "start",
+                    "default": 0,
+                    "id": "start",
+                    "label": {
+                      "ar": "يبدأ عند",
+                      "en": "Starts at"
+                    },
+                    "max": 86400,
+                    "min": 0,
+                    "type": "number",
+                    "unit": "s"
+                  }
+                ],
+                "placement": "block",
+                "shape": "content",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.2.0"
+    },
+    {
+      "crate": "nuah-python",
+      "defines": [],
+      "description": "Runs the Python of code cells in the person's browser (Pyodide in a Web Worker); packages load from the Pyodide CDN",
+      "fills": null,
+      "id": "@nuah/python",
+      "kind": "plugin",
+      "name": "Python in the browser",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "languages": [
+              "python"
+            ]
+          },
+          "extension_point": "editor.runner",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.runner@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
     },
     {
       "crate": "nuah-runs",

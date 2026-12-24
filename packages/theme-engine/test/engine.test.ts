@@ -335,7 +335,7 @@ it("keeps blur and opacity stable when changing glass styles on a flat theme", (
 });
 
 describe("stronger contrast", () => {
-  const goals = { text: 90, muted: 75, line: 45 };
+  const goals = { text: 90, muted: 75, line: 45, danger: 75, warn: 75 };
   const looks = presets.map((p) => [p.id, p.theme as unknown as Preset] as const);
   type Pal = ReturnType<typeof resolve>["pal"];
   const worst = (c: string, pal: Pal) => Math.min(Math.abs(apca(c, pal.bg)), Math.abs(apca(c, pal.surface)));
@@ -380,8 +380,8 @@ describe("stronger contrast", () => {
     const pal = { ...preset.light, bg: "#ffffff", surface: "#ffffff", text: "#000000", muted: "#777777", line: "#eeeeee" };
     const before = { ...pal }, out = strengthen(pal);
     expect(pal).toEqual(before);
-    expect(out).toEqual({ ...pal, muted: out.muted, line: out.line });
-    for (const [key, goal] of [["muted", 75], ["line", 45]] as const) {
+    expect(out).toEqual({ ...pal, muted: out.muted, line: out.line, danger: out.danger, warn: out.warn });
+    for (const [key, goal] of [["muted", 75], ["line", 45], ["danger", 75], ["warn", 75]] as const) {
       const steps = Array.from({ length: 21 }, (_, i) => mix(pal[key]!, "#000000", i / 20));
       expect(out[key], key).toBe(steps.find((c) => apca(c, "#ffffff") >= goal));
     }
@@ -495,6 +495,28 @@ describe("stronger contrast, on the borders that are drawn", () => {
       expect(at({})["--bc"]).toBe("#d0d0d0");
       expect(at({ bcol: "soft" })["--bc"]).toBe("rgba(18,32,29,0.12)");
       expect(at({ material: "glass" })["--bc"]).toBe("rgba(255,255,255,.7)");
+    }
+  });
+});
+
+describe("stronger contrast, on what warns", () => {
+  const looks = presets.map((p) => [p.id, p.theme as unknown as Preset] as const);
+  it("draws danger and warning as readable as quiet text, never fainter than the normal look", () => {
+    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) {
+      const T = resolve(p, { contrast: "strong" }, scheme, false), t = tokens(T, p), was = tokens(resolve(p, {}, scheme, false), p);
+      const worst = (c: string) => Math.min(apca(c, T.pal.bg), apca(c, T.pal.surface));
+      for (const k of ["--danger", "--warn", "--p-high", "--p-urgent"]) {
+        expect(worst(t[k]!), `${id} ${scheme} ${k} ${t[k]}`).toBeGreaterThanOrEqual(75);
+        expect(worst(t[k]!), `${id} ${scheme} ${k} ${was[k]} to ${t[k]}`).toBeGreaterThanOrEqual(worst(was[k]!));
+      }
+    }
+  });
+
+  it("says which text reads on a danger surface: white as ever, and dark where stronger contrast made it pale", () => {
+    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) {
+      expect(tokens(resolve(p, {}, scheme, false), p)["--on-danger"], id).toBe("#ffffff");
+      const t = tokens(resolve(p, { contrast: "strong" }, scheme, false), p);
+      expect(apca(t["--on-danger"]!, t["--danger"]!), `${id} ${scheme} ${t["--on-danger"]} on ${t["--danger"]}`).toBeGreaterThanOrEqual(60);
     }
   });
 });

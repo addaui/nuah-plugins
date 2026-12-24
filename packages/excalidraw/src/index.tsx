@@ -30,6 +30,15 @@ export function whole(x: Pick<X, "restoreElements" | "convertToExcalidrawElement
   const all = shapes.map((s) => (sized(s) ? s : { ...x.convertToExcalidrawElements([s as never], { regenerateIds: false })[0], id: s.id, index: s.index }));
   return x.restoreElements(all as never, null) as never;
 }
+/** The room Excalidraw's own toolbars take at the edges of its window, in pixels. */
+const ROOM = { x: 40, y: 80 };
+/** How large the full view first draws the shapes: their own size, or as much smaller as it takes to see all of them beside the toolbars. */
+function firstZoom(x: Pick<X, "getCommonBounds">, shapes: Shape[], window: HTMLElement): number {
+  const w = window.clientWidth - 2 * ROOM.x, h = window.clientHeight - 2 * ROOM.y;
+  if (!shapes.length || w <= 0 || h <= 0) return 1;
+  const [x1, y1, x2, y2] = x.getCommonBounds(shapes as never);
+  return Math.max(.1, Math.min(1, w / Math.max(1, x2 - x1), h / Math.max(1, y2 - y1)));
+}
 function stylesheet() {
   if (document.querySelector("link[data-nuah-excalidraw]")) return;
   const l = document.createElement("link");
@@ -98,9 +107,11 @@ function full(place: HTMLElement, ctx: ElementCtx): View {
     const X = x;
     unmount = () => root.unmount();
     // the full view is Excalidraw's own canvas; it is drawn dark on a dark page, and what is kept stays the same
+    const start = whole(X, readScene(map(cur))) as Shape[];
     show = () => root.render(react.createElement(X.Excalidraw as never, {
       theme: pageIsDark(place) ? "dark" : "light",
-      initialData: { elements: whole(X, readScene(map(cur))) },
+      // read once, at the start: the drawing in the middle and all of it in sight; after that the view is the person's to move
+      initialData: { elements: start as never, scrollToContent: true, appState: { zoom: { value: firstZoom(X, live(start), holder) } } },
       viewModeEnabled: !cur.editable,
       // the full view is opened to draw: its shortcuts work at once
       autoFocus: true,
