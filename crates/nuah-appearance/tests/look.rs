@@ -45,6 +45,7 @@ fn start(db: Option<&std::path::Path>, locked: &[&str]) -> Core {
     let mut list: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(AdapterMemory), Arc::new(AdapterSqlite), Arc::new(AuthLocal), Arc::new(PolicyAllowAll), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Prefs), Arc::new(Appearance), Arc::new(Shop),
         Arc::new(Face("pocket", json!({"r": true, "texture": ["none", "aurora"]}))),
+        Arc::new(Face("slim", json!({"texture": ["none", "aurora"], "shop.corners": ["a"], "shop.motto": true}))),
         Arc::new(Face("desk", json!({"r": true, "bw": true, "depth": true, "texture": true, "backdrop_media": true}))),
     ];
     for t in themes() {
@@ -52,7 +53,7 @@ fn start(db: Option<&std::path::Path>, locked: &[&str]) -> Core {
     }
     let store = if db.is_some() { "@nuah/db-sqlite" } else { "@nuah/db-memory" };
     let mut enabled: Vec<String> =
-        [store, "@nuah/auth-local", "@nuah/policy-allow-all", "@nuah/clock-system", "@nuah/ids-random", "@nuah/prefs", "@nuah/appearance", "@test/shop", "@test/pocket", "@test/desk"].map(String::from).to_vec();
+        [store, "@nuah/auth-local", "@nuah/policy-allow-all", "@nuah/clock-system", "@nuah/ids-random", "@nuah/prefs", "@nuah/appearance", "@test/shop", "@test/pocket", "@test/slim", "@test/desk"].map(String::from).to_vec();
     enabled.extend(theme_ids());
     let mut profile = Profile { name: "t".into(), enabled, ..Default::default() };
     for id in ["@nuah/prefs", "@nuah/appearance"] {
@@ -216,4 +217,26 @@ fn preview_changes_nothing() {
     let look = json!({"theme": "ventablack", "scheme": "dark", "overrides": {"r": 5, "bw": 2}, "settings": {"shop.tilt": true}});
     call(&core, "appearance.preview", input(&look.to_string(), None));
     assert_eq!((call(&core, "appearance.get", json!({})), call(&core, "prefs.get", json!({}))), before);
+}
+
+#[test]
+fn a_choice_the_face_does_not_draw_is_left_out() {
+    let core = plain();
+    call(&core, "appearance.save", json!({"overrides": {"texture": "aurora"}}));
+    let out = preview(&core, json!({"overrides": {"texture": "grid"}, "settings": {"shop.corners": "b"}}), Some("slim"));
+    assert_eq!(out["left_out"], out_of(&[("shop.corners", "not_used"), ("texture", "not_used")]));
+    assert_eq!((&out["overrides"], &out["changes"], &out["settings"]), (&json!({"texture": "aurora"}), &json!([]), &json!({})));
+    let out = preview(&core, json!({"overrides": {"texture": "none"}, "settings": {"shop.corners": "a", "shop.motto": "hi"}}), Some("slim"));
+    assert_eq!((&out["left_out"], &out["overrides"], &out["settings"]), (&json!([]), &json!({"texture": "none"}), &json!({"shop.corners": "a", "shop.motto": "hi"})));
+    // a value that is no choice at all is still a bad value, and saving stays as lenient as it was
+    let out = preview(&core, json!({"overrides": {"texture": "lava"}}), Some("slim"));
+    assert_eq!(out["left_out"], out_of(&[("texture", "bad_value")]));
+    assert_eq!(call(&core, "appearance.save", json!({"face": "slim", "overrides": {"texture": "grid"}}))["overrides"], json!({"texture": "grid"}));
+}
+
+#[test]
+fn each_key_is_left_out_once() {
+    let look = json!({"theme": "neon", "scheme": "purple", "overrides": {"theme": "x", "scheme": "y", "shop.tilt": true}, "settings": {"theme": 1, "shop.tilt": 1}});
+    let out = preview(&plain(), look, None);
+    assert_eq!(out["left_out"], out_of(&[("scheme", "bad_value"), ("shop.tilt", "bad_value"), ("theme", "no_such_theme")]));
 }

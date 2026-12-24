@@ -296,6 +296,11 @@ fn declared(all: &[Tok], supplied: &[Value], key: &str) -> bool {
     find(all, key).is_some() || supplied.iter().any(|it| it["key"] == key)
 }
 
+/// Is this a token or a supplied option with a list of choices?
+fn is_choice(all: &[Tok], supplied: &[Value], key: &str) -> bool {
+    matches!(find(all, key).map(|t| &t.kind), Some(Kind::Choice(_))) || supplied.iter().any(|it| it["key"] == key && it["type"] == "choice")
+}
+
 /// What the providers of the point answered: every option they declare, and every group.
 fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
     let (mut items, mut groups) = (vec![], vec![]);

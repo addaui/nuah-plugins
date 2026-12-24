@@ -3,6 +3,7 @@
 //! The text is `{format: "look/2", theme, scheme, overrides, settings}`; without `format` it is the older `{theme, scheme, overrides}`.
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// The most bytes a pasted text may have.
 pub const MAX_BYTES: usize = 65536;
@@ -48,6 +49,14 @@ fn fits(declaration: &Value, v: &Value) -> bool {
     }
 }
 
+/// Does the Face draw this choice? Only a Face that lists the choices it draws can say no.
+fn draws(offers: Option<&FaceOffers>, key: &str, v: &Value) -> bool {
+    match offers.and_then(|o| o.settings.as_ref()?.get(key)) {
+        Some(Draws::Choices(drawn)) => drawn.iter().any(|d| v == d.as_str()),
+        _ => true,
+    }
+}
+
 pub(crate) fn preview(tx: &mut Tx, i: &Value) -> Result<Value> {
     let text = i["look"].as_str().unwrap_or("");
     // the input schema counts characters; the limit is in bytes
@@ -63,7 +72,8 @@ pub(crate) fn preview(tx: &mut Tx, i: &Value) -> Result<Value> {
 
     let all = tokens();
     let used = |key: &str| offers.as_ref().is_none_or(|o| uses(o, key));
-    let mut left_out: Vec<(String, &str)> = vec![];
+    // one reason for a key: a later one replaces an earlier one
+    let mut left_out: BTreeMap<String, &str> = BTreeMap::new();
     let mut changes: Vec<(String, Value, Value)> = vec![];
     let mut draft = present.clone();
 
@@ -87,6 +97,7 @@ pub(crate) fn preview(tx: &mut Tx, i: &Value) -> Result<Value> {
             match validate_overrides_with(&json!({ k: v }), &items).ok().and_then(|mut one| one.remove(k)) {
                 None => "bad_value",
                 Some(v) if k == "texture" && v == "media" => "picture",
+                Some(v) if is_choice(&all, &items, k) && !draws(offers.as_ref(), k, &v) => "not_used",
                 Some(v) => {
                     if !same(&v, k, present.get(k), &items) {
                         changes.push((k.clone(), present.get(k).cloned().unwrap_or(Value::Null), v.clone()));
@@ -96,29 +107,10 @@ pub(crate) fn preview(tx: &mut Tx, i: &Value) -> Result<Value> {
                 }
             }
         };
-        left_out.push((k.clone(), why));
+        left_out.insert(k.clone(), why);
     }
 
     let mut out = Map::new();
-    if let Some(theme) = &look.theme {
-        let installed = |name: &str| tx.theme_ids().iter().any(|id| theme_name(id) == name);
-        match theme.as_str().map(theme_name) {
-            _ if lock.names("theme") => left_out.push(("theme".into(), "locked")),
-            Some(name) if installed(name) => {
-                out.insert("theme".into(), name.into());
-            }
-            Some(_) => left_out.push(("theme".into(), "no_such_theme")),
-            None => left_out.push(("theme".into(), "bad_value")),
-        }
-    }
-    if let Some(scheme) = look.scheme {
-        if SCHEMES.iter().any(|s| scheme == s.0) {
-            out.insert("scheme".into(), scheme);
-        } else {
-            left_out.push(("scheme".into(), "bad_value"));
-        }
-    }
-
     let mut settings = Map::new();
     let declarations = tx.person_settings();
     for (k, v) in look.settings {
@@ -126,16 +118,41 @@ pub(crate) fn preview(tx: &mut Tx, i: &Value) -> Result<Value> {
             None => "unknown",
             Some(s) if offers.as_ref().is_some_and(|o| o.uses(&k, &drawn_by(s)) == Some(false)) => "not_used",
             Some(s) if !fits(s, &v) => "bad_value",
+            Some(s) if s.get("enum").is_some() && drawn_by(s) == DrawnBy::Product && !draws(offers.as_ref(), &k, &v) => "not_used",
             Some(_) => {
                 settings.insert(k, v);
                 continue;
             }
         };
-        left_out.push((k, why));
+        left_out.insert(k, why);
+    }
+
+    if let Some(theme) = &look.theme {
+        let installed = |name: &str| tx.theme_ids().iter().any(|id| theme_name(id) == name);
+        match theme.as_str().map(theme_name) {
+            _ if lock.names("theme") => {
+                left_out.insert("theme".into(), "locked");
+            }
+            Some(name) if installed(name) => {
+                out.insert("theme".into(), name.into());
+            }
+            Some(_) => {
+                left_out.insert("theme".into(), "no_such_theme");
+            }
+            None => {
+                left_out.insert("theme".into(), "bad_value");
+            }
+        }
+    }
+    if let Some(scheme) = look.scheme {
+        if SCHEMES.iter().any(|s| scheme == s.0) {
+            out.insert("scheme".into(), scheme);
+        } else {
+            left_out.insert("scheme".into(), "bad_value");
+        }
     }
 
     changes.sort_by(|a, b| a.0.cmp(&b.0));
-    left_out.sort();
     out.insert("overrides".into(), draft.into());
     out.insert("settings".into(), settings.into());
     out.insert("changes".into(), changes.into_iter().map(|(key, from, to)| json!({"key": key, "from": from, "to": to})).collect());
