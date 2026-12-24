@@ -78,12 +78,15 @@ const scheme = (pref: string | undefined): Scheme => (pref === "light" || pref =
 
 /** The contrast (APCA) stronger contrast asks of each colour, against the page and against a surface. */
 const STRONG: Record<string, number> = { text: 90, muted: 75, line: 45 };
-/** Text, quiet text and lines moved toward black or white, whichever reaches more on a surface, only as far as their goals need. */
+/** Text, quiet text and lines moved toward black or white only as far as their goals need, first toward the one that reaches more on a surface.
+ *  Where no step meets a goal on both backgrounds, the step that reads best on the worse of the two: never harder to read than before. */
 export function strengthen(pal: Palette): Palette {
-  const out = { ...pal }, end = apca("#000000", pal.surface) > apca("#ffffff", pal.surface) ? "#000000" : "#ffffff";
+  const out = { ...pal }, ends = ["#000000", "#ffffff"];
+  if (apca(ends[1]!, pal.surface) > apca(ends[0]!, pal.surface)) ends.reverse();
   for (const [key, goal] of Object.entries(STRONG)) {
-    const passes = (c: string) => apca(c, pal.bg) >= goal && apca(c, pal.surface) >= goal;
-    for (let step = 1; step <= 20 && !passes(out[key]); step++) out[key] = mix(pal[key], end, step / 20);
+    const worst = (c: string) => Math.min(apca(c, pal.bg), apca(c, pal.surface));
+    const steps = [pal[key], ...ends.flatMap((end) => Array.from({ length: 20 }, (_, i) => mix(pal[key], end, (i + 1) / 20)))];
+    out[key] = steps.find((c) => worst(c) >= goal) ?? steps.reduce((best, c) => (worst(c) > worst(best) ? c : best));
   }
   return out;
 }
@@ -200,7 +203,7 @@ export function tokens(T: Resolved, preset: Preset): Record<string, string> {
 }
 
 /** What a resolved theme says on <html> beside the variables: `data-*` attributes and `sig-*` classes by name, null for one that is not there. */
-export function attributes(T: Resolved): Record<string, string | null> {
+export function attributes(T: Resolved, reducedMotion: boolean): Record<string, string | null> {
   const look = { bright: "arcade", glass: "quiet", motion: "off", rim: "off", icons: "line", headface: "clean" };
   const bubble = T.g("bubble");
   const v: Record<string, string | null> = { "data-scheme": T.dark ? "dark" : "light", "data-material": String(T.g("material")), "data-layout": String(T.g("layout") || "panels") };
@@ -212,7 +215,7 @@ export function attributes(T: Resolved): Record<string, string | null> {
   v["data-panel-dots"] = percent(T, "panel_dots") > 0 ? "on" : null;
   v["data-bubble"] = typeof bubble === "string" && BUBBLES.includes(bubble) ? bubble : null;
   // less movement when the device asks for it; the border sweep is a light, not travel, so the person's own choice for it stays
-  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) v["data-motion"] = "off";
+  if (reducedMotion) v["data-motion"] = "off";
   v["data-texture"] = String(T.g("texture") || "none");
   for (const k of SIG) v["sig-" + k] = T.sig[k] ? "on" : null;
   return v;
@@ -220,7 +223,7 @@ export function attributes(T: Resolved): Record<string, string | null> {
 
 /** The names of the CSS variables, `data-*` attributes and `sig-*` classes that two people's choices would set differently on the same preset. */
 export function differs(preset: Preset, a: Overrides, b: Overrides, sc: Scheme): string[] {
-  const said = (ov: Overrides): Record<string, string | null> => { const T = resolve(preset, ov, sc, false); return { ...tokens(T, preset), ...attributes(T) }; };
+  const said = (ov: Overrides): Record<string, string | null> => { const T = resolve(preset, ov, sc, false); return { ...tokens(T, preset), ...attributes(T, false) }; };
   const x = said(a), y = said(b);
   return Object.keys({ ...x, ...y }).filter((k) => (x[k] ?? null) !== (y[k] ?? null));
 }
@@ -263,7 +266,8 @@ export function apply(preset: Preset, ov: Overrides | undefined, schemePref: str
   const T = resolve(preset, ov, schemePref, rtl), v = tokens(T, preset);
   for (const k in v) root.style.setProperty(k, v[k]);
   root.style.colorScheme = T.dark ? "dark" : "light";
-  for (const [name, value] of Object.entries(attributes(T))) {
+  const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  for (const [name, value] of Object.entries(attributes(T, reducedMotion))) {
     if (name.startsWith("sig-")) root.classList.toggle(name, value !== null);
     else if (value === null) root.removeAttribute(name);
     else root.setAttribute(name, value);

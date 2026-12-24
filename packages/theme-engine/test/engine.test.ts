@@ -337,24 +337,33 @@ it("keeps blur and opacity stable when changing glass styles on a flat theme", (
 describe("stronger contrast", () => {
   const goals = { text: 90, muted: 75, line: 45 };
   const looks = presets.map((p) => [p.id, p.theme as unknown as Preset] as const);
-  const reaches = (pal: ReturnType<typeof resolve>["pal"], where: string) => {
+  type Pal = ReturnType<typeof resolve>["pal"];
+  const worst = (c: string, pal: Pal) => Math.min(Math.abs(apca(c, pal.bg)), Math.abs(apca(c, pal.surface)));
+  const steps = (c: string) => [c, ...["#000000", "#ffffff"].flatMap((end) => Array.from({ length: 20 }, (_, i) => mix(c, end, (i + 1) / 20)))];
+  // the goals on both backgrounds; only where no step from the colour meets them, the best step there is
+  const reaches = (from: Pal, pal: Pal, where: string) => {
     for (const [key, goal] of Object.entries(goals)) {
-      const c = pal[key]!, both = Math.abs(apca(c, pal.bg)) >= goal && Math.abs(apca(c, pal.surface)) >= goal;
-      expect(both || c === "#000000" || c === "#ffffff", `${where} ${key} ${c}`).toBe(true);
+      const got = worst(pal[key]!, pal), best = Math.max(...steps(from[key]!).map((c) => worst(c, from)));
+      if (best >= goal) expect(got, `${where} ${key} ${pal[key]}`).toBeGreaterThanOrEqual(goal);
+      else expect(got, `${where} ${key} ${pal[key]}`).toBe(best);
     }
   };
 
   it("strong contrast reaches its goals or black or white", () => {
     expect(looks.length).toBeGreaterThan(5);
-    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) reaches(resolve(p, { contrast: "strong" }, scheme, false).pal, `${id} ${scheme}`);
+    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) {
+      const from = resolve(p, {}, scheme, false).pal, to = resolve(p, { contrast: "strong" }, scheme, false).pal;
+      for (const [key, goal] of Object.entries(goals)) expect(worst(to[key]!, to), `${id} ${scheme} ${key} ${to[key]}`).toBeGreaterThanOrEqual(goal);
+      reaches(from, to, `${id} ${scheme}`);
+    }
     const named = { ...preset, tokens: { ...preset.tokens, contrast: "strong" } };
-    reaches(resolve(named, {}, "light", false).pal, "a theme may name it");
+    reaches(preset.light, resolve(named, {}, "light", false).pal, "a theme may name it");
   });
 
   it("it works after a person's own pale text colour", () => {
     const own = { "light:text": "#dddddd", "light:muted": "#eeeeee", "light:line": "#fafafa" };
     const T = resolve(preset, { ...own, contrast: "strong" }, "light", false);
-    reaches(T.pal, "pale");
+    reaches(resolve(preset, own, "light", false).pal, T.pal, "pale");
     expect(T.pal.text).not.toBe("#dddddd");
     expect(tokens(T, preset)["--text"]).toBe(T.pal.text);
     expect(tokens(T, preset)["--muted"]).toBe(T.pal.muted);
@@ -378,11 +387,30 @@ describe("stronger contrast", () => {
     }
   });
 
-  it("ends in the colour that reaches more on the surface when the two backgrounds cannot both be served", () => {
-    const out = strengthen({ ...preset.light, bg: "#000000", surface: "#ffffff" });
-    expect([out.text, out.muted]).toEqual(["#000000", "#000000"]);
+  it("takes the step that reads best on the worse background when no colour meets the goals on both", () => {
+    const apart = { ...preset.light, bg: "#000000", surface: "#ffffff", text: "#888888", muted: "#888888", line: "#d0d0d0" };
+    const out = strengthen(apart);
+    for (const key of ["text", "muted"]) {
+      expect(worst(out[key]!, apart), `${key} ${out[key]}`).toBe(Math.max(...steps(apart[key]!).map((c) => worst(c, apart))));
+      expect(worst(out[key]!, apart), key).toBeGreaterThanOrEqual(worst(apart[key]!, apart));
+    }
     // a line asks little enough that a grey still serves both
-    for (const bg of ["#000000", "#ffffff"]) expect(apca(out.line, bg), bg).toBeGreaterThanOrEqual(45);
+    expect(worst(out.line, apart)).toBeGreaterThanOrEqual(45);
+    reaches(apart, out, "apart");
+  });
+
+  it("goes the other way when only that way meets the goals", () => {
+    // white reads more than black on this surface, but only a darker line also reads on the pale page
+    const pal = { ...preset.light, bg: "#ffffff", surface: "#969696", line: "#777777" };
+    expect(apca("#ffffff", pal.surface)).toBeGreaterThan(apca("#000000", pal.surface));
+    const out = strengthen(pal);
+    expect(worst(out.line, pal)).toBeGreaterThanOrEqual(45);
+    expect(lum(out.line)).toBeLessThan(lum(pal.line));
+  });
+
+  it("still ends in black or white when the backgrounds are close and the goal is out of reach", () => {
+    const out = strengthen({ ...preset.light, bg: "#808080", surface: "#8a8a8a", text: "#707070" });
+    expect(["#000000", "#ffffff"]).toContain(out.text);
   });
 
   it("does not fail on colour texts it cannot read", () => {
@@ -409,11 +437,10 @@ describe("what an option changes", () => {
   });
 
   it("apply sets exactly what attributes says, and takes away what it no longer says", () => {
-    window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
     const root = document.documentElement;
     const loud = { "sig.orbit": true, "sig.ids": true, grain: false, panel: 50, panel_dots: 5, bubble: "edge" };
     for (const ov of [loud, {}]) {
-      const said = attributes(apply(preset, ov, "dark", false));
+      const said = attributes(apply(preset, ov, "dark", false), false);
       for (const [name, value] of Object.entries(said)) {
         if (name.startsWith("sig-")) expect(root.classList.contains(name), name).toBe(value !== null);
         else expect(root.getAttribute(name), name).toBe(value);
@@ -421,6 +448,19 @@ describe("what an option changes", () => {
       const set = [...root.getAttributeNames().filter((n) => n.startsWith("data-") && n !== "data-backdrop"), ...root.classList];
       expect(set.filter((n) => said[n] == null)).toEqual([]);
     }
+  });
+
+  it("reads the device's wish for less movement only where it applies to the page", () => {
+    const was = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    try {
+      const T = resolve(preset, { motion: "lively" }, "dark", false);
+      expect(attributes(T, false)["data-motion"]).toBe("lively");
+      expect(attributes(T, true)["data-motion"]).toBe("off");
+      expect(differs(preset, {}, { motion: "lively" }, "dark")).toEqual(["data-motion"]);
+      apply(preset, { motion: "lively" }, "dark", false);
+      expect(document.documentElement.dataset.motion).toBe("off");
+    } finally { window.matchMedia = was; }
   });
 
   it("takes a theme that leaves the signature flags out", () => {
