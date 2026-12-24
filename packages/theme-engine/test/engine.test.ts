@@ -390,7 +390,7 @@ describe("stronger contrast", () => {
   it("takes the step that reads best on the worse background when no colour meets the goals on both", () => {
     const apart = { ...preset.light, bg: "#000000", surface: "#ffffff", text: "#888888", muted: "#888888", line: "#d0d0d0" };
     const out = strengthen(apart);
-    for (const key of ["text", "muted"]) {
+    for (const key of ["text", "muted"] as const) {
       expect(worst(out[key]!, apart), `${key} ${out[key]}`).toBe(Math.max(...steps(apart[key]!).map((c) => worst(c, apart))));
       expect(worst(out[key]!, apart), key).toBeGreaterThanOrEqual(worst(apart[key]!, apart));
     }

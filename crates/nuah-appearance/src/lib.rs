@@ -311,7 +311,7 @@ fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
     (items, groups)
 }
 
-/// The owner's setting `locked`: the parts of the look a person may not change. It is read on each call, so a change applies at once.
+/// The owner's setting `locked`: the parts of the look a person may not change. A change acts after a restart: the Core takes the settings in at start.
 struct Lock(Value);
 
 impl Lock {
@@ -323,14 +323,15 @@ impl Lock {
         self.0.as_array().is_some_and(|l| l.iter().any(|x| x == part))
     }
 
-    /// Is this stored or sent key locked? An option a product supplied goes with the group it is listed in.
+    /// Is this stored or sent key locked? An option a product supplied goes with the group it is listed in, and with the design
+    /// options when that group has no tick box.
     fn holds(&self, key: &str, supplied: &[Value]) -> bool {
         let key = plain(key);
         if FREE.contains(&key) {
             return false;
         }
         match supplied.iter().find(|i| i["key"] == key) {
-            Some(it) => it["group"].as_str().is_some_and(|g| self.names(g)),
+            Some(it) => self.names(it["group"].as_str().filter(|g| GROUPS.iter().any(|part| part.0 == *g)).unwrap_or("look")),
             // a signature flag no plugin lists has no group of the page: it is one of the design options
             None => tokens().iter().any(|t| t.key == key && self.names(if t.group == "signature" { "look" } else { t.group })),
         }
@@ -343,10 +344,13 @@ impl Lock {
         kept
     }
 
-    /// Says on each item of the list that it is locked.
+    /// Says on each item of the list that it is locked, or that no lock holds it.
     fn mark(&self, list: &mut Value, supplied: &[Value]) {
         for it in list["items"].as_array_mut().into_iter().flatten() {
-            if it["key"].as_str().is_some_and(|k| self.holds(k, supplied)) {
+            let Some(key) = it["key"].as_str().map(str::to_string) else { continue };
+            if FREE.contains(&key.as_str()) {
+                it["lockable"] = false.into();
+            } else if self.holds(&key, supplied) {
                 it["locked"] = true.into();
             }
         }
@@ -539,7 +543,7 @@ impl Plugin for Appearance {
             "description": "The customizer: a person's own changes to a theme preset, checked against the token schema (ADR 0028)",
             "requires": {"capabilities": ["emit"], "extension_points": ["appearance.items@^1"]},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"default_theme": {"type": "string", "title": "Theme for a new person", "x-tier": "owner", "x-apply": "live", "description": "The theme preset a person has until they choose one (its id without @nuah/theme-)"},
-                "locked": {"type": "array", "items": {"type": "string", "enum": part_ids, "x-choices": part_names}, "title": "Parts of the look only you choose", "x-tier": "owner", "x-apply": "live",
+                "locked": {"type": "array", "items": {"type": "string", "enum": part_ids, "x-choices": part_names}, "title": "Parts of the look only you choose", "x-tier": "owner", "x-apply": "restart",
                     "description": "Everyone gets the theme's values there; with theme, everyone gets the theme for a new person. Text size, movement, contrast and light or dark always stay a person's own"}}},
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "defines": {"extension_points": {"appearance.items": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},

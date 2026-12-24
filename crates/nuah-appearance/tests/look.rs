@@ -2,7 +2,7 @@
 //! A look copied from another product and pasted here: what it would change and what is left out.
 
 use nuah_adapters::*;
-use nuah_appearance::{theme_ids, themes, Appearance};
+use nuah_appearance::{theme_ids, themes, Appearance, Theme};
 use nuah_kernel::*;
 use nuah_prefs::Prefs;
 use serde_json::{json, Value};
@@ -51,10 +51,13 @@ fn start(db: Option<&std::path::Path>, locked: &[&str]) -> Core {
     for t in themes() {
         list.push(Arc::new(t));
     }
+    let other = themes().remove(0).3;
+    list.push(Arc::new(Theme("@acme/theme-neon".into(), "Neon".into(), String::new(), other)));
     let store = if db.is_some() { "@nuah/db-sqlite" } else { "@nuah/db-memory" };
     let mut enabled: Vec<String> =
         [store, "@nuah/auth-local", "@nuah/policy-allow-all", "@nuah/clock-system", "@nuah/ids-random", "@nuah/prefs", "@nuah/appearance", "@test/shop", "@test/pocket", "@test/slim", "@test/desk"].map(String::from).to_vec();
     enabled.extend(theme_ids());
+    enabled.push("@acme/theme-neon".into());
     let mut profile = Profile { name: "t".into(), enabled, ..Default::default() };
     for id in ["@nuah/prefs", "@nuah/appearance"] {
         profile.grants.insert(id.into(), vec!["emit".into()]);
@@ -99,6 +102,19 @@ fn out_of(list: &[(&str, &str)]) -> Value {
     list.iter().map(|(key, why)| json!({"key": key, "why": why})).collect()
 }
 
+/// Another publisher's theme is found by its whole id: cut down to its name, no Face could find it.
+#[test]
+fn a_theme_of_another_publisher_keeps_its_publisher() {
+    let theme = |id: &str| json!({"format": "look/2", "theme": id, "overrides": {}});
+    let core = plain();
+    assert_eq!(preview(&core, theme("@acme/theme-neon"), None)["theme"], "@acme/theme-neon");
+    // a short name, and another publisher's id, are not taken for a theme they only share a name with
+    for id in ["neon", "@nuah/theme-neon", "@other/theme-terminal"] {
+        let out = preview(&core, theme(id), None);
+        assert_eq!((out.get("theme"), &out["left_out"]), (None, &out_of(&[("theme", "no_such_theme")])), "{id}");
+    }
+}
+
 #[test]
 fn the_look_madar_copied_before_is_still_read() {
     let core = plain();
@@ -106,7 +122,7 @@ fn the_look_madar_copied_before_is_still_read() {
     assert_eq!(out, json!({"theme": "ventablack", "scheme": "dark", "settings": {}, "left_out": [],
         "overrides": {"light:accent": "#aabbcc", "r": 12},
         "changes": [{"key": "light:accent", "from": null, "to": "#aabbcc"}, {"key": "r", "from": null, "to": 12}]}));
-    let out = preview(&core, json!({"format": "look/2", "theme": "@other/theme-terminal", "overrides": {}}), None);
+    let out = preview(&core, json!({"format": "look/2", "theme": "@nuah/theme-terminal", "overrides": {}}), None);
     assert_eq!(out, json!({"theme": "terminal", "settings": {}, "left_out": [], "overrides": {}, "changes": []}));
 }
 

@@ -96,7 +96,7 @@
             },
             "title": "Parts of the look only you choose",
             "type": "array",
-            "x-apply": "live",
+            "x-apply": "restart",
             "x-tier": "owner"
           }
         },

@@ -431,7 +431,7 @@ fn a_locked_group_takes_the_themes_values_and_comes_back() {
             assert_eq!(entry(&core, input.clone(), "r")["locked"], true, "{input}");
             assert_eq!(entry(&core, input.clone(), "primary")["locked"], true, "{input}");
             assert!(entry(&core, input.clone(), "texture").get("locked").is_none(), "{input}");
-            assert!(entry(&core, input, "board_cards").get("locked").is_none(), "its group cannot be locked");
+            assert!(entry(&core, input, "board_cards").get("locked").is_none(), "its group has no tick box: it goes with the design options, which are not locked here");
         }
         call(&core, "appearance.reset", json!({}));
         call(&core, "appearance.reset", json!({"face": "pocket"}));
@@ -489,6 +489,17 @@ fn reading_choices_are_never_locked() {
     assert_eq!(call(&core, "appearance.reset", json!({}))["overrides"], json!({}), "and they are reset like before");
 }
 
+/// A product shows an owner only the boxes that hold something, so the list says what no box holds.
+#[test]
+fn the_list_says_which_options_no_lock_holds() {
+    let core = Owned::new("lockable");
+    let core = core.start(&[]);
+    for key in ["fs", "motion", "contrast"] {
+        assert_eq!(entry(&core, json!({}), key)["lockable"], false, "{key}");
+    }
+    assert!(entry(&core, json!({}), "r").get("lockable").is_none());
+}
+
 #[test]
 fn naming_them_is_refused() {
     let mut d = dist(&["@nuah/appearance"], true);
@@ -543,17 +554,24 @@ impl Plugin for ShapedOption {
 }
 
 #[test]
-fn a_signature_flag_no_plugin_lists_is_locked_with_the_look() {
+fn a_signature_flag_is_locked_with_the_look_listed_or_not() {
     let owned = Owned::new("locked-flag");
-    call(&owned.start(&[]), "appearance.save", json!({"overrides": {"sig.orbit": true}}));
+    // `sig.ids` is listed by the board, in a group that has no tick box; `sig.orbit` is listed by nobody
+    let chosen = json!({"sig.orbit": true, "sig.ids": true});
+    call(&owned.start(&[]), "appearance.save", json!({"overrides": chosen}));
     {
         let core = owned.start(&["look"]);
         assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({}));
+        assert_eq!(entry(&core, json!({}), "sig.ids")["locked"], true);
         refused(&core, json!({"overrides": {"sig.orbit": false}}));
-        // `sig.ids` is listed by the board, so it goes with the board's group, which cannot be locked
-        call(&core, "appearance.save", json!({"overrides": {"sig.ids": true}}));
+        refused(&core, json!({"overrides": {"sig.ids": false}}));
     }
-    assert_eq!(call(&owned.start(&[]), "appearance.get", json!({}))["overrides"], json!({"sig.orbit": true, "sig.ids": true}));
+    assert_eq!(call(&owned.start(&[]), "appearance.get", json!({}))["overrides"], chosen);
+}
+
+#[test]
+fn the_page_is_told_that_the_lock_acts_after_a_restart() {
+    assert_eq!(Appearance.manifest().settings_schema["properties"]["locked"]["x-apply"], "restart");
 }
 
 /// A product's option that takes the name of the light or dark choice.

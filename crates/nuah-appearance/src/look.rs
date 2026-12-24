@@ -32,9 +32,9 @@ fn read(text: &str) -> Result<Look> {
     Ok(Look { theme: part("theme"), scheme: part("scheme"), overrides, settings })
 }
 
-/// A theme's name without what is in front of `theme-`.
+/// The name a person's theme is kept by: the id, without `@nuah/theme-`. Another publisher's theme keeps its whole id.
 fn theme_name(id: &str) -> &str {
-    id.split_once("theme-").map_or(id, |(_, name)| name)
+    id.strip_prefix("@nuah/theme-").unwrap_or(id)
 }
 
 /// Would `prefs.set` take this value for the declared setting?
