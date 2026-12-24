@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "collections": {
+    "history.entries": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Names the items something happened to, as the event told it; it holds none of them",
+      "properties": {
+        "in": {"type": "string", "index": true, "description": "What the item belongs to, as kind:id; the item itself when it stands alone"},
+        "on": {"type": "string", "index": true, "description": "The item it happened to, as kind:id"},
+        "kind": {"type": "string"},
+        "actor": {"type": "string"},
+        "at": {"type": "integer", "index": true},
+        "data": {"type": "object", "description": "What the event said, as recorded"}
+      },
+      "required": ["in", "on", "kind", "actor", "at"]
+    }
+  }
+}

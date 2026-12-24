@@ -1900,6 +1900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-history"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "nuah-http"
 version = "0.26.0"
 source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
@@ -2582,6 +2592,7 @@ dependencies = [
  "nuah-fonts",
  "nuah-gifs",
  "nuah-gifs-giphy",
+ "nuah-history",
  "nuah-kernel",
  "nuah-link-analyzer",
  "nuah-mcp",

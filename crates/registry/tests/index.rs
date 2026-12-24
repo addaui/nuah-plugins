@@ -102,6 +102,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/brands", Platform),
         ("@nuah/actions", Feature),
         ("@nuah/comments", Feature),
+        ("@nuah/history", Feature),
         ("@nuah/schedule", Platform),
         ("@nuah/triggers", Platform),
         ("@nuah/features", Platform),

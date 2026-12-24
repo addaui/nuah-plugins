@@ -30,6 +30,7 @@ nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }
 nuah-brands = { path = "../nuah-brands" }
 nuah-actions = { path = "../nuah-actions" }
 nuah-comments = { path = "../nuah-comments" }
+nuah-history = { path = "../nuah-history" }
 nuah-schedule = { path = "../nuah-schedule" }
 nuah-triggers = { path = "../nuah-triggers" }
 nuah-features = { path = "../nuah-features" }

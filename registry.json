@@ -2028,6 +2028,33 @@
       "version": "0.2.0"
     },
     {
+      "crate": "nuah-history",
+      "defines": [
+        "history.event",
+        "history.item"
+      ],
+      "description": "What happened to any item, by whom and when. Whoever keeps the item says who may read it",
+      "fills": null,
+      "id": "@nuah/history",
+      "kind": "plugin",
+      "name": "History",
+      "operations": [
+        "history.import",
+        "history.list"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "history.item@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-link-analyzer",
       "defines": [],
       "description": "Says what a web address is (a picture, a video, a page, a file) and, for a page, its title, summary and picture; hands over a picture's bytes. Makes outbound web requests through the net Port.",
