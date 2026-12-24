@@ -429,3 +429,32 @@ describe("what an option changes", () => {
     expect(differs(bare, {}, {}, "light")).toEqual([]);
   });
 });
+
+describe("stronger contrast, on the borders that are drawn", () => {
+  const variants = presets.flatMap((p) => {
+    const base = p.theme as unknown as Preset;
+    const as = (name: string, tokens: Record<string, unknown>) => [`${p.id} ${name}`, { ...base, tokens: { ...base.tokens, ...tokens } } as Preset] as const;
+    return [as("as it is", {}), as("glass", { material: "glass" }), as("soft", { bcol: "soft" })];
+  });
+
+  it("draws --line and --bc opaque, reaching 45 or in black or white", () => {
+    for (const [name, p] of variants) for (const scheme of ["light", "dark"]) {
+      const T = resolve(p, { contrast: "strong" }, scheme, false), t = tokens(T, p);
+      for (const k of ["--line", "--bc"]) {
+        const c = t[k]!, where = `${name} ${scheme} ${k} ${c}`;
+        expect(c, where).toMatch(/^#[0-9a-f]{6}$/i);
+        expect((apca(c, T.pal.bg) >= 45 && apca(c, T.pal.surface) >= 45) || c === "#000000" || c === "#ffffff", where).toBe(true);
+      }
+    }
+  });
+
+  it("leaves a normal look's borders as they were: faint lines, soft and glass edges", () => {
+    for (const contrast of [undefined, "normal"]) {
+      const at = (more: Record<string, unknown>) => { const p = { ...preset, tokens: { ...preset.tokens, ...more } } as Preset; return tokens(resolve(p, { contrast }, "light", false), p); };
+      expect(at({})["--line"]).toBe("rgba(208,208,208,0.6)");
+      expect(at({})["--bc"]).toBe("#d0d0d0");
+      expect(at({ bcol: "soft" })["--bc"]).toBe("rgba(18,32,29,0.12)");
+      expect(at({ material: "glass" })["--bc"]).toBe("rgba(255,255,255,.7)");
+    }
+  });
+});

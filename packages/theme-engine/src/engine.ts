@@ -168,15 +168,17 @@ export function tokens(T: Resolved, preset: Preset): Record<string, string> {
   const ff = (n: string) => (T.rtl && n !== "ui" ? ARABIC + "," : "") + FONTS[n];
   const ln = rgba(pal.text, dark ? .1 : .08), tex = g("texture");
   const hard = mat === "brutal" || P.bcol === "text";
+  // stronger contrast is for people who cannot see a faint line: every drawn border is then the solid colour
+  const strong = g("contrast") === "strong";
   const v = {
     "--bg": pal.bg, "--surface": pal.surface, "--text": pal.text, "--muted": pal.muted, "--accent": pal.accent, "--danger": pal.danger, "--on-accent": T.on(pal.accent),
     "--primary": pal.primary, "--on-primary": T.on(pal.primary), "--warn": dark ? pal.warn : mix(pal.warn, "#000000", .15), "--ok": pal.ok, "--warn-bg": `color-mix(in srgb, ${pal.warn} 18%, ${pal.surface})`,
-    "--line-strong": hard ? pal.text : pal.line, "--line": hard ? pal.text : rgba(pal.line, .6), "--raised": sig.r_tier ? mix(pal.surface, pal.text, .1) : pal.surface, "--col-bg": glass ? rgba(pal.sunk, Math.max(.25, a - .25)) : pal.sunk,
+    "--line-strong": hard ? pal.text : pal.line, "--line": hard ? pal.text : strong ? pal.line : rgba(pal.line, .6), "--raised": sig.r_tier ? mix(pal.surface, pal.text, .1) : pal.surface, "--col-bg": glass ? rgba(pal.sunk, Math.max(.25, a - .25)) : pal.sunk,
     "--glass": al(pal.surface), "--glass-side": al(pal.side),
     // frosted glass is the surface at this much, over a blurred and more saturated picture, a grain, and a light along its edge (Fluent's acrylic, Apple's materials)
     "--glass-fill": (lit ? settings.alpha : glass || T.edited("alpha") ? g("alpha") : 100) + "%", "--glass-edge": dark ? "rgba(255,255,255,.16)" : "rgba(255,255,255,.95)", "--glass-noise": g("grain") === false ? "none" : GRAIN, "--p-high": pal.warn, "--p-urgent": pal.danger,
     "--r-lg": R.r + "px", "--r-md": R.card + "px", "--r-sm": Math.min(R.btn, 12) + "px", "--r-btn": R.btn + "px", "--r-chip": R.chip + "px",
-    "--bw": g("bw") + "px", "--bstyle": mat === "terminal" ? "dashed" : "solid", "--bc": glass ? (dark ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.7)") : (mat === "brutal" || P.bcol === "text" ? pal.text : bcol),
+    "--bw": g("bw") + "px", "--bstyle": mat === "terminal" ? "dashed" : "solid", "--bc": strong ? (hard ? pal.text : pal.line) : glass ? (dark ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.7)") : (hard ? pal.text : bcol),
     "--sh": dark ? "0,0,0" : pal.sh, "--sunk": pal.sunk, "--shadow-1": sh.e2, "--shadow-card": sh.e1, "--shadow-2": sh.e3,
     // a floating surface (a menu, a popover, the Format bar before it sticks) always lifts off what is under it, whatever the
     // material: a background one step off the page's, and a medium shadow (as shadcn's popover: bg-popover, border, shadow-md)
