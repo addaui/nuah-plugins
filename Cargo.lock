@@ -1653,6 +1653,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-activity"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-comments",
+ "nuah-history",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-adapters"
 version = "0.26.0"
 source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
@@ -2571,6 +2582,7 @@ name = "registry"
 version = "0.23.0"
 dependencies = [
  "nuah-actions",
+ "nuah-activity",
  "nuah-adapters",
  "nuah-appearance",
  "nuah-avatar-orb",

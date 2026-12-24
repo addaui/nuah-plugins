@@ -145,7 +145,7 @@ impl Plugin for Comments {
                 "description": "What the person asking may do with the comments on an item. A plugin answers for the items it keeps, and null for any other and for one this person may not see. `can` holds `write` for who may comment and `manage` for who may remove anyone's; without either they may read. `audience` hears of every comment, and `about` is told with it",
                 "input": {"type": "object", "required": ["on"], "properties": {"on": on}},
                 "output": {"type": ["object", "null"], "required": ["audience"], "properties": {"audience": {"type": "object"}, "can": {"type": "array", "items": {"type": "string", "enum": ["write", "manage"]}}, "about": {"type": "object"}}}}}},
-            "provides": [{"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "comments.added", "kind": "comments.added", "title": "A comment is added", "icon": "comment",
+            "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "comments.added", "kind": "comments.added", "title": "A comment is added", "icon": "comment",
                 "fields": [{"name": "comment", "title": "Comment", "path": "text"}, {"name": "by", "title": "Written by", "path": "comment.author_display"}]}]}}],
             "permissions": {
                 "comments.read": {"description": "Read the comments on what you can see", "default": ["admin", "member"]},
@@ -256,6 +256,23 @@ impl Plugin for Comments {
                 v["can_remove"] = json!(it.may("write") && (it.may("manage") || text(&d.body, "author") == me));
                 v
             }).collect::<Vec<_>>()}))
+        });
+        // The comments on an item, for a feed about it: the answers to one are told by how many there are.
+        b.provide("activity.source", |tx, i| {
+            let mut ask = json!({"on": i["on"], "roots": true, "newest": true, "limit": i["limit"]});
+            for k in ["before", "tie"] {
+                if !i[k].is_null() {
+                    ask[k] = i[k].clone();
+                }
+            }
+            let shut = |e: &Error| matches!(e.category, Category::NotFound | Category::Denied);
+            let got = match tx.call("comments.list", ask) {
+                Err(e) if shut(&e) => return Ok(Value::Null),
+                got => got?,
+            };
+            let about = item(tx, &i["on"])?.about;
+            Ok(json!({"items": got["comments"].as_array().into_iter().flatten().map(|c| json!({"at": c["at"], "source": "comments", "kind": c["kind"], "id": c["id"], "actor": c["author"], "actor_display": c["author_display"],
+                "on": c["on"], "place": c["place"], "about": about, "body": c["body"], "reply_count": c["reply_count"], "participants": c["participants"]})).collect::<Vec<_>>()}))
         });
         b.op("comments.counts", |tx, i| {
             item(tx, &i["on"])?;

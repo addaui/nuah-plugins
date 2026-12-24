@@ -33,6 +33,31 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-activity",
+      "defines": [
+        "activity.source"
+      ],
+      "description": "One feed about any item: comments on it, its history, and what other plugins tell, newest first",
+      "fills": null,
+      "id": "@nuah/activity",
+      "kind": "plugin",
+      "name": "Activity",
+      "operations": [
+        "activity.feed"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "activity.source@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-appearance",
       "defines": [
         "appearance.items"
@@ -692,6 +717,11 @@
         "comments.remove"
       ],
       "provides": [
+        {
+          "extension_point": "activity.source",
+          "optional": true,
+          "priority": 0
+        },
         {
           "data": {
             "events": [
@@ -2042,7 +2072,13 @@
         "history.import",
         "history.list"
       ],
-      "provides": [],
+      "provides": [
+        {
+          "extension_point": "activity.source",
+          "optional": true,
+          "priority": 0
+        }
+      ],
       "requires": {
         "capabilities": [],
         "extension_points": [

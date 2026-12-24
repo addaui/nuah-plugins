@@ -56,12 +56,13 @@ impl Plugin for History {
             "requires": {"extension_points": ["history.item@^1"]},
             "defines": {"extension_points": {
                 "history.event": {"policy": "many", "version": "1.0.0",
-                    "description": "Events worth remembering. For each `kind`: `on`, where the event names the item it happened to (a `path` into what it says, and the item's `type` unless the event tells it), and `in`, the same for the whole the item belongs to. An event that names neither is not kept. With `merge`, what one person does to one item within so many minutes is one entry; with `forget`, the event ends the item, and its history with everything in it goes. An event marked `cascade` is part of another one and is not kept",
+                    "description": "Events worth remembering. For each `kind`: `on`, where the event names the item it happened to (a `path` into what it says, and the item's `type` unless the event tells it), and `in`, the same for the whole the item belongs to. An event that names neither is not kept. With `merge`, what one person does to one item within so many minutes is one entry; with `forget`, the event ends the item, and its history with everything in it goes. With `elsewhere`, another plugin tells it in a feed of the item (a comment), so the history leaves it out there. An event marked `cascade` is part of another one and is not kept",
                     "input": {"type": "object"}, "data": {"type": "object", "required": ["events"], "properties": {"events": {"type": "array", "items": {"type": "object", "required": ["kind", "on"], "additionalProperties": false, "properties": {
-                        "kind": {"type": "string"}, "on": place, "in": place, "merge": {"type": "integer", "minimum": 1, "maximum": 1440}, "forget": {"type": "boolean"}}}}}}},
+                        "kind": {"type": "string"}, "on": place, "in": place, "merge": {"type": "integer", "minimum": 1, "maximum": 1440}, "forget": {"type": "boolean"}, "elsewhere": {"type": "boolean"}}}}}}},
                 "history.item": {"policy": "first", "version": "1.0.0",
                     "description": "Whether the person asking may read the history of an item and of everything in it. A plugin answers `{}` for an item it keeps when they may, and null for any other and when they may not",
                     "input": {"type": "object", "required": ["on"], "properties": {"on": item}}, "output": {"type": ["object", "null"]}}}},
+            "provides": [{"extension_point": "activity.source", "optional": true}],
             "permissions": {
                 "history.read": {"description": "Read the history of what you look after", "default": ["admin", "member"]},
                 "history.import": {"description": "Bring in history written elsewhere: whoever holds this can say anyone did anything", "default": []}},
@@ -69,7 +70,7 @@ impl Plugin for History {
             "listeners": [{"id": "history.record", "on": ["*"], "handler": "history.record", "optional": true}],
             "operations": {
                 "history.list": {"kind": "query", "permission": "history.read", "description": "What happened to an item and to everything in it, newest first; with `on`, only what happened to that one of them. Go on with `next` as `before`, or pass over the newest `skip`",
-                    "input": {"type": "object", "required": ["in"], "additionalProperties": false, "properties": {"in": item, "on": item, "without": {"type": "array", "maxItems": 20, "items": {"type": "string"}, "description": "Kinds to leave out; `name.*` for all that begin so"},
+                    "input": {"type": "object", "required": ["in"], "additionalProperties": false, "properties": {"in": item, "on": item, "without": {"type": "array", "maxItems": 200, "items": {"type": "string"}, "description": "Kinds to leave out; `name.*` for all that begin so"},
                         "before": {"type": ["integer", "string"], "maxLength": 300, "description": "A time, or `next` of the page before"}, "skip": {"type": "integer", "minimum": 0}, "limit": {"type": "integer", "minimum": 1, "maximum": 1000}}},
                     "output": {"type": "object", "required": ["entries"], "properties": {"entries": {"type": "array", "items": entry}, "next": {"type": ["string", "null"]}}}},
                 "history.import": {"kind": "command", "permission": "history.import", "description": "Bring in entries written elsewhere as they are. One that is already here is left alone, so it is safe to repeat",
@@ -121,6 +122,29 @@ impl Plugin for History {
                 let b = &d.body;
                 json!({"id": d.id, "in": item_of(text(b, "in")), "on": item_of(text(b, "on")), "kind": b["kind"], "actor": b["actor"], "at": b["at"], "data": if b["data"].is_object() { b["data"].clone() } else { json!({}) }})
             }).collect::<Vec<_>>()}))
+        });
+        // What happened to an item, for a feed about it. It is read through the whole it belongs to: the one the caller names, or where it was last.
+        b.provide("activity.source", |tx, i| {
+            let on = key(&i["on"])?;
+            let whole = if i["in"].is_object() { Some(i["in"].clone()) } else { tx.query(ENTRIES, &Query::new().eq("on", on.as_str()).desc("at").limit(1))?.items.first().map(|d| item_of(text(&d.body, "in"))) };
+            let Some(whole) = whole else { return Ok(Value::Null) };
+            let mut without = vec![];
+            for p in tx.provided(EVENTS)? {
+                without.extend(p["data"]["events"].as_array().into_iter().flatten().filter(|e| e["elsewhere"] == true).map(|e| e["kind"].clone()));
+            }
+            let mut ask = json!({"in": whole, "on": i["on"], "without": without, "limit": i["limit"]});
+            if let Some(at) = i["before"].as_i64() {
+                ask["before"] = i["tie"].as_str().map_or(json!(at), |id| json!(format!("{at}:{id}")));
+            }
+            match tx.call("history.list", ask) {
+                Ok(got) => Ok(json!({"items": got["entries"].as_array().into_iter().flatten().map(|e| {
+                    let mut e = e.clone();
+                    e["source"] = json!("history");
+                    e
+                }).collect::<Vec<_>>()})),
+                Err(e) if matches!(e.category, Category::NotFound | Category::Denied) => Ok(Value::Null),
+                Err(e) => Err(e),
+            }
         });
         b.op("history.import", |tx, i| {
             let mut n = 0;

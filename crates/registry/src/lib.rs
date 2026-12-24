@@ -36,6 +36,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-triggers", Arc::new(nuah_triggers::Triggers)),
         ("nuah-comments", Arc::new(nuah_comments::Comments)),
         ("nuah-history", Arc::new(nuah_history::History)),
+        ("nuah-activity", Arc::new(nuah_activity::Activity)),
         ("nuah-features", Arc::new(nuah_features::Features)),
         ("nuah-mcp", Arc::new(nuah_mcp::Mcp)),
         ("nuah-previews", Arc::new(nuah_previews::Previews::default())),
