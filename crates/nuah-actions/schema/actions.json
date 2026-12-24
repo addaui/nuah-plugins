@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "collections": {
+    "actions.log": {
+      "type": "object",
+      "per_subject": true,
+      "required": ["action", "status", "at"],
+      "properties": {
+        "action": {"type": "string", "maxLength": 120},
+        "title": {"type": "string", "maxLength": 200},
+        "key": {"type": "string", "maxLength": 200, "index": true},
+        "from": {"type": "string", "maxLength": 60, "index": true},
+        "from_id": {"type": "string", "maxLength": 100, "index": true},
+        "from_name": {"type": "string", "maxLength": 200},
+        "status": {"type": "string", "enum": ["running", "done", "failed", "skipped"]},
+        "why": {"type": "string", "maxLength": 300},
+        "at": {"type": "integer", "index": true},
+        "finished": {"type": "integer"}
+      }
+    }
+  }
+}
