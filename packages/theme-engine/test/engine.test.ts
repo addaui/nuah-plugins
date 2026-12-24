@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { apca, apply, backdropColours, brights, FIELDS, lum, mix, own, paintField, quiet, readable, resolve, tokens, type Preset } from "../src";
+import { apca, apply, attributes, backdropColours, brights, differs, FIELDS, lum, mix, own, paintField, quiet, readable, resolve, strengthen, tokens, type Preset } from "../src";
+import presets from "../../../crates/nuah-appearance/presets.json";
 
 const pal = (bg: string, text: string) => ({ bg, surface: "#ffffff", side: "#f4f4f4", sunk: "#eeeeee", text, muted: "#666666", line: "#d0d0d0", accent: "#0b7a70", primary: "#111111", warn: "#d9a232", ok: "#3fa56b", danger: "#c23b28", sh: "20,40,36" });
 const preset: Preset = {
@@ -331,4 +332,100 @@ it("keeps blur and opacity stable when changing glass styles on a flat theme", (
     const custom = tokens(resolve(preset, { glass, alpha: 43, blur: 0 }, "dark", false), preset);
     expect([custom["--glass-2-blur"], custom["--glass-fill"]]).toEqual(["0px", "43%"]);
   }
+});
+
+describe("stronger contrast", () => {
+  const goals = { text: 90, muted: 75, line: 45 };
+  const looks = presets.map((p) => [p.id, p.theme as unknown as Preset] as const);
+  const reaches = (pal: ReturnType<typeof resolve>["pal"], where: string) => {
+    for (const [key, goal] of Object.entries(goals)) {
+      const c = pal[key]!, both = Math.abs(apca(c, pal.bg)) >= goal && Math.abs(apca(c, pal.surface)) >= goal;
+      expect(both || c === "#000000" || c === "#ffffff", `${where} ${key} ${c}`).toBe(true);
+    }
+  };
+
+  it("strong contrast reaches its goals or black or white", () => {
+    expect(looks.length).toBeGreaterThan(5);
+    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) reaches(resolve(p, { contrast: "strong" }, scheme, false).pal, `${id} ${scheme}`);
+    const named = { ...preset, tokens: { ...preset.tokens, contrast: "strong" } };
+    reaches(resolve(named, {}, "light", false).pal, "a theme may name it");
+  });
+
+  it("it works after a person's own pale text colour", () => {
+    const own = { "light:text": "#dddddd", "light:muted": "#eeeeee", "light:line": "#fafafa" };
+    const T = resolve(preset, { ...own, contrast: "strong" }, "light", false);
+    reaches(T.pal, "pale");
+    expect(T.pal.text).not.toBe("#dddddd");
+    expect(tokens(T, preset)["--text"]).toBe(T.pal.text);
+    expect(tokens(T, preset)["--muted"]).toBe(T.pal.muted);
+  });
+
+  it("normal changes nothing", () => {
+    for (const [id, p] of looks) for (const scheme of ["light", "dark"]) {
+      expect(resolve(p, { contrast: "normal" }, scheme, false).pal, `${id} ${scheme}`).toEqual(resolve(p, {}, scheme, false).pal);
+    }
+    expect(resolve(preset, { contrast: "normal", "light:text": "#dddddd" }, "light", false).pal.text).toBe("#dddddd");
+  });
+
+  it("moves each colour no further than it must, and leaves its input and passing colours alone", () => {
+    const pal = { ...preset.light, bg: "#ffffff", surface: "#ffffff", text: "#000000", muted: "#777777", line: "#eeeeee" };
+    const before = { ...pal }, out = strengthen(pal);
+    expect(pal).toEqual(before);
+    expect(out).toEqual({ ...pal, muted: out.muted, line: out.line });
+    for (const [key, goal] of [["muted", 75], ["line", 45]] as const) {
+      const steps = Array.from({ length: 21 }, (_, i) => mix(pal[key]!, "#000000", i / 20));
+      expect(out[key], key).toBe(steps.find((c) => apca(c, "#ffffff") >= goal));
+    }
+  });
+
+  it("ends in the colour that reaches more on the surface when the two backgrounds cannot both be served", () => {
+    const out = strengthen({ ...preset.light, bg: "#000000", surface: "#ffffff" });
+    expect([out.text, out.muted]).toEqual(["#000000", "#000000"]);
+    // a line asks little enough that a grey still serves both
+    for (const bg of ["#000000", "#ffffff"]) expect(apca(out.line, bg), bg).toBeGreaterThanOrEqual(45);
+  });
+
+  it("does not fail on colour texts it cannot read", () => {
+    const odd = { "light:text": "red", "light:muted": "#fff", "light:surface": "rgb(1,2,3)", "light:line": "#12345678" };
+    expect(() => tokens(resolve(preset, { ...odd, contrast: "strong" }, "light", false), preset)).not.toThrow();
+  });
+});
+
+describe("what an option changes", () => {
+  it("differs names --fs for text size", () => {
+    expect(differs(preset, {}, { fs: 18 }, "light")).toEqual(["--fs"]);
+  });
+
+  it("differs is empty for equal looks", () => {
+    expect(differs(preset, {}, {}, "dark")).toEqual([]);
+    expect(differs(preset, { fs: 15, contrast: "normal", "sig.r_tier": false }, {}, "light")).toEqual([]);
+  });
+
+  it("differs names data attributes and sig classes, in the scheme asked for", () => {
+    expect(differs(preset, {}, { rim: "slow", bubble: "edge" }, "dark")).toEqual(["data-rim", "data-bubble"]);
+    expect(differs(preset, {}, { "sig.orbit": true }, "dark")).toEqual(["sig-orbit"]);
+    expect(differs(preset, {}, { "dark:accent": "#ff0000" }, "light")).toEqual([]);
+    expect(differs(preset, {}, { "dark:accent": "#ff0000" }, "dark")).toContain("--accent");
+  });
+
+  it("apply sets exactly what attributes says, and takes away what it no longer says", () => {
+    window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    const root = document.documentElement;
+    const loud = { "sig.orbit": true, "sig.ids": true, grain: false, panel: 50, panel_dots: 5, bubble: "edge" };
+    for (const ov of [loud, {}]) {
+      const said = attributes(apply(preset, ov, "dark", false));
+      for (const [name, value] of Object.entries(said)) {
+        if (name.startsWith("sig-")) expect(root.classList.contains(name), name).toBe(value !== null);
+        else expect(root.getAttribute(name), name).toBe(value);
+      }
+      const set = [...root.getAttributeNames().filter((n) => n.startsWith("data-") && n !== "data-backdrop"), ...root.classList];
+      expect(set.filter((n) => said[n] == null)).toEqual([]);
+    }
+  });
+
+  it("takes a theme that leaves the signature flags out", () => {
+    const { sig: _, ...bare } = preset;
+    expect(resolve(bare, { "sig.orbit": true }, "light", false).sig).toEqual({ orbit: true });
+    expect(differs(bare, {}, {}, "light")).toEqual([]);
+  });
 });

@@ -12,7 +12,7 @@ export type TokenValue = any;
 export interface Preset {
   schema: "theme/1";
   tokens: Record<string, TokenValue>;
-  sig: Record<string, boolean>;
+  sig?: Record<string, boolean>;
   light: Palette;
   dark: Palette;
 }
@@ -76,6 +76,18 @@ export const SIG = ["orbit", "glyph", "ids", "crop", "ruler", "keys", "prompt", 
 /** The scheme in use: the person's choice, or the device's. */
 const scheme = (pref: string | undefined): Scheme => (pref === "light" || pref === "dark" ? pref : (typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
 
+/** The contrast (APCA) stronger contrast asks of each colour, against the page and against a surface. */
+const STRONG: Record<string, number> = { text: 90, muted: 75, line: 45 };
+/** Text, quiet text and lines moved toward black or white, whichever reaches more on a surface, only as far as their goals need. */
+export function strengthen(pal: Palette): Palette {
+  const out = { ...pal }, end = apca("#000000", pal.surface) > apca("#ffffff", pal.surface) ? "#000000" : "#ffffff";
+  for (const [key, goal] of Object.entries(STRONG)) {
+    const passes = (c: string) => apca(c, pal.bg) >= goal && apca(c, pal.surface) >= goal;
+    for (let step = 1; step <= 20 && !passes(out[key]); step++) out[key] = mix(pal[key], end, step / 20);
+  }
+  return out;
+}
+
 /** preset + overrides -> every token the stylesheet reads, as plain values. */
 export function resolve(preset: Preset, ov: Overrides | undefined, schemePref: string | undefined, rtl: boolean): Resolved {
   ov = ov || {};
@@ -93,7 +105,8 @@ export function resolve(preset: Preset, ov: Overrides | undefined, schemePref: s
   const density = P.d * (ov.dpct !== undefined ? ov.dpct / 100 : 1), r = g("r"), pill = (v: number) => (v >= 40 ? 999 : v);
   const btn = pill(g("rbtn")), rcard = g("rcard") === "auto" ? (r <= 2 ? r : Math.max(2, Math.round(r - 10 * density))) : g("rcard");
   const chip = g("rchip") === "auto" ? (btn >= 999 ? 999 : Math.max(0, Math.round(btn * .7))) : pill(g("rchip"));
-  return { sc, dark, pal, sig, g, edited: key => ov[key] !== undefined, density, R: { r, card: rcard, btn, chip }, on, rtl: !!rtl };
+  // after every other choice, so a colour the person or a lock chose is repaired too
+  return { sc, dark, pal: g("contrast") === "strong" ? strengthen(pal) : pal, sig, g, edited: key => ov[key] !== undefined, density, R: { r, card: rcard, btn, chip }, on, rtl: !!rtl };
 }
 
 export function shadows(mat: string, k: number, dark: boolean, pal: Palette) {
@@ -184,6 +197,32 @@ export function tokens(T: Resolved, preset: Preset): Record<string, string> {
   return v;
 }
 
+/** What a resolved theme says on <html> beside the variables: `data-*` attributes and `sig-*` classes by name, null for one that is not there. */
+export function attributes(T: Resolved): Record<string, string | null> {
+  const look = { bright: "arcade", glass: "quiet", motion: "off", rim: "off", icons: "line", headface: "clean" };
+  const bubble = T.g("bubble");
+  const v: Record<string, string | null> = { "data-scheme": T.dark ? "dark" : "light", "data-material": String(T.g("material")), "data-layout": String(T.g("layout") || "panels") };
+  for (const k in look) v["data-" + k] = String(T.g(k) || look[k as keyof typeof look]);
+  // grain on glass is on unless a theme or the person says it is off (ADR 0211)
+  v["data-grain"] = T.g("grain") === false ? "off" : null;
+  // the panel and the person's bubble are said only when a theme (or the person) names them, so an older theme looks as it always did
+  v["data-panel"] = percent(T, "panel") > 0 ? "on" : null;
+  v["data-panel-dots"] = percent(T, "panel_dots") > 0 ? "on" : null;
+  v["data-bubble"] = typeof bubble === "string" && BUBBLES.includes(bubble) ? bubble : null;
+  // less movement when the device asks for it; the border sweep is a light, not travel, so the person's own choice for it stays
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) v["data-motion"] = "off";
+  v["data-texture"] = String(T.g("texture") || "none");
+  for (const k of SIG) v["sig-" + k] = T.sig[k] ? "on" : null;
+  return v;
+}
+
+/** The names of the CSS variables, `data-*` attributes and `sig-*` classes that two people's choices would set differently on the same preset. */
+export function differs(preset: Preset, a: Overrides, b: Overrides, sc: Scheme): string[] {
+  const said = (ov: Overrides): Record<string, string | null> => { const T = resolve(preset, ov, sc, false); return { ...tokens(T, preset), ...attributes(T) }; };
+  const x = said(a), y = said(b);
+  return Object.keys({ ...x, ...y }).filter((k) => (x[k] ?? null) !== (y[k] ?? null));
+}
+
 /** What the engine draws behind the page stays behind it, whatever stylesheet the product has: fixed to the window, under the content, never in the way of the pointer.
  *  Set through the CSSOM (the policy forbids style attributes, not this). A product that forgot the rule used to get the orbit rings in the page's own flow. */
 export function behind(el: HTMLElement | SVGElement): void {
@@ -215,28 +254,19 @@ export function backdrop(T: Resolved, _preset: Preset): void {
 import { startBackdrop, speedOf, isField, type Running } from "./backdrop-canvas";
 import { clearMedia, showMedia } from "./media-backdrop";
 const root = document.documentElement;
-let applied: string[] = [];
 /** The five colours the backdrops and the markers share: the look's bright set, or the theme's own palette when it names none. */
 export const backdropColours = (T: Resolved): string[] => (T.g("bright") ? brights(T.g("bright"), T.dark) : own(T.pal));
 
 export function apply(preset: Preset, ov: Overrides | undefined, schemePref: string | undefined, rtl: boolean): Resolved {
   const T = resolve(preset, ov, schemePref, rtl), v = tokens(T, preset);
   for (const k in v) root.style.setProperty(k, v[k]);
-  root.dataset.scheme = T.dark ? "dark" : "light"; root.dataset.material = T.g("material"); root.dataset.layout = T.g("layout") || "panels"; root.style.colorScheme = T.dark ? "dark" : "light";
-  for (const k of applied) root.classList.remove(k);
-  applied = SIG.filter((k) => T.sig[k]).map((k) => "sig-" + k); for (const k of applied) root.classList.add(k);
+  root.style.colorScheme = T.dark ? "dark" : "light";
+  for (const [name, value] of Object.entries(attributes(T))) {
+    if (name.startsWith("sig-")) root.classList.toggle(name, value !== null);
+    else if (value === null) root.removeAttribute(name);
+    else root.setAttribute(name, value);
+  }
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (!meta) { meta = document.createElement("meta"); meta.name = "theme-color"; document.head.append(meta); } meta.content = T.pal.bg;
-  const look = { bright: "arcade", glass: "quiet", motion: "off", rim: "off", icons: "line", headface: "clean" };
-  for (const k in look) root.dataset[k] = T.g(k) || look[k as keyof typeof look];
-  // grain on glass is on unless a theme or the person says it is off (ADR 0211)
-  if (T.g("grain") === false) root.dataset.grain = "off"; else delete root.dataset.grain;
-  // the panel and the person's bubble are said only when a theme (or the person) names them, so an older theme looks as it always did
-  if (percent(T, "panel") > 0) root.dataset.panel = "on"; else delete root.dataset.panel;
-  if (percent(T, "panel_dots") > 0) root.dataset.panelDots = "on"; else delete root.dataset.panelDots;
-  const bubble = T.g("bubble"); if (typeof bubble === "string" && BUBBLES.includes(bubble)) root.dataset.bubble = bubble; else delete root.dataset.bubble;
-  // less movement when the device asks for it; the border sweep is a light, not travel, so the person's own choice for it stays
-  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) root.dataset.motion = "off";
-  root.dataset.texture = T.g("texture") || "none";
   backdrop(T, preset);
   field(T);
   media(T);
