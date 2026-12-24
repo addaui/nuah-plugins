@@ -22,6 +22,11 @@ const DEFAULT_FILE_MB: u64 = 50;
 const DEFAULT_TOTAL_MB: u64 = 1024;
 /// An upload nobody finished is removed after this long.
 const STALE_MS: i64 = 24 * 60 * 60 * 1000;
+/// A file as a search or a reference names it.
+const KIND: &str = "files.file";
+/// How many files from before a person's are told of when they keep or delete one, and when they ask for it.
+const ALONG: usize = 50;
+const AT_ONCE: usize = 200;
 
 fn refuse(code: &str, message: &str) -> Error {
     Error::reason(Category::Invalid, code, message)
@@ -184,7 +189,42 @@ fn finish(tx: &mut Tx, doc: &Doc) -> Result<Doc> {
     let mut usage = Usage::read(tx)?;
     usage.count(text(&body, "kind"), 1);
     usage.write(tx)?;
-    tx.put(FILES, &doc.id, body, Expect::Rev(doc.rev))
+    let done = tx.put(FILES, &doc.id, body, Expect::Rev(doc.rev))?;
+    announce(tx, ALONG)?;
+    Ok(done)
+}
+
+/// Tells the owner's Audience about a file, in the words of the index of entities: its name and type, never what is in it. False when this
+/// plugin was not granted `emit`: files are kept all the same, and nothing finds them by name.
+fn tell(tx: &mut Tx, event: &str, id: &str, entity: Value) -> bool {
+    let me = Audience::subject(&tx.who().subject);
+    match tx.emit(event, me, json!({"file": id, "entity": entity})) {
+        Ok(()) => true,
+        Err(e) => {
+            tx.log(Level::Debug, "files.not_told", json!({"error": e.message}));
+            false
+        }
+    }
+}
+
+fn untold() -> Query {
+    Query::new().eq("state", "ready").eq("announced", Value::Null)
+}
+
+/// Tells of the caller's files that nobody was told of yet: a new one, and those kept before anybody was told.
+fn announce(tx: &mut Tx, most: usize) -> Result<usize> {
+    let mut told = 0;
+    for d in tx.query(FILES, &untold().desc("created_at").limit(most))?.items {
+        let entity = json!({"kind": KIND, "id": d.id, "title": d.body["name"], "context": {"type": d.body["type"]}});
+        if !tell(tx, "files.announced", &d.id, entity) {
+            break;
+        }
+        let mut body = d.body.clone();
+        body["announced"] = json!(true);
+        tx.put(FILES, &d.id, body, Expect::Rev(d.rev))?;
+        told += 1;
+    }
+    Ok(told)
 }
 
 fn remove(tx: &mut Tx, doc: &Doc) -> Result<()> {
@@ -198,17 +238,21 @@ fn remove(tx: &mut Tx, doc: &Doc) -> Result<()> {
     }
     usage.write(tx)?;
     tx.delete(FILES, &doc.id)?;
+    if doc.body["announced"] == true {
+        tell(tx, "files.removed", &doc.id, json!({"kind": KIND, "id": doc.id, "removed": true}));
+    }
     Ok(())
 }
 
 impl Files {
     fn schema() -> Value {
-        json!({"version": 2, "collections": {
+        json!({"version": 3, "collections": {
             "files.files": {"type": "object", "per_subject": true, "required": ["name", "type", "kind", "size", "pieces", "state", "created_at"], "properties": {
                 "name": {"type": "string"}, "declared": {"type": "string"}, "type": {"type": "string"}, "kind": {"type": "string", "index": true},
                 "size": {"type": "integer", "minimum": 0}, "pieces": {"type": "integer", "minimum": 0}, "last": {"type": "integer"},
                 "state": {"type": "string", "index": true}, "space": {"type": "string", "index": true}, "source": {"type": "string", "index": true},
-                "origin": {"type": "string", "index": true}, "created_at": {"type": "integer", "index": true}}},
+                "origin": {"type": "string", "index": true}, "created_at": {"type": "integer", "index": true},
+                "announced": {"type": "boolean", "index": true, "description": "The index of entities was told of it"}}},
             "files.usage": {"type": "object", "per_subject": true, "properties": {"bytes": {"type": "integer", "minimum": 0}, "kinds": {"type": "object"}}},
             "files.limits": {"type": "object", "required": ["subject", "updated"], "properties": {"subject": {"type": "string", "index": true},
                 "mb": {"type": ["integer", "null"], "minimum": 1}, "updated": {"type": "integer"}}}
@@ -228,9 +272,12 @@ impl Plugin for Files {
         put["data"] = json!({"type": "string", "maxLength": 5600000});
         let limits = json!({"files.too_big": "That file is larger than allowed", "files.full": "Your files take up all the room you have"});
         serde_json::from_value(json!({
-            "id": "@nuah/files", "version": "0.2.0", "name": "Files", "namespaces": ["files"],
+            "id": "@nuah/files", "version": "0.3.0", "name": "Files", "namespaces": ["files"],
             "description": "Each person's own files of any type, in pieces kept by whichever plugin provides files.store",
-            "requires": {"extension_points": ["files.store@^1"]},
+            // `emit` only so that a search finds them
+            "requires": {"extension_points": ["files.store@^1"], "capabilities": ["emit"], "optional": ["emit"]},
+            "events": {"files.announced": {}, "files.removed": {}},
+            "provides": [{"extension_point": "entities.shown", "optional": true, "data": {"kinds": [KIND]}}],
             "defines": {"extension_points": {"files.store": {"version": "1.0.0", "policy": "single",
                 "description": "Keep and return one piece of a file. {action: put|get|delete, id, data (base64, for put)}; get answers {data}.",
                 "input": {"type": "object", "required": ["action", "id"]}}}},
@@ -263,6 +310,8 @@ impl Plugin for Files {
                     "input": {"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string", "minLength": 1, "maxLength": 200},
                         "mb": {"type": "integer", "minimum": 1, "maximum": 1048576}, "unlimited": {"type": "boolean"}}, "additionalProperties": false},
                     "reasons": {"files.limit_both": "Give a size or no limit, not both"}},
+                "files.announce": {"kind": "command", "permission": "files.use", "description": "Make your files from before findable by name, some at a time: ask again while any are `left`, and stop when none were `announced`",
+                    "input": {"type": "object", "additionalProperties": false}, "output": {"type": "object", "required": ["announced", "left"], "properties": {"announced": {"type": "integer"}, "left": {"type": "integer"}}}},
                 "files.delete": {"kind": "command", "permission": "files.use", "description": "Delete a file, or drop an upload", "input": id},
                 "files.delete_source": {"kind": "command", "permission": "files.use", "description": "Delete every file that came from one source (a chat, a task)",
                     "input": {"type": "object", "required": ["source"], "properties": {"source": source}, "additionalProperties": false}}
@@ -360,6 +409,22 @@ impl Plugin for Files {
             let now = tx.now();
             let d = tx.put(LIMITS, &id, json!({"subject": subject, "mb": i["mb"], "updated": now}), Expect::Any)?;
             Ok(limit_view(&d))
+        });
+        b.op("files.announce", |tx, _| {
+            let announced = announce(tx, AT_ONCE)?;
+            Ok(json!({"announced": announced, "left": tx.count(FILES, &untold().conds)?}))
+        });
+        // whose file it is decides who sees it: the caller's own are all there is to look at
+        b.provide("entities.shown", |tx, i| {
+            let mut mine = vec![];
+            for x in i["items"].as_array().into_iter().flatten().filter(|x| text(x, "type") == KIND) {
+                match file(tx, text(x, "id"), "ready") {
+                    Ok(d) => mine.push(json!({"type": KIND, "id": d.id, "label": d.body["name"]})),
+                    Err(e) if e.category == Category::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(json!({"items": mine}))
         });
         b.op("files.delete", |tx, i| {
             let doc = tx.get(FILES, text(&i, "id"))?.filter(|d| !d.deleted).ok_or_else(|| Error::not_found("file"))?;

@@ -12,3 +12,4 @@ base64 = "0.22"
 
 [dev-dependencies]
 nuah-adapters = { workspace = true }
+nuah-entities = { path = "../nuah-entities" }
