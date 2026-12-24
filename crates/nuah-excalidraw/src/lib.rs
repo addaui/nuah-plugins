@@ -15,7 +15,7 @@ impl Plugin for Excalidraw {
     fn manifest(&self) -> Manifest {
         let kinds: Value = serde_json::from_str(KINDS).expect("kinds.json is JSON");
         serde_json::from_value(json!({
-            "id": "@nuah/excalidraw", "version": "0.1.0", "name": "Sketches", "namespaces": ["excalidraw"], "runtime": "data",
+            "id": "@nuah/excalidraw", "version": "0.2.0", "name": "Sketches", "namespaces": ["excalidraw"], "runtime": "data",
             "description": "Sketches drawn with Excalidraw, together, shape by shape",
             "requires": {"extension_points": ["editor.element@^1"]},
             "provides": [{"extension_point": "editor.element", "data": kinds}],

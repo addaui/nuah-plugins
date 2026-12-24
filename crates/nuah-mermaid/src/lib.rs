@@ -15,7 +15,7 @@ impl Plugin for Mermaid {
     fn manifest(&self) -> Manifest {
         let kinds: Value = serde_json::from_str(KINDS).expect("kinds.json is JSON");
         serde_json::from_value(json!({
-            "id": "@nuah/mermaid", "version": "0.1.0", "name": "Diagrams", "namespaces": ["mermaid"], "runtime": "data",
+            "id": "@nuah/mermaid", "version": "0.2.0", "name": "Diagrams", "namespaces": ["mermaid"], "runtime": "data",
             "description": "Mermaid diagrams: the source is edited together and drawn as a picture",
             "requires": {"extension_points": ["editor.element@^1"]},
             "provides": [{"extension_point": "editor.element", "data": kinds}],

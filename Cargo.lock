@@ -1645,8 +1645,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-adapters"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -1668,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-appearance"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1678,8 +1678,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-author"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "nuah-behaviours",
  "nuah-kernel",
@@ -1691,8 +1691,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-behaviours"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "nuah-kernel",
  "serde",
@@ -1702,7 +1702,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-channels"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1722,7 +1722,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor-basic"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1732,7 +1732,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-emoji"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-entities"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-excalidraw"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-features"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-emoji",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-files"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1787,7 +1787,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-fonts"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs-giphy"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-gifs",
@@ -1817,8 +1817,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-http"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "async-stream",
  "axum",
@@ -1833,8 +1833,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-kernel"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "semver",
  "serde",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-link-analyzer"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-live"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "base64 0.22.1",
  "loro",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mcp"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "axum",
  "nuah-adapters",
@@ -1882,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mermaid"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-metric-prometheus"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-notebook"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1911,7 +1911,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-prefs"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1920,7 +1920,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-previews"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1932,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-python"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1942,8 +1942,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-rules"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "nuah-kernel",
  "serde",
@@ -1953,7 +1953,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runs"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1963,8 +1963,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-shell"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "clap",
  "nuah-adapters",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-tasks"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1989,8 +1989,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-verify"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "nuah-adapters",
  "nuah-author",
@@ -2003,8 +2003,8 @@ dependencies = [
 
 [[package]]
 name = "nuah-worker"
-version = "0.25.0"
-source = "git+https://github.com/addaui/nuah?tag=v0.25.0#c8bef94da98f9ea5bb75ac4cf459d1e91b382b21"
+version = "0.26.0"
+source = "git+https://github.com/addaui/nuah?tag=v0.26.0#469cb6fb9eb46c0170f41e24a7bc1b6e8dff5c4b"
 dependencies = [
  "base64 0.22.1",
  "nuah-kernel",
@@ -2445,7 +2445,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registry"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-appearance",
