@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "collections": {
+    "schedule.jobs": {
+      "type": "object",
+      "per_subject": true,
+      "required": ["name", "action", "when", "zone"],
+      "properties": {
+        "name": {"type": "string", "maxLength": 100},
+        "action": {"type": "string", "maxLength": 120},
+        "input": {"type": "object"},
+        "when": {"type": "object"},
+        "zone": {"type": "string", "maxLength": 80},
+        "enabled": {"type": "boolean"},
+        "next": {"type": "integer"},
+        "last": {"type": "integer"},
+        "until": {"type": "integer"},
+        "created": {"type": "integer"}
+      }
+    },
+    "schedule.queue": {
+      "type": "object",
+      "required": ["next", "delegation"],
+      "properties": {
+        "next": {"type": "integer", "index": true},
+        "delegation": {"type": "string"}
+      }
+    }
+  }
+}
