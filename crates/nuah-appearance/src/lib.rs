@@ -286,11 +286,66 @@ fn supplied(answers: &Value) -> (Vec<Value>, Vec<Value>) {
     (items, groups)
 }
 
+/// The key a Face offers an option by: one for a colour in both schemes.
+fn plain(key: &str) -> &str {
+    key.strip_prefix("light:").or_else(|| key.strip_prefix("dark:")).unwrap_or(key)
+}
+
+/// What the Face named in the input draws; nothing when none is named, it is unknown or it did not say.
+fn said(tx: &mut Tx, i: &Value) -> Option<FaceOffers> {
+    i["face"].as_str().and_then(|face| tx.face_offers(face)).filter(|o| o.settings.is_some())
+}
+
+/// Look options are drawn by the product.
+fn uses(offers: &FaceOffers, key: &str) -> bool {
+    offers.uses(plain(key), &DrawnBy::Product) == Some(true)
+}
+
+/// Says on each item of the list whether the Face uses it, and keeps only the choices the Face draws.
+fn mark_used(list: &mut Value, offers: &FaceOffers) {
+    for it in list["items"].as_array_mut().into_iter().flatten() {
+        let key = it["key"].as_str().unwrap_or("").to_string();
+        it["used"] = uses(offers, &key).into();
+        let drawn = offers.settings.as_ref().and_then(|s| s.get(&key));
+        if let (Some(Draws::Choices(drawn)), Some(choices)) = (drawn, it.get_mut("choices").and_then(Value::as_array_mut)) {
+            choices.retain(|c| drawn.iter().any(|d| c == d.as_str()));
+        }
+    }
+}
+
+/// Saves `input` over the person's stored overrides. It replaces the declared ones, and with a Face that said what it draws only those it uses;
+/// every other stored value stays, so nothing is lost when a plugin is off or another product saves.
+fn replace(tx: &mut Tx, i: &Value, input: Value) -> Result<Value> {
+    let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
+    let offers = said(tx, i);
+    let me = tx.who().subject.clone();
+    let cur = tx.get(OVERRIDES, &me)?;
+    let mut stored = cur.as_ref().and_then(|d| d.body["overrides"].as_object().cloned()).unwrap_or_default();
+
+    let all = tokens();
+    let declared = |key: &str| find(&all, key).is_some() || items.iter().any(|it| it["key"] == key);
+    let replaced = |key: &str| declared(key) && offers.as_ref().is_none_or(|o| uses(o, key));
+    let mut input = input;
+    if let (Some(_), Some(input)) = (&offers, input.as_object_mut()) {
+        // what this Face does not use is not its to change; a key nobody knows is still refused
+        input.retain(|k, _| replaced(k) || !(declared(k) || stored.contains_key(k)));
+    }
+    let new = validate_overrides_with(&input, &items)?;
+    stored.retain(|k, _| !replaced(k));
+    stored.extend(new);
+
+    let stored = Value::Object(stored);
+    tx.put(OVERRIDES, &me, json!({"overrides": stored}), cur.map(|d| Expect::Rev(d.rev)).unwrap_or(Expect::Absent))?;
+    let out = json!({"overrides": keep_valid_with(&stored, &items)});
+    tx.emit("appearance.changed", Audience::subject(&me), out.clone())?;
+    Ok(out)
+}
+
 fn em(s: &str) -> bool {
     s == "0" || s.strip_suffix("em").is_some_and(|n| n.parse::<f64>().is_ok_and(f64::is_finite))
 }
 
-/// A theme preset must be complete: every colour, every token, every signature flag.
+/// A theme preset must be complete: every colour and every token. A signature flag it leaves out is off.
 pub fn validate_preset(theme: &Value) -> Result<()> {
     let bad = |f: &str, why: &str| Err(Error::invalid(f, why));
     if theme["schema"] != "theme/1" {
@@ -333,7 +388,7 @@ pub fn validate_preset(theme: &Value) -> Result<()> {
         }
     }
     for k in SIG_KEYS {
-        if !theme["sig"][k].is_boolean() {
+        if theme["sig"].get(k).is_some_and(|v| !v.is_boolean()) {
             return bad(&format!("sig.{k}"), "must be true or false");
         }
     }
@@ -408,12 +463,12 @@ impl Plugin for Appearance {
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/appearance.json")).expect("the schema file is JSON")},
             "events": {"appearance.changed": {}},
             "operations": {
-                "appearance.schema": {"kind": "query", "description": "Every token a person may change, with its range or choices", "output": {"type":"object","required":["items"]}},
+                "appearance.schema": {"kind": "query", "description": "Every token a person may change, with its range or choices; with a Face name, each says whether that Face uses it", "input": {"type":"object","properties":{"face":{"type":"string"}}}, "output": {"type":"object","required":["items"]}},
                 "appearance.get": {"kind": "query", "description": "Your overrides of the theme preset", "output": {"type":"object","required":["overrides"]}},
-                "appearance.save": {"kind": "command", "description": "Replace your overrides; every value is checked, nothing unknown is kept",
-                    "input": {"type":"object","required":["overrides"],"properties":{"overrides":{"type":"object","maxProperties":120}},"additionalProperties":false},
+                "appearance.save": {"kind": "command", "description": "Replace your overrides (with a Face name, only those that Face uses); every value is checked, nothing unknown is taken",
+                    "input": {"type":"object","required":["overrides"],"properties":{"overrides":{"type":"object","maxProperties":120},"face":{"type":"string"}},"additionalProperties":false},
                     "output": {"type":"object","required":["overrides"]}},
-                "appearance.reset": {"kind": "command", "description": "Drop all your overrides and return to the preset", "output": {"type":"object","required":["overrides"]}}
+                "appearance.reset": {"kind": "command", "description": "Drop your overrides (with a Face name, only those that Face uses) and return to the preset", "input": {"type":"object","properties":{"face":{"type":"string"}}}, "output": {"type":"object","required":["overrides"]}}
             }
         }))
     }
@@ -427,9 +482,13 @@ impl Plugin for Appearance {
                 json!({"key": "density", "group": "appearance", "type": "choice", "default": "comfortable", "label": lbl("Density", "الكثافة"), "choices": choices(&[("comfortable", "Comfortable", "مريح"), ("compact", "Compact", "مضغوط")])}),
             ]}))
         });
-        b.op("appearance.schema", |tx, _| {
+        b.op("appearance.schema", |tx, i| {
             let (items, groups) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
-            Ok(schema_with(&items, &groups))
+            let mut list = schema_with(&items, &groups);
+            if let Some(offers) = said(tx, &i) {
+                mark_used(&mut list, &offers);
+            }
+            Ok(list)
         });
         b.op("appearance.get", |tx, _| {
             let me = tx.who().subject.clone();
@@ -439,24 +498,8 @@ impl Plugin for Appearance {
             let kept = keep_valid_with(&body["overrides"], &items);
             Ok(json!({"overrides": kept}))
         });
-        b.op("appearance.save", |tx, i| {
-            let me = tx.who().subject.clone();
-            let (items, _) = supplied(&tx.extension_call("appearance.items", json!({})).unwrap_or(Value::Null));
-            let kept = validate_overrides_with(&i["overrides"], &items)?;
-            let cur = tx.get(OVERRIDES, &me)?;
-            tx.put(OVERRIDES, &me, json!({"overrides": kept}), cur.map(|d| Expect::Rev(d.rev)).unwrap_or(Expect::Absent))?;
-            let out = json!({"overrides": kept});
-            tx.emit("appearance.changed", Audience::subject(&me), out.clone())?;
-            Ok(out)
-        });
-        b.op("appearance.reset", |tx, _| {
-            let me = tx.who().subject.clone();
-            let cur = tx.get(OVERRIDES, &me)?;
-            tx.put(OVERRIDES, &me, json!({"overrides": {}}), cur.map(|d| Expect::Rev(d.rev)).unwrap_or(Expect::Absent))?;
-            let out = json!({"overrides": {}});
-            tx.emit("appearance.changed", Audience::subject(&me), out.clone())?;
-            Ok(out)
-        });
+        b.op("appearance.save", |tx, i| replace(tx, &i, i["overrides"].clone()));
+        b.op("appearance.reset", |tx, i| replace(tx, &i, json!({})));
     }
 }
 

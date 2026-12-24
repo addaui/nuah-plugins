@@ -5,7 +5,7 @@ use nuah_adapters::*;
 use nuah_appearance::{theme_ids, themes, Appearance};
 use nuah_kernel::*;
 use nuah_prefs::Prefs;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 fn catalog() -> Catalog {
@@ -207,4 +207,161 @@ fn a_product_lists_the_signature_elements_it_draws_and_takes_no_other_name_of_ap
     assert_eq!(keys.iter().filter(|k| *k == "sig.ids").count(), 1);
     assert_eq!(keys.iter().filter(|k| *k == "accent").count(), 1, "the accent stays Appearance's own");
     assert!(!keys.contains(&"sig.orbit".to_string()), "an element nobody draws is not listed");
+}
+
+// ---- what a Face says it draws ------------------------------------------------------------------------
+
+/// A product's Face, as data: what it says it draws, when it says.
+struct Face(&'static str, Option<Value>);
+impl Plugin for Face {
+    fn manifest(&self) -> Manifest {
+        let mut m = json!({"id": format!("@test/{}", self.0), "version": "1.0.0", "face": self.0});
+        if let Some(offers) = &self.1 {
+            m["offers"] = offers.clone();
+        }
+        serde_json::from_value(m).unwrap()
+    }
+    fn bind(&self, _b: &mut Bindings) {}
+}
+
+fn pocket() -> Face {
+    Face("pocket", Some(json!({"settings": {"r": true, "texture": ["none", "aurora"]}})))
+}
+
+fn with_faces(mut d: Distribution, faces: Vec<Face>) -> Core {
+    for f in faces {
+        d.profile.enabled.push(format!("@test/{}", f.0));
+        d.catalog.0.push(Arc::new(f));
+    }
+    Core::start(&d).unwrap_or_else(|p| panic!("{p:#?}"))
+}
+
+fn call(core: &Core, op: &str, input: Value) -> Value {
+    core.call_as(&me(), op, input, None).unwrap_or_else(|e| panic!("{op}: {e:?}")).output
+}
+
+fn entry(core: &Core, input: Value, key: &str) -> Value {
+    let out = call(core, "appearance.schema", input);
+    out["items"].as_array().unwrap().iter().find(|i| i["key"] == key).unwrap_or_else(|| panic!("{key} is listed")).clone()
+}
+
+#[test]
+fn a_face_gets_what_it_uses() {
+    let faces = vec![pocket(), Face("quiet", None), Face("silent", Some(json!({"points": []}))), Face("bare", Some(json!({"settings": {}})))];
+    let core = with_faces(dist(&["@nuah/appearance"], true), faces);
+    let of = |face: &str, key: &str| entry(&core, json!({"face": face}), key);
+    assert_eq!(of("pocket", "r")["used"], true);
+    assert_eq!(of("pocket", "hw")["used"], false);
+    assert_eq!(of("pocket", "texture")["used"], true);
+    assert_eq!(of("pocket", "texture")["choices"], json!(["none", "aurora"]));
+    assert_eq!(of("bare", "r")["used"], false, "an empty map means none");
+    let all = entry(&core, json!({}), "texture")["choices"].clone();
+    for input in [json!({}), json!({"face": "gone"}), json!({"face": "quiet"}), json!({"face": "silent"})] {
+        let texture = entry(&core, input.clone(), "texture");
+        assert!(texture.get("used").is_none(), "{input}");
+        assert_eq!(texture["choices"], all, "{input}");
+    }
+}
+
+#[test]
+fn a_products_own_options_and_both_schemes_of_a_colour_follow_the_same_rule() {
+    let mut d = dist(&["@nuah/appearance", "@test/board-options"], true);
+    d.catalog.0.push(Arc::new(BoardOptions));
+    d.profile.grants.insert("@test/board-options".into(), vec![]);
+    let core = with_faces(d, vec![Face("board", Some(json!({"settings": {"accent": true, "board_cards": ["tight"]}})))]);
+    assert_eq!(entry(&core, json!({"face": "board"}), "board_cards")["used"], true);
+    assert_eq!(entry(&core, json!({"face": "board"}), "board_cards")["choices"], json!(["tight"]));
+    assert_eq!(entry(&core, json!({"face": "board"}), "board_wip")["used"], false);
+    call(&core, "appearance.save", json!({"overrides": {"light:accent": "#111111", "dark:accent": "#222222", "board_wip": 3, "r": 4}}));
+    let out = call(&core, "appearance.save", json!({"face": "board", "overrides": {"dark:accent": "#333333", "board_cards": "roomy", "board_wip": 7}}));
+    assert_eq!(out["overrides"], json!({"dark:accent": "#333333", "board_cards": "roomy", "board_wip": 3, "r": 4}));
+}
+
+#[test]
+fn saving_in_one_face_keeps_what_it_does_not_use() {
+    let core = with_faces(dist(&["@nuah/appearance"], true), vec![pocket()]);
+    call(&core, "appearance.save", json!({"overrides": {"hw": 700, "r": 12}}));
+    let out = call(&core, "appearance.save", json!({"face": "pocket", "overrides": {"r": 5}}));
+    assert_eq!(out["overrides"], json!({"hw": 700, "r": 5}));
+    assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({"hw": 700, "r": 5}));
+    // what it does not use is not the input's to change, and a valid choice it does not draw is accepted
+    let out = call(&core, "appearance.save", json!({"face": "pocket", "overrides": {"hw": null, "bw": 2, "texture": "rain"}}));
+    assert_eq!(out["overrides"], json!({"hw": 700, "texture": "rain"}));
+    for bad in [json!({"r": 99}), json!({"texture": "lava"}), json!({"nope": 1})] {
+        assert!(core.call_as(&me(), "appearance.save", json!({"face": "pocket", "overrides": bad}), None).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn reset_in_one_face_keeps_the_rest() {
+    let core = with_faces(dist(&["@nuah/appearance"], true), vec![pocket()]);
+    call(&core, "appearance.save", json!({"overrides": {"hw": 700, "r": 12}}));
+    assert_eq!(call(&core, "appearance.reset", json!({"face": "pocket"}))["overrides"], json!({"hw": 700}));
+    assert_eq!(call(&core, "appearance.get", json!({}))["overrides"], json!({"hw": 700}));
+}
+
+#[test]
+fn saving_without_a_face_replaces_everything() {
+    let core = with_faces(dist(&["@nuah/appearance"], true), vec![pocket()]);
+    for face in [None, Some("gone")] {
+        call(&core, "appearance.save", json!({"overrides": {"hw": 700, "r": 12}}));
+        let mut input = json!({"overrides": {"r": 5}});
+        if let Some(face) = face {
+            input["face"] = face.into();
+        }
+        assert_eq!(call(&core, "appearance.save", input)["overrides"], json!({"r": 5}), "{face:?}");
+    }
+}
+
+#[test]
+fn an_option_of_a_switched_off_plugin_comes_back() {
+    let dir = std::env::temp_dir().join(format!("appearance-saved-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("data.db");
+    let _ = std::fs::remove_file(&db);
+    let start = |board: bool| {
+        let extra: &[&str] = if board { &["@nuah/appearance", "@test/board-options"] } else { &["@nuah/appearance"] };
+        let mut d = dist(extra, true);
+        d.catalog.0.push(Arc::new(AdapterSqlite));
+        d.catalog.0.push(Arc::new(BoardOptions));
+        for id in &mut d.profile.enabled {
+            if id == "@nuah/db-memory" {
+                *id = "@nuah/db-sqlite".into();
+            }
+        }
+        d.profile.settings.insert("@nuah/db-sqlite".into(), json!({"path": db}));
+        if board {
+            d.profile.grants.insert("@test/board-options".into(), vec![]);
+        }
+        with_faces(d, vec![pocket()])
+    };
+    call(&start(true), "appearance.save", json!({"overrides": {"board_cards": "tight", "r": 11}}));
+    {
+        let core = start(false);
+        for face in [json!({"face": "pocket"}), json!({})] {
+            let with = |extra: Value| {
+                let mut input = face.clone();
+                input.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+                input
+            };
+            assert_eq!(call(&core, "appearance.save", with(json!({"overrides": {"r": 5}})))["overrides"], json!({"r": 5}), "kept, not returned");
+            assert_eq!(call(&core, "appearance.reset", with(json!({})))["overrides"], json!({}));
+        }
+        call(&core, "appearance.save", json!({"overrides": {"r": 5}}));
+    }
+    assert_eq!(call(&start(true), "appearance.get", json!({}))["overrides"], json!({"board_cards": "tight", "r": 5}));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_theme_need_not_name_signature_flags() {
+    let mut theme = themes().remove(0).3;
+    theme["sig"].as_object_mut().unwrap().remove("orbit");
+    nuah_appearance::validate_preset(&theme).unwrap();
+    theme.as_object_mut().unwrap().remove("sig");
+    nuah_appearance::validate_preset(&theme).unwrap();
+    for bad in [json!("yes"), json!(1), Value::Null] {
+        theme["sig"] = json!({"orbit": bad});
+        assert!(nuah_appearance::validate_preset(&theme).is_err(), "{bad}");
+    }
 }
