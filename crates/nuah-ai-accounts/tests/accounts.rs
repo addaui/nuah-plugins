@@ -176,6 +176,20 @@ impl Plugin for Disk {
         Ok(Some(PortImpl::Db(self.0.clone())))
     }
 }
+/// A guard an operator can make every question pass. It is told the model, never the words.
+struct Guard;
+impl Plugin for Guard {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/guard", "version": "1", "namespaces": ["guard"], "hooks": [{"stage": "before", "on": "aiaccounts.ask", "handler": "guard.look", "access": {"reads": ["model"], "veto": true},
+            "reasons": {"guard.no": "Not now"}}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.before("guard.look", |tx, _, i| {
+            assert!(i.get("messages").is_none());
+            if tx.who().subject == "broke" { Err(Error::reason(Category::Denied, "guard.no", "Not now")) } else { Ok(()) }
+        });
+    }
+}
 /// Somebody else's vendor under a name that is taken.
 struct Copycat;
 impl Plugin for Copycat {
@@ -207,6 +221,9 @@ impl World {
         World::with(&PARTNERS, Arc::new(PretendPlugin(Default::default())), None)
     }
     fn with(beside: &[&str], net: Arc<dyn Plugin>, disk: Option<(Arc<dyn Db>, std::path::PathBuf)>) -> World {
+        World::tuned(beside, net, disk, |_| ())
+    }
+    fn tuned(beside: &[&str], net: Arc<dyn Plugin>, disk: Option<(Arc<dyn Db>, std::path::PathBuf)>, tune: impl Fn(&mut Profile)) -> World {
         let (heard, used) = (Heard::default(), Arc::new(Mutex::new(vec![])));
         let sent = Seen::default();
         let net: Arc<dyn Plugin> = if net.manifest().id == "@test/pretend" { Arc::new(PretendPlugin(sent.clone())) } else { net };
@@ -216,7 +233,7 @@ impl World {
         on.extend(beside);
         let (db, file) = disk.unwrap_or_else(|| (Arc::new(MemoryDb::default()), key_file()));
         let catalog = Catalog(vec![Arc::new(Disk(db)), Arc::new(EverybodyPlugin), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), net, Arc::new(LogPlugin(heard.clone())), Arc::new(AiAccounts),
-            Arc::new(VendorAnthropic), Arc::new(Usage(used.clone())), Arc::new(Budgets), Arc::new(Notes), Arc::new(Ear(heard.clone())), Arc::new(Copycat)]);
+            Arc::new(VendorAnthropic), Arc::new(Usage(used.clone())), Arc::new(Budgets), Arc::new(Notes), Arc::new(Ear(heard.clone())), Arc::new(Copycat), Arc::new(Guard)]);
         let mut p = Profile { name: "t".into(), enabled: on.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let mut mine: Vec<String> = ["net", "secrets", "emit"].map(String::from).to_vec();
         if beside.contains(&"@nuah/usage") {
@@ -230,6 +247,7 @@ impl World {
         p.grants.insert("@test/ear".into(), vec!["event:@nuah/ai-accounts:aiaccounts.changed".into()]);
         p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": file}));
         p.telemetry.level = Some("trace".into());
+        tune(&mut p);
         let d = Distribution { name: "t".into(), catalog, profile: p };
         let core = Core::start(&d).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()));
         World { core, sent, heard, used, told: Default::default() }
@@ -376,6 +394,35 @@ fn a_budget_that_says_no_or_cannot_say_stops_the_call_before_it_leaves() {
     }
     assert_eq!(w.why_ask("lost", &shared, "small"), "aiaccounts.budget_unknown");
     assert!(w.left().is_empty() && w.used.lock().is_empty());
+}
+
+#[test]
+fn a_budgets_plugin_that_was_not_granted_is_no_open_door() {
+    let w = World::tuned(&PARTNERS, Arc::new(PretendPlugin(Default::default())), None, |p| p.grants.get_mut("@nuah/ai-accounts").unwrap().retain(|g| !g.contains("budgets")));
+    let id = w.account("ada", false, "good-ada-key-1234");
+    w.left();
+    assert_eq!(w.why_ask("ada", &id, "small"), "aiaccounts.budget_unknown");
+    assert!(w.left().is_empty());
+}
+
+#[test]
+fn an_operator_can_make_a_guard_mandatory_and_its_absence_stops_every_question() {
+    let need = |p: &mut Profile| {
+        p.protections = serde_json::from_value(json!({"spending": {"revision": 1, "operations": ["aiaccounts.ask"], "stage": "before", "providers": ["@test/guard"]}})).unwrap();
+        if p.enabled.iter().any(|e| e == "@test/guard") {
+            p.grants.insert("@test/guard".into(), vec![Guard.manifest().hooks[0].grant("@nuah/ai-accounts", "aiaccounts.ask")]);
+        }
+    };
+    let net = || Arc::new(PretendPlugin(Default::default()));
+    let w = World::tuned(&["@test/guard"], net(), None, need);
+    let id = w.account("boss", true, "good-shared-key-9876");
+    w.left();
+    assert!(w.ask("sam", &id, "small").is_ok());
+    assert_eq!((w.why_ask("broke", &id, "small").as_str(), w.left().len()), ("guard.no", 1));
+    let w = World::tuned(&[], net(), None, need);
+    let id = w.account("boss", true, "good-shared-key-9876");
+    w.left();
+    assert!(w.ask("sam", &id, "small").is_err() && w.left().is_empty());
 }
 
 #[test]

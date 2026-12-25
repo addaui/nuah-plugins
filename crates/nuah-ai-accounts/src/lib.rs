@@ -349,6 +349,10 @@ impl Plugin for AiAccounts {
         let done = json!({"type": "object"});
         let why = reasons();
         let op = |kind: &str, permission: &str, description: &str, input: &Value, output: &Value| json!({"kind": kind, "permission": permission, "description": description, "input": input, "output": output, "reasons": why});
+        // a guard may look at which model is asked and refuse; the words are not its business
+        let mut ask = op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
+            "properties": {"model": word(300), "messages": messages, "max": max}}), &answer);
+        ask["hooks"] = json!({"before": {"reads": ["model", "max"], "veto": true}});
         let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": word(500)}});
         let aim = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id, "model": word(200)}});
         let aimed = json!({"type": "object", "required": ["address", "wire"]});
@@ -386,8 +390,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.models": op("outbound", "aiaccounts.use", "The models the service offers this account now", &only_id, &listed),
                 "aiaccounts.choose": op("command", "aiaccounts.use", "Choose the models that are switched on: exactly these", &json!({"type": "object", "required": ["id", "models"], "additionalProperties": false, "properties": {"id": id, "models": chosen}}), &done),
                 "aiaccounts.remove": op("outbound", "aiaccounts.use", "Remove an account and its key", &only_id, &done),
-                "aiaccounts.ask": op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
-                    "properties": {"model": word(300), "messages": messages, "max": max}}), &answer),
+                "aiaccounts.ask": ask,
                 "aiaccounts.pick": op("query", "aiaccounts.use", "Whether you may use a model now, and whose account it is (used by ask)", &json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"model": word(300)}}), &json!({"type": "object", "required": ["id", "shared", "model"]})),
                 "aiaccounts.prepare": op("query", "aiaccounts.use", "Whether you may make or change an account like this, and where its key would go (used before anything is sent)", &json!({"type": "object", "additionalProperties": false,
                     "properties": {"id": id, "vendor": word(40), "shared": {"type": "boolean"}, "address": word(300), "has_key": {"type": "boolean"}}}), &json!({"type": "object", "required": ["shared"]})),
