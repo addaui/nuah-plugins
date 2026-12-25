@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "collections": {
+    "aiaccounts.mine": {
+      "type": "object",
+      "x-refs": "complete",
+      "per_subject": true,
+      "required": ["vendor", "by", "title", "address", "on", "models"],
+      "properties": {
+        "vendor": {"type": "string", "maxLength": 40},
+        "by": {"type": "string", "maxLength": 200, "description": "The plugin that described the vendor: another one's vendor of the same name never takes its place"},
+        "title": {"type": "string", "maxLength": 80},
+        "address": {"type": "string", "maxLength": 300},
+        "secret": {"type": ["string", "null"], "description": "The name the key is kept under, new with every key, so an address is never read with another's key"},
+        "hint": {"type": "string", "maxLength": 4},
+        "on": {"type": "boolean"},
+        "checked": {"type": "integer"},
+        "models": {"type": "array", "maxItems": 100, "items": {"type": "object"}}
+      }
+    },
+    "aiaccounts.shared": {
+      "type": "object",
+      "x-refs": "complete",
+      "required": ["vendor", "by", "title", "address", "on", "models"],
+      "properties": {
+        "vendor": {"type": "string", "maxLength": 40},
+        "by": {"type": "string", "maxLength": 200},
+        "title": {"type": "string", "maxLength": 80},
+        "address": {"type": "string", "maxLength": 300},
+        "secret": {"type": ["string", "null"]},
+        "hint": {"type": "string", "maxLength": 4},
+        "on": {"type": "boolean"},
+        "checked": {"type": "integer"},
+        "models": {"type": "array", "maxItems": 100, "items": {"type": "object"}}
+      }
+    }
+  }
+}
