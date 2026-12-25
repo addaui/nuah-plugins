@@ -27,8 +27,7 @@
       "properties": {
         "kind": {"type": "string", "index": true},
         "event": {"type": "string"},
-        "delegation": {"type": "string", "index": true},
-        "before": {"type": "string", "index": true}
+        "delegation": {"type": "string"}
       }
     },
     "triggers.waiting": {

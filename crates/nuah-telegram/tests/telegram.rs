@@ -260,6 +260,7 @@ impl Setup {
                 "shopping" => Arc::new(Shopping),
                 "ear" => Arc::new(self.ear.clone()),
                 "connections" => Arc::new(Connections),
+                "list" => Arc::new(nuah_connections::Connections),
                 "actions" => Arc::new(Actions),
                 "schedule" => Arc::new(nuah_schedule::Schedule),
                 other => panic!("{other}"),
@@ -765,4 +766,91 @@ fn a_bot_from_the_older_plugin_keeps_its_token_and_chat_writes_at_once_and_reads
     assert!(s.pretend.world.lock().looks.is_empty(), "the old yes was for another promise");
     assert_eq!(ok(&c, "ada", "telegram.check", json!({"id": id}))["status"], "active");
     until("read again", || list(&c, "ada") == json!(["milk"]));
+}
+
+// ---- the list of connections --------------------------------------------------------------------------------------------
+
+fn listed(c: &Core, n: &str) -> Value {
+    ok(c, n, "connections.list", json!({}))["connections"][0].clone()
+}
+
+/// The list itself, not a stand-in: what the clock finds out reaches it under the person's yes.
+#[test]
+fn the_list_of_connections_hears_that_the_chat_is_linked_and_that_the_token_ended() {
+    let s = Setup::new();
+    let c = s.with(&["list"]);
+    let line = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"].clone();
+    assert_eq!(line["status"], "needs_chat");
+    let id = line["id"].as_str().unwrap().to_string();
+    let code = ok(&c, "ada", "telegram.link", json!({"id": id}))["code"].as_str().unwrap().to_string();
+    let until_yes = view(&c, "ada")["until"].clone();
+    s.clock.advance(1000);
+    let _services = c.start_services().unwrap();
+    s.pretend.says(TOKEN, said(1, 42, &format!("/start {code}")));
+    until("the list hears of the chat", || listed(&c, "ada")["status"] == "active");
+    assert_eq!(view(&c, "ada")["until"], until_yes, "the clock gives no new yes for the person");
+    s.pretend.world.lock().revoked = true;
+    until("the list hears of the dead token", || listed(&c, "ada")["status"] == "needs_key");
+    assert_eq!(view(&c, "ada")["state"], "needs_key");
+    assert_eq!(ok(&c, "sam", "connections.list", json!({}))["connections"], json!([]));
+}
+
+#[test]
+fn a_token_found_dead_while_sending_reaches_the_list_too() {
+    let s = Setup::new();
+    let c = s.with(&["list"]);
+    let id = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"]["id"].clone();
+    let code = ok(&c, "ada", "telegram.link", json!({"id": id}))["code"].as_str().unwrap().to_string();
+    s.pretend.says(TOKEN, said(1, 42, &format!("/start {code}")));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(listed(&c, "ada")["status"], "active");
+    s.pretend.world.lock().revoked = true;
+    assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"text": "hi"}))), "telegram.needs_key");
+    assert_eq!(listed(&c, "ada")["status"], "needs_key");
+}
+
+// ---- only the linked chat -----------------------------------------------------------------------------------------------
+
+#[test]
+fn a_name_never_picks_a_chat_neither_when_sending_nor_when_linking() {
+    let s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, said(2, 99, "hello from Someone"));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    for chat in ["99", "Someone", "@someone", "Family", "042", "42 "] {
+        assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"id": id, "chat": chat, "text": "hi"}))), "telegram.unknown_chat", "{chat}");
+        assert_eq!(ok(&c, "ada", "telegram.messages", json!({"chat": chat}))["messages"], json!([]), "{chat}");
+    }
+    assert!(s.pretend.sent().is_empty());
+    // Telegram takes a public @name where a number is asked: that would be someone else's chat
+    for chat in ["@channel", "Someone", "4 2", "-", "+42"] {
+        assert_eq!(reason(call(&c, "ada", "telegram.add", json!({"fields": {"token": "1002:pretend-token-of-ada", "chat_id": chat}}))), "telegram.bad_chat", "{chat}");
+    }
+    assert_eq!(ok(&c, "ada", "telegram.list", json!({}))["connections"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_stranger_or_an_unlinked_chat_leaves_nothing_stored() {
+    let s = Setup::new();
+    let c = s.with(&["ear"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, said(2, 99, "words-of-a-stranger"));
+    s.pretend.says(TOKEN, said(3, 42, "words-before-unlinking"));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    ok(&c, "ada", "telegram.unlink", json!({"id": id, "chat": "42"}));
+    s.pretend.says(TOKEN, said(4, 42, "words-after-unlinking"));
+    assert_eq!(ok(&c, "ada", "telegram.poll", json!({"id": id}))["received"], 0);
+    assert_eq!(ok(&c, "ada", "telegram.messages", json!({}))["messages"], json!([]));
+    assert_eq!(view(&c, "ada")["chats"], json!([]));
+    assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"id": id, "chat": "42", "text": "hi"}))), "telegram.unknown_chat");
+    c.drain_listeners().unwrap();
+    assert_eq!(s.ear.0.lock().len(), 1, "only the linked chat was announced");
+    drop(c);
+    for f in std::fs::read_dir(&s.dir).unwrap() {
+        let bytes = std::fs::read(f.unwrap().path()).unwrap();
+        for words in ["words-of-a-stranger", "words-after-unlinking"] {
+            assert!(!bytes.windows(words.len()).any(|w| w == words.as_bytes()), "{words}");
+        }
+    }
 }

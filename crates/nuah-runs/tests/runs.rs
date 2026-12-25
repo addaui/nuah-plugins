@@ -162,13 +162,15 @@ fn a_run_left_running_by_a_process_that_is_gone_is_interrupted_and_can_be_resume
     let done = wait_for(&c, &a, &run, "done");
     assert_eq!(done["status"], "done");
     let kinds: Vec<String> = call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().iter().map(|e| e["kind"].as_str().unwrap().to_string()).collect();
-    assert_eq!(kinds, ["run.started", "run.resumed", "step", "step", "run.finished"]);
+    assert_eq!(kinds, ["run.started", "run.interrupted", "run.resumed", "step", "step", "run.finished"]);
     assert!(call(&c, &a, "runs.resume", json!({"run": run})).is_err(), "a finished run cannot be resumed");
 }
 
 #[test]
 fn settle_ends_a_run_from_a_gone_process_and_answers_how_many() {
-    let (c, _s) = start_with(Runs::as_left_by("a-process-that-is-gone"));
+    let (c, s) = start_with(Runs::as_left_by("a-process-that-is-gone"));
+    // without the plugin's own clock, which would be first
+    s.stop();
     let a = who("alice");
     let run = call(&c, &a, "runs.create", json!({"executor": "counter.run", "ref": "t", "input": {"n": 2}})).unwrap()["run"].as_str().unwrap().to_string();
     assert_eq!(call(&c, &a, "runs.settle", json!({})).unwrap()["ended"], 1, "the clock ends it");
@@ -196,4 +198,12 @@ fn a_run_needs_its_persons_approval_and_stops_when_the_person_is_gone() {
     assert!(n > 1 && n < 20, "{n}");
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(steps(), n, "no step for an account that is closed");
+}
+
+#[test]
+fn the_records_of_the_released_version_can_be_taken_over() {
+    use nuah_kernel::upgrade::{plan, SchemaFile};
+    let read = |s: &str| SchemaFile::parse(&serde_json::from_str(s).unwrap()).unwrap();
+    let (old, new) = (read(include_str!("schema-3.json")), read(include_str!("../schema/runs.json")));
+    assert!(plan("@nuah/runs", &old, &new).is_ok(), "{:?}", plan("@nuah/runs", &old, &new).err());
 }

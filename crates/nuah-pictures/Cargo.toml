@@ -16,3 +16,4 @@ url = "2"
 nuah-adapters = { workspace = true }
 nuah-usage = { path = "../nuah-usage" }
 nuah-files = { path = "../nuah-files" }
+nuah-prefs = { path = "../nuah-prefs" }

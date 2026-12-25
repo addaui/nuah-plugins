@@ -7,6 +7,10 @@ use url::Url;
 const MAKE_MS: u64 = 180_000;
 const FETCH_MS: u64 = 60_000;
 
+/// What an administrator may say a model offers, and what the common format calls it.
+const OPTIONS: [(&str, &str); 7] =
+    [("shape", "aspect_ratio"), ("resolution", "resolution"), ("quality", "quality"), ("background", "background"), ("format", "output_format"), ("compression", "output_compression"), ("seed", "seed")];
+
 /// `allow_http` exists for tests that talk to a server on this machine; it is not a setting.
 #[derive(Default)]
 pub struct PicturesVendor {
@@ -34,15 +38,16 @@ fn fail(category: Category, reason: &str, message: &str, was: Value) -> Error {
 }
 
 /// The body of an edit: the fields, then each picture as a file.
-fn form(fields: &[(&str, String)], from: &Value, mark: &str) -> Vec<u8> {
+fn form(fields: &[(&str, String)], from: &Value, mask: &Value, mark: &str) -> Vec<u8> {
     let mut b = vec![];
     for (k, v) in fields {
         b.extend(format!("--{mark}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").bytes());
     }
-    for (n, p) in from.as_array().into_iter().flatten().enumerate() {
+    let pictures = from.as_array().into_iter().flatten().map(|p| ("image[]", p)).chain(mask.is_object().then_some(("mask", mask)));
+    for (n, (field, p)) in pictures.enumerate() {
         let mime = text(p, "mime");
         let kind = mime.rsplit('/').next().unwrap_or("png");
-        b.extend(format!("--{mark}\r\nContent-Disposition: form-data; name=\"image[]\"; filename=\"{n}.{kind}\"\r\nContent-Type: {mime}\r\n\r\n").bytes());
+        b.extend(format!("--{mark}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{n}.{kind}\"\r\nContent-Type: {mime}\r\n\r\n").bytes());
         b.extend(decode(text(p, "data")).unwrap_or_default());
         b.extend(b"\r\n");
     }
@@ -77,6 +82,7 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
     let s = cx.settings();
     let base = service(&s, http).ok_or_else(|| fail(Category::Invalid, "not_set_up", "an administrator has not set this up yet", json!(false)))?;
     let (size, count) = (i["size"].as_str(), i["count"].as_u64().unwrap_or(1));
+    let chosen: Vec<(&str, &Value)> = OPTIONS.iter().filter(|(name, _)| !i["options"][*name].is_null()).map(|(name, field)| (*field, &i["options"][*name])).collect();
     let editing = i["from"].as_array().is_some_and(|f| !f.is_empty());
     let mut req = NetRequest::get(&format!("{}/images/{}", base.as_str().trim_end_matches('/'), if editing { "edits" } else { "generations" }));
     req.method = "POST".into();
@@ -84,12 +90,16 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
         let mark = format!("nuah-{}", cx.new_id());
         let mut fields = vec![("model", text(i, "model").to_string()), ("prompt", text(i, "prompt").to_string()), ("n", count.to_string())];
         fields.extend(size.map(|s| ("size", s.to_string())));
-        req.body = Some(form(&fields, &i["from"], &mark));
+        fields.extend(chosen.iter().map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), String::from))));
+        req.body = Some(form(&fields, &i["from"], &i["mask"], &mark));
         req = req.header("content-type", &format!("multipart/form-data; boundary={mark}"));
     } else {
         let mut body = json!({"model": i["model"], "prompt": i["prompt"], "n": count});
         if let Some(s) = size {
             body["size"] = json!(s);
+        }
+        for (k, v) in &chosen {
+            body[*k] = (*v).clone();
         }
         req.body = Some(body.to_string().into_bytes());
         req = req.header("content-type", "application/json");
@@ -145,6 +155,8 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
 
 impl Plugin for PicturesVendor {
     fn manifest(&self) -> Manifest {
+        let offer = json!({"type": "object", "additionalProperties": false, "properties": {"values": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 100}}, "min": {"type": "integer"}, "max": {"type": "integer"}}});
+        let offers: serde_json::Map<String, Value> = OPTIONS.iter().map(|(name, _)| (name.to_string(), offer.clone())).collect();
         serde_json::from_value(json!({
             "id": "@nuah/pictures-vendor", "version": "0.1.0", "name": "Pictures from a service", "namespaces": ["pictures-vendor"],
             "description": "Makes pictures at a service that speaks the common images format, with an administrator's address and key",
@@ -157,14 +169,15 @@ impl Plugin for PicturesVendor {
                 "key": {"type": "string", "maxLength": 500, "title": "Key", "x-secret": true, "x-tier": "owner", "x-apply": "live"},
                 "models": {"type": "array", "maxItems": 50, "title": "Models", "description": "The common format has no list of picture models, so name them here", "x-tier": "owner", "x-apply": "live",
                     "items": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 200}, "name": {"type": "string", "maxLength": 100},
-                        "sizes": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 40}}, "max_count": {"type": "integer", "minimum": 1, "maximum": 8}, "max_from": {"type": "integer", "minimum": 0, "maximum": 16}}}},
+                        "sizes": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 40}}, "max_count": {"type": "integer", "minimum": 1, "maximum": 8}, "max_from": {"type": "integer", "minimum": 0, "maximum": 16},
+                        "mask": {"type": "boolean"}, "options": {"type": "object", "additionalProperties": false, "properties": offers}}}},
                 "picture_hosts": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 200}, "title": "Other hosts of its pictures", "description": "When the service answers with links to another host, name it here (pictures.example.com)", "x-tier": "owner", "x-apply": "live"},
                 "currency": {"type": "string", "maxLength": 3, "default": "USD", "title": "Currency of the costs it reports", "x-tier": "owner", "x-apply": "live"}}},
             "operations": {
                 "pictures-vendor.models": {"kind": "outbound", "permission": "pictures-vendor.make", "description": "The models an administrator named", "input": {"type": "object"},
                     "output": {"type": "object", "required": ["models"], "properties": {"models": {"type": "array", "items": {"type": "object", "required": ["id"]}}}}},
                 "pictures-vendor.make": {"kind": "outbound", "permission": "pictures-vendor.make", "description": "Make or edit a picture at the service (asked through pictures.make)",
-                    "input": {"type": "object", "required": ["model", "prompt"], "additionalProperties": false, "properties": {"model": {"type": "string"}, "prompt": {"type": "string"}, "size": {"type": "string"}, "count": {"type": "integer", "minimum": 1, "maximum": 8},
+                    "input": {"type": "object", "required": ["model", "prompt"], "additionalProperties": false, "properties": {"model": {"type": "string"}, "prompt": {"type": "string"}, "size": {"type": "string"}, "options": options(), "mask": {"type": "object"}, "count": {"type": "integer", "minimum": 1, "maximum": 8},
                         "from": {"type": "array", "items": {"type": "object", "required": ["mime", "data"], "properties": {"mime": {"type": "string"}, "data": {"type": "string"}}}}}},
                     "output": {"type": "object", "required": ["pictures"], "properties": {"pictures": {"type": "array"}, "left_out": {"type": "array"}, "cost": {"type": "object"}}},
                     "effects": {"changes": "Makes pictures and hands them over", "external": "Sends the words and pictures to the service", "cost": "What the service charges for a picture", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes", "unknown_outcome": "pictures-vendor.unknown"},

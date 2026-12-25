@@ -20,7 +20,11 @@ impl Plugin for Notes {
                 {"id": "notes.add", "operation": "notes.add", "title": "Add a note", "fields": [{"name": "text", "title": "Words", "type": "text", "required": true}, {"name": "loud", "title": "Loud", "type": "text"}], "fixed": {"by": "action"}},
                 {"id": "notes.break", "operation": "notes.break", "title": "Break"},
                 {"id": "notes.wipe", "operation": "notes.wipe", "title": "Wipe"},
-                {"id": "notes.stolen", "operation": "other.secret", "title": "Not mine to offer"}]}}],
+                {"id": "notes.stolen", "operation": "other.secret", "title": "Not mine to offer"},
+                {"id": "notes.long", "operation": "notes.add", "title": "Work on a note", "later": ["other.go", "notes.break"]},
+                {"id": "notes.long_unasked", "operation": "notes.add", "title": "Its owner never handed it over", "later": ["other.go", "other.secret"]},
+                {"id": "notes.long_wipe", "operation": "notes.add", "title": "She may not wipe", "later": ["notes.wipe"]},
+                {"id": "notes.long_gone", "operation": "notes.add", "title": "Nobody has it", "later": ["gone.away"]}]}}],
             "operations": {
                 "notes.add": {"kind": "command", "permission": "notes.use", "input": {"type": "object"}},
                 "notes.break": {"kind": "command", "permission": "notes.use"},
@@ -43,10 +47,13 @@ struct Other;
 impl Plugin for Other {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/other", "version": "1", "namespaces": ["other"], "permissions": {"other.use": {"default": ["member"]}},
-            "operations": {"other.secret": {"kind": "command", "permission": "other.use"}}})).unwrap()
+            "requires": {"extension_points": ["actions.action@^1"]}, "provides": [{"extension_point": "actions.action", "operations": ["other.go"], "data": {"actions": []}}],
+            "operations": {"other.secret": {"kind": "command", "permission": "other.use"}, "other.go": {"kind": "command", "permission": "other.use", "description": "Go on"}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
+        b.provide("actions.action", |_, _| Ok(json!({})));
         b.op("other.secret", |_, _| Ok(json!({})));
+        b.op("other.go", |_, _| Ok(json!({})));
     }
 }
 
@@ -55,7 +62,9 @@ fn start() -> (Core, Notes) {
     let cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Actions), Arc::new(notes.clone()), Arc::new(Other)]);
     let mut p = Profile { name: "test".into(), enabled: cat.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
     p.enabled.sort();
-    p.grants.insert("@nuah/actions".into(), ["add", "break", "wipe"].map(|o| format!("call:@test/notes:notes.{o}")).to_vec());
+    let mut may = ["add", "break", "wipe"].map(|o| format!("call:@test/notes:notes.{o}")).to_vec();
+    may.push("call:@test/other:other.go".into());
+    p.grants.insert("@nuah/actions".into(), may);
     (Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|e| panic!("{e:#?}")), notes)
 }
 fn who(n: &str) -> Identity {
@@ -77,7 +86,7 @@ fn the_list_holds_what_plugins_offer_and_this_person_may_do() {
     let (c, _) = start();
     let l = call(&c, "ada", "actions.list", json!({})).unwrap();
     let ids: Vec<&str> = l["actions"].as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["notes.add", "notes.break"], "not what she may not do, nor what a plugin offers of another");
+    assert_eq!(ids, ["notes.add", "notes.break", "notes.long"], "not what she may not do, nor what a plugin offers of another");
     assert_eq!(l["actions"][0]["fields"][0]["name"], "text");
     assert_eq!(l["actions"][0]["plugin"], "@test/notes");
 }
@@ -104,6 +113,21 @@ fn what_it_was_not_asked_for_is_refused_and_a_fixed_word_stays() {
     assert_eq!(reason(call(&c, "ada", "actions.run", json!({"action": "notes.wipe", "input": {}}))), "actions.gone");
     assert_eq!(reason(call(&c, "ada", "actions.check", json!({"action": "notes.add", "input": {}}))), "actions.missing");
     assert!(notes.0.lock().unwrap().is_empty() && history(&c, "ada").is_empty());
+}
+
+#[test]
+fn what_an_action_needs_later_is_named_with_the_words_of_its_owner_and_only_when_handed_over() {
+    let (c, _) = start();
+    let later = json!([{"operation": "other.go", "plugin": "@test/other", "description": "Go on"}, {"operation": "notes.break", "plugin": "@test/notes", "description": ""}]);
+    let l = call(&c, "ada", "actions.list", json!({})).unwrap();
+    assert_eq!((&l["actions"][2]["later"], &l["actions"][0]["later"]), (&later, &json!([])));
+    let check = |id: &str| call(&c, "ada", "actions.check", json!({"action": id, "input": {"text": "x"}}));
+    assert_eq!((&check("notes.add").unwrap()["later"], reason(check("notes.long"))), (&json!([]), "actions.unknown_field".into()));
+    assert_eq!(call(&c, "ada", "actions.check", json!({"action": "notes.long"})).unwrap()["later"], later);
+    for id in ["notes.long_unasked", "notes.long_wipe", "notes.long_gone"] {
+        assert_eq!(reason(check(id)), "actions.gone", "{id}");
+        assert_eq!(reason(call(&c, "ada", "actions.run", json!({"action": id}))), "actions.gone", "{id}");
+    }
 }
 
 #[test]

@@ -13,5 +13,6 @@ serde_json = { workspace = true }
 nuah-adapters = { workspace = true }
 nuah-actions = { path = "../nuah-actions" }
 nuah-channels = { path = "../nuah-channels" }
+nuah-connections = { path = "../nuah-connections" }
 nuah-schedule = { path = "../nuah-schedule" }
 parking_lot = { workspace = true }

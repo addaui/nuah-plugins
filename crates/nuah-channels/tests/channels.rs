@@ -83,6 +83,9 @@ impl Plugin for Product {
 }
 
 fn core() -> (Core, Seen) {
+    core_with(false)
+}
+fn core_with(actions: bool) -> (Core, Seen) {
     let seen: Seen = Arc::new(Mutex::new(vec![]));
     let mut enabled: Vec<String> = ["@nuah/db-memory", "@test/everybody", "@nuah/secrets-file", "@nuah/policy-roles", "@nuah/clock-system", "@nuah/ids-random", "@nuah/net-stub", "@nuah/channels", "@test/product"].map(String::from).to_vec();
     let mut cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(nuah_adapters::SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(StubNetPlugin(seen.clone())), Arc::new(Channels), Arc::new(Product)]);
@@ -96,6 +99,11 @@ fn core() -> (Core, Seen) {
         cat.0.push(k);
     }
     p.grants.insert("@nuah/channels".into(), sends);
+    if actions {
+        enabled.push("@nuah/actions".into());
+        cat.0.push(Arc::new(nuah_actions::Actions));
+        p.grants.insert("@nuah/actions".into(), vec!["call:@nuah/channels:channels.message".into()]);
+    }
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let key = std::env::temp_dir().join(format!("nuah-channels-{}-{}.key", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": key}));
@@ -257,4 +265,36 @@ fn a_kind_serves_whichever_plugin_defines_the_point() {
     p.enabled = cat.0.iter().map(|x| x.manifest().id).collect();
     p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": std::env::temp_dir().join(format!("nuah-channels-other-{}.key", std::process::id()))}));
     Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}"));
+}
+
+#[test]
+fn a_message_to_oneself_is_an_action_that_says_when_it_reached_nobody() {
+    let (c, _) = core_with(true);
+    let ana = who("ana");
+    let offered = call(&c, &ana, "actions.list", json!({})).unwrap()["actions"].clone();
+    assert_eq!((offered.as_array().unwrap().len(), &offered[0]["id"], &offered[0]["later"]), (1, &json!("channels.message"), &json!([])));
+    let run = |input: Value| call(&c, &ana, "actions.run", json!({"action": "channels.message", "input": input})).unwrap();
+    let say = |text: &str| call(&c, &ana, "channels.message", json!({"text": text}));
+    let reason = |r: Result<Value>| r.unwrap_err().reason.unwrap();
+    // no channel yet: nothing is called done
+    assert_eq!(reason(say("hi")), "channels.nowhere");
+    assert_eq!(run(json!({"text": "hi"}))["status"], "failed");
+    // the only one is down
+    let down = call(&c, &ana, "webhook.add", json!({"label": "down", "fields": {"url": "https://unreachable.example/SECRETPATH"}})).unwrap()["id"].clone();
+    let e = say("hi").unwrap_err();
+    assert!(e.reason.as_deref() == Some("channels.not_sent") && !e.message.contains("SECRETPATH"), "{e:?}");
+    // one that works is enough
+    call(&c, &ana, "inbox.add", json!({})).unwrap();
+    assert_eq!(run(json!({"text": "Backup is done", "title": "Night"}))["status"], "done");
+    let inbox = |w: &Identity| call(&c, w, "inbox.list", json!({})).unwrap()["items"].clone();
+    assert_eq!((&inbox(&ana)[0]["title"], &inbox(&ana)[0]["text"]), (&json!("Night"), &json!("Backup is done")));
+    assert_eq!(inbox(&who("ben")), json!([]), "it is a message to oneself");
+    call(&c, &ana, "webhook.remove", json!({"id": down})).unwrap();
+    let mut last = Ok(json!({}));
+    for _ in 0..60 {
+        last = say("again");
+    }
+    assert_eq!(reason(last), "channels.limited");
+    let nobody = Identity::new("x", "x", &[]);
+    assert_eq!(call(&c, &nobody, "channels.message", json!({"text": "hi"})).unwrap_err().category, Category::Denied);
 }

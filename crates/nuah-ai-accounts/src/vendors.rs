@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The vendors that come with AI accounts, one plugin each, so an instance offers only those it switches on. Each is nothing but its
+//! description: the format it speaks, where it is, what it asks for, and its ways.
+use crate::POINT;
+use nuah_kernel::*;
+use serde_json::{json, Value};
+
+fn key() -> Value {
+    json!({"key": "key", "title": "Key", "kind": "secret", "required": true, "hint": "Kept sealed and never shown again"})
+}
+
+fn described(id: &str, name: &str, description: &str, data: Value) -> Manifest {
+    serde_json::from_value(json!({
+        "id": id, "version": "0.1.0", "name": name, "description": description,
+        "requires": {"extension_points": ["aiaccounts.vendor@^1"]},
+        "provides": [{"extension_point": POINT, "data": data}]
+    }))
+    .expect("a valid manifest")
+}
+
+macro_rules! vendor {
+    ($(#[$doc:meta])* $plugin:ident, $id:literal, $name:literal, $description:literal, $data:expr) => {
+        $(#[$doc])*
+        pub struct $plugin;
+        impl Plugin for $plugin {
+            fn manifest(&self) -> Manifest {
+                described($id, $name, $description, $data)
+            }
+            fn bind(&self, b: &mut Bindings) {
+                b.provide(POINT, |_, _| Ok(json!({})));
+            }
+        }
+    };
+}
+
+vendor!(
+    /// Anthropic, at its own address.
+    VendorAnthropic, "@nuah/ai-vendor-anthropic", "Anthropic", "Anthropic as a vendor for AI accounts",
+    json!({"id": "anthropic", "title": "Anthropic", "wire": "anthropic", "address": "https://api.anthropic.com/v1", "fields": [key()]})
+);
+
+vendor!(
+    /// Any other service that speaks Anthropic's format.
+    VendorAnthropicCompatible, "@nuah/ai-vendor-anthropic-compatible", "Anthropic-compatible services", "Services that speak Anthropic's format as a vendor for AI accounts",
+    json!({"id": "anthropic-compatible", "title": "Any service that speaks Anthropic's format", "wire": "anthropic", "fields": [
+        {"key": "address", "title": "Address", "kind": "text", "required": true, "hint": "For example https://api.example.com, with or without /v1"},
+        {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"}]})
+);
+
+vendor!(
+    /// Google's Gemini, at its own address.
+    VendorGemini, "@nuah/ai-vendor-gemini", "Gemini", "Google's Gemini as a vendor for AI accounts",
+    json!({"id": "gemini", "title": "Google Gemini", "wire": "gemini", "address": "https://generativelanguage.googleapis.com/v1beta", "fields": [key()]})
+);
+
+vendor!(
+    /// OpenRouter: many companies' models behind one key. It says what each answer cost, also afterwards.
+    VendorOpenRouter, "@nuah/ai-vendor-openrouter", "OpenRouter", "OpenRouter as a vendor for AI accounts",
+    json!({"id": "openrouter", "title": "OpenRouter", "wire": "openai", "address": "https://openrouter.ai/api/v1", "charges": true, "charge_path": "generation?id=",
+        "cache_marks": ["anthropic/", "~anthropic/"], "fields": [key()]})
+);
+
+vendor!(
+    /// OpenCode Go: a plan with limits of its own. Past them it can spend the owner's balance, which only the owner can switch off.
+    VendorOpenCodeGo, "@nuah/ai-vendor-opencode-go", "OpenCode Go", "OpenCode Go as a vendor for AI accounts",
+    json!({"id": "opencode-go", "title": "OpenCode Go", "wire": "openai", "address": "https://opencode.ai/inference/go/v1", "also": ["https://opencode.ai/inference/go", "https://opencode.ai/zen/go"], "session_header": "x-opencode-session",
+        "fields": [key(), {"key": "confirmed", "title": "I turned off Use balance in my OpenCode account", "kind": "confirm", "required": true,
+            "hint": "Use balance spends your money once a limit of the plan is reached. Switch it off on the Go page of the OpenCode console first"}]})
+);

@@ -66,9 +66,12 @@ impl Plugin for Channels {
     fn manifest(&self) -> Manifest {
         let kind_in = json!({"type": "object", "required": ["kind", "id"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}}, "additionalProperties": false});
         manifest(json!({
-            "id": "@nuah/channels", "version": "0.1.0", "name": "Channels", "namespaces": ["channels"],
+            "id": "@nuah/channels", "version": "0.2.0", "name": "Channels", "namespaces": ["channels"],
             "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
             "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1"]},
+            "provides": [{"extension_point": "actions.action", "optional": true, "operations": ["channels.message"], "data": {"actions": [
+                {"id": "channels.message", "operation": "channels.message", "title": "Send me a message", "icon": "send", "fields": [
+                    {"name": "text", "title": "Message", "type": "long", "required": true}, {"name": "title", "title": "Title", "type": "text"}]}]}}],
             "defines": {"extension_points": {
                 "channels.kind": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
@@ -93,6 +96,10 @@ impl Plugin for Channels {
                     "input": {"type": "object", "required": ["topic", "ok"], "properties": {"topic": {"type": "string"}, "kind": {"type": "string"}, "label": {"type": "string"}, "ok": {"type": "boolean"}, "error": {"type": "string"}, "title": {"type": "string"}}, "additionalProperties": false}},
                 "channels.notify": {"kind": "outbound", "permission": "channels.use", "description": "Tell the person something on the channels they chose for the topic; a failing channel never fails the caller",
                     "input": {"type": "object", "required": ["topic", "text"], "properties": {"topic": {"type": "string", "maxLength": 80}, "title": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": 3000}, "link": {"type": "string", "maxLength": 500}, "reply_hint": {"type": "string", "maxLength": 300}}, "additionalProperties": false}},
+                "channels.message": {"kind": "outbound", "permission": "channels.use", "description": "Send yourself a message on the channels you chose for the topic `message`, or on all of them; refused when it reached none",
+                    "input": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 3000}, "title": {"type": "string", "maxLength": 200}}, "additionalProperties": false},
+                    "output": {"type": "object", "required": ["sent", "failed"], "properties": {"sent": {"type": "integer"}, "failed": {"type": "integer"}}},
+                    "reasons": {"channels.nowhere": "You have no channel that is on for this", "channels.limited": "You were sent as many messages as one hour may bring", "channels.not_sent": "None of your channels took the message"}},
                 "channels.handlers": {"kind": "query", "permission": "channels.use", "description": "The operations that handle what a person writes (used by channels.receive)"},
                 "channels.receive": {"kind": "outbound", "permission": "channels.use", "description": "Words a person wrote on one of their connections: a product's handler decides what they mean and the reply goes back on that connection",
                     "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 1000}}, "additionalProperties": false}},
@@ -184,6 +191,18 @@ impl Plugin for Channels {
                 let _ = cx.call("channels.record", json!({"topic": topic, "kind": text(t, "kind"), "label": text(t, "label"), "ok": ok, "error": error, "title": text(&i, "title")}));
             }
             Ok(json!({"sent": sent, "failed": failed, "limited": plan["limited"] == true}))
+        });
+        b.provide("actions.action", |_, _| Ok(json!({})));
+        b.outbound("channels.message", |cx, i| {
+            let r = cx.call("channels.notify", json!({"topic": "message", "title": text(&i, "title"), "text": i["text"]}))?;
+            // here the message is the whole work, so one that reached nobody is not done
+            let why = |reason: &str, said: &str| Err(Error::new(Category::Conflict, reason, said).with_reason(reason));
+            match (r["sent"].as_i64().unwrap_or(0), r["failed"].as_i64().unwrap_or(0)) {
+                (0, _) if r["limited"] == true => why("channels.limited", "you were sent as many messages as one hour may bring"),
+                (0, 0) => why("channels.nowhere", "you have no channel that is on for this"),
+                (0, _) => why("channels.not_sent", "none of your channels took the message"),
+                (sent, failed) => Ok(json!({"sent": sent, "failed": failed})),
+            }
         });
         b.op("channels.handlers", |tx, _| {
             let ops: Vec<Value> = answers(tx, "channels.inbound", "op").into_iter().filter(|o| o.is_string()).collect();

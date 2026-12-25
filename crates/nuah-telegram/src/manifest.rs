@@ -30,15 +30,16 @@ pub fn manifest() -> Manifest {
         "text": {"type": "string"}, "at": time, "state": {"type": "string", "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed", "unknown"]}}));
 
     let refused = json!({"telegram.bad_token": "Telegram did not accept that bot token", "telegram.unreachable": "Telegram could not be reached", "telegram.refused": "Telegram refused the request",
-        "telegram.bot_taken": "This bot is already connected here", "telegram.too_many": "At most 10 bots for one person"});
+        "telegram.bot_taken": "This bot is already connected here", "telegram.too_many": "At most 10 bots for one person", "telegram.bad_chat": "That is not a chat's number"});
     let own = |changes: &str| json!({"changes": changes, "recovery": "irreversible", "retry": "safe"});
     let asks = |changes: &str, retry: &str| json!({"changes": changes, "recovery": "irreversible", "retry": retry, "external": "Asks Telegram about your bot"});
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": ID, "version": "0.2.0", "name": "Telegram", "publisher": "nuah", "namespaces": ["telegram"],
+        "manifest": 2, "id": ID, "version": "0.3.0", "name": "Telegram", "publisher": "nuah", "namespaces": ["telegram"],
         "description": "Your own Telegram bot: it writes to you and to chats you linked, and what you write to it reaches your apps",
         "requires": {"capabilities": ["net", "secrets", "serve", "delegate", "emit"]},
-        "imports": {"channels": {"plugin": "@nuah/channels", "version": ">=0.1.0, <1.0.0", "operations": ["channels.receive"], "optional": true}},
+        "imports": {"channels": {"plugin": "@nuah/channels", "version": ">=0.1.0, <1.0.0", "operations": ["channels.receive"], "optional": true},
+            "connection_news": {"plugin": "@nuah/connections", "version": ">=0.1, <1", "operations": ["connections.check"], "optional": true}},
         "provides": [
             {"extension_point": "channels.kind", "optional": true, "operations": ["telegram.send"]},
             {"extension_point": "actions.action", "optional": true, "operations": ["telegram.send"], "data": {"actions": [
@@ -102,7 +103,7 @@ pub fn manifest() -> Manifest {
                 "input": object(&["id", "problem"], json!({"id": id, "problem": {"type": "string", "enum": ["", "needs_key", "webhook"]}})), "output": done, "effects": own("Changes how the bot is shown")},
             "telegram.take": {"kind": "command", "permission": "telegram.use", "description": "Take in one update, once (used by telegram.poll)",
                 "input": object(&["id", "update", "chat", "kind", "message", "at", "text"], json!({"id": id, "update": number, "chat": id, "kind": name, "title": name, "from": name, "message": id, "at": number, "text": {"type": "string", "maxLength": TEXT_LIMIT}})),
-                "output": object(&["received"], json!({"received": {"type": "boolean"}})), "effects": own("Keeps the message when its chat is linked")},
+                "output": object(&["received"], json!({"received": {"type": "boolean"}, "own_chat": {"type": "boolean"}})), "effects": own("Keeps the message when its chat is linked")},
             "telegram.next": {"kind": "command", "permission": "telegram.use", "description": "The oldest message still to be handed on, marked as being handed on (used by telegram.poll)", "input": by_id,
                 "output": object(&[], json!({"message": {"type": "string"}, "text": {"type": "string"}})), "effects": own("Marks the message")},
             "telegram.settle": {"kind": "command", "permission": "telegram.use", "description": "How handing a message on ended (used by telegram.poll)",

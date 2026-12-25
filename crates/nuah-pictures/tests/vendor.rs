@@ -6,7 +6,6 @@ use nuah_adapters::NetPublic;
 use nuah_kernel::*;
 use nuah_pictures::{Pictures, PicturesVendor};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 
 const MAKE: &str = "https://vendor.test/v1/images/generations";
@@ -21,39 +20,12 @@ fn make(w: &World) -> Result<Value> {
 /// A real server on this machine, asked over a real connection.
 #[test]
 fn a_picture_is_made_and_edited_at_a_service_on_this_machine() {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/v1", l.local_addr().unwrap());
-    let got: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Default::default();
-    let seen = got.clone();
-    let served = std::thread::spawn(move || {
-        for s in l.incoming().take(2) {
-            let mut s = s.unwrap();
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let (mut head, mut len) = (String::new(), 0);
-            loop {
-                let mut line = String::new();
-                r.read_line(&mut line).unwrap();
-                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
-                    len = n.trim().parse().unwrap();
-                }
-                if line.trim().is_empty() {
-                    break;
-                }
-                head.push_str(&line);
-            }
-            let mut body = vec![0; len];
-            r.read_exact(&mut body).unwrap();
-            seen.lock().unwrap().push((head, body));
-            let a = json!({"data": [{"b64_json": b64(&png(7))}]}).to_string();
-            write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{a}", a.len()).unwrap();
-        }
-    });
-    let w = World::of(vec![Arc::new(NetPublic { allow_private: true }), Arc::new(Pictures), Arc::new(PicturesVendor { allow_http: true })], &[("@nuah/pictures-vendor", vendor_settings(&address))]);
+    let s = serve("200 OK", json!({"data": [{"b64_json": b64(&png(7))}]}));
+    let w = World::of(vec![Arc::new(NetPublic { allow_private: true }), Arc::new(Pictures), Arc::new(PicturesVendor { allow_http: true })], &[("@nuah/pictures-vendor", vendor_settings(&s.address))]);
     let made = w.ok("ada", "pictures.make", json!({"prompt": "a boat", "size": "1024x1024", "count": 1}));
     assert_eq!((&made["pictures"], &made["model"]), (&json!([picture(7)]), &json!("vendor/draw-1")));
     w.ok("ada", "pictures.make", json!({"prompt": "at \"sea\"\r\n--x", "from": made["pictures"]}));
-    served.join().unwrap();
-    let got = got.lock().unwrap();
+    let got = s.got.lock().unwrap();
     assert!(got[0].0.starts_with("POST /v1/images/generations ") && got[0].0.to_lowercase().contains("authorization: bearer a-pretend-key"));
     assert_eq!(serde_json::from_slice::<Value>(&got[0].1).unwrap(), json!({"model": "draw-1", "prompt": "a boat", "size": "1024x1024", "n": 1}));
     assert!(got[1].0.starts_with("POST /v1/images/edits ") && got[1].0.contains("multipart/form-data; boundary="));
@@ -194,4 +166,22 @@ fn their_class_is_told_by_what_they_ask_for() {
     let class = |p: &dyn Plugin| p.manifest().class().class;
     assert_eq!(class(&PicturesVendor::default()), PluginClass::Platform);
     assert_eq!((class(&Pictures), class(&PictureStudio)), (PluginClass::Feature, PluginClass::Feature));
+}
+
+#[test]
+fn options_and_a_mask_go_to_the_service_under_its_own_names() {
+    let s = serve("200 OK", json!({"data": [{"b64_json": b64(&png(7))}]}));
+    let mut set = vendor_settings(&s.address);
+    set["models"][0]["mask"] = json!(true);
+    set["models"][0]["options"] = json!({"shape": {"values": ["16:9"]}, "format": {"values": ["webp"]}, "compression": {"min": 0, "max": 100}});
+    let w = World::of(vec![Arc::new(NetPublic { allow_private: true }), Arc::new(Pictures), Arc::new(PicturesVendor { allow_http: true })], &[("@nuah/pictures-vendor", set)]);
+    let options = json!({"shape": "16:9", "format": "webp", "compression": 80});
+    w.ok("ada", "pictures.make", json!({"prompt": "a boat", "options": options}));
+    w.ok("ada", "pictures.make", json!({"prompt": "a boat", "options": options, "from": [picture(1)], "mask": picture(2)}));
+    let got = s.got.lock().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&got[0].1).unwrap(), json!({"model": "draw-1", "prompt": "a boat", "n": 1, "aspect_ratio": "16:9", "output_format": "webp", "output_compression": 80}));
+    let form = String::from_utf8_lossy(&got[1].1).to_string();
+    for part in ["name=\"aspect_ratio\"\r\n\r\n16:9\r\n", "name=\"output_compression\"\r\n\r\n80\r\n", "name=\"image[]\"; filename=\"0.png\"", "name=\"mask\"; filename=\"1.png\""] {
+        assert!(form.contains(part), "{part}");
+    }
 }

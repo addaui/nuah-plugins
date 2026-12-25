@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const API: &str = "https://api.github.com";
+const HEAD: &str = "1111111111111111111111111111111111111111";
 const NOW: i64 = 1_800_000_000_000;
 /// Made up for these tests.
 const ADA: &str = "pretend-token-of-ada";
@@ -90,6 +91,20 @@ fn github(path: &str, token: &str, elsewhere: &str) -> Answer {
     }
     match at {
         "/user" => ok(json!({"login": "ada-on-github"})).with("github-authentication-token-expiration", "2026-12-31 23:59:59 UTC"),
+        "/repos/acme/kit" => ok(json!({"full_name": "Acme/Kit", "description": "A kit\nof parts", "private": true, "stargazers_count": 7, "license": {"spdx_id": "MIT"}, "default_branch": "trunk", "html_url": "https://github.com/acme/kit"})),
+        "/repos/acme/kit/commits/HEAD" => ok(json!({"sha": HEAD, "commit": {"message": "words nobody asked for"}})),
+        // no licence, and no commit yet
+        "/repos/acme/empty" => ok(json!({"full_name": "acme/empty", "description": null, "private": false, "stargazers_count": 0, "license": null, "default_branch": "main", "html_url": "https://github.com/acme/empty"})),
+        "/repos/acme/empty/commits/HEAD" => status(409, "Git Repository is empty."),
+        "/repos/acme/limited" => status(429, "Slow down").with("Retry-After", "7"),
+        "/repos/acme/kit/git/trees/1111111111111111111111111111111111111111" => ok(json!({"sha": "tree", "truncated": false, "tree": [
+            {"path": "src", "mode": "040000", "type": "tree", "sha": "d"},
+            {"path": "src/a b.rs", "mode": "100644", "type": "blob", "sha": "a", "size": 3},
+            {"path": "run.sh", "mode": "100755", "type": "blob", "sha": "r", "size": 4},
+            {"path": "link", "mode": "120000", "type": "blob", "sha": "l", "size": 5},
+            {"path": "module", "mode": "160000", "type": "commit", "sha": "m"}]})),
+        "/repos/acme/kit/git/trees/2222222222222222222222222222222222222222" => ok(json!({"sha": "tree", "truncated": true, "tree": [{"path": "one", "mode": "100644", "type": "blob", "sha": "a", "size": 1}]})),
+        "/repos/acme/kit/git/trees/3333333333333333333333333333333333333333" => Answer { body: format!("{{\"tree\":[],\"pad\":\"{}\"}}", "y".repeat(9 << 20)), ..ok(json!({})) },
         "/user/repos" => ok(json!([{"full_name": "acme/kit", "description": "A kit\nof parts", "private": true, "default_branch": "main", "updated_at": "2026-12-02T10:00:00Z", "html_url": "https://github.com/acme/kit"}])),
         "/repos/acme/kit/issues" if query.ends_with("&page=2") => ok(json!([issue(3, "Third")])),
         "/repos/acme/kit/issues" if query.contains("state=open") => {
@@ -302,7 +317,7 @@ fn sam_reads_nothing_through_adas_token_even_by_the_name_of_her_connection() {
     let w = World::alone();
     w.call("ada", "github.connect", json!({"id": "work", "fields": {"token": ADA}})).unwrap();
     let before = w.paths().len();
-    for (op, i) in [("github.issues", json!({"repo": "acme/kit"})), ("github.pulls", json!({"repo": "acme/kit"})), ("github.file", json!({"repo": "acme/kit", "path": "read me.md"})), ("github.repos", json!({})), ("github.search", json!({"query": "kit"}))] {
+    for (op, i) in [("github.issues", json!({"repo": "acme/kit"})), ("github.pulls", json!({"repo": "acme/kit"})), ("github.file", json!({"repo": "acme/kit", "path": "read me.md"})), ("github.repos", json!({})), ("github.search", json!({"query": "kit"})), ("github.repo", json!({"repo": "acme/kit"})), ("github.tree", json!({"repo": "acme/kit", "commit": HEAD}))] {
         for named in [None, Some("work"), Some("main")] {
             let mut i = i.clone();
             if let Some(n) = named {
@@ -475,4 +490,49 @@ fn it_describes_itself_to_a_list_and_leaves_nothing_unsaid() {
     }
     assert_eq!((&data["id"], &data["fields"][0]["kind"]), (&json!("github"), &json!("secret")));
     assert!(data["title"]["ar"].is_string());
+}
+
+#[test]
+fn what_a_repository_is_and_its_latest_commit_with_nothing_else_installed() {
+    let w = World::alone();
+    w.connect("ada");
+    let got = w.call("ada", "github.repo", json!({"repo": "acme/kit"})).unwrap();
+    assert_eq!(got, json!({"repo": "Acme/Kit", "description": "A kit of parts", "private": true, "stars": 7, "license": "MIT", "branch": "trunk", "commit": HEAD, "url": "https://github.com/acme/kit"}));
+    let empty = w.call("ada", "github.repo", json!({"repo": "acme/empty"})).unwrap();
+    assert_eq!((&empty["license"], &empty["commit"], &empty["description"]), (&Value::Null, &Value::Null, &json!("")));
+    let e = w.call("ada", "github.repo", json!({"repo": "acme/limited"})).unwrap_err();
+    assert_eq!((reason(&e), &e.params["wait_seconds"]), ("github.busy", &json!(7)));
+    for (repo, is) in [("acme/gone", "github.missing"), ("../../user", "github.refused")] {
+        assert_eq!(reason(&w.call("ada", "github.repo", json!({"repo": repo})).unwrap_err()), is, "{repo}");
+    }
+}
+
+#[test]
+fn the_files_of_one_commit_are_listed_and_a_cut_list_says_so() {
+    let w = World::alone();
+    w.connect("ada");
+    let tree = |commit: &str| w.call("ada", "github.tree", json!({"repo": "acme/kit", "commit": commit}));
+    assert_eq!(tree(HEAD).unwrap(), json!({"commit": HEAD, "cut": false, "files": [{"path": "src/a b.rs", "size": 3, "sha": "a"}, {"path": "run.sh", "size": 4, "sha": "r"}]}), "folders, links and other repositories are not files");
+    assert!(w.paths().contains(&format!("/repos/acme/kit/git/trees/{HEAD}?recursive=1")));
+    assert_eq!(tree(&"2".repeat(40)).unwrap()["cut"], true);
+    assert_eq!(reason(&tree(&"3".repeat(40)).unwrap_err()), "github.too_large");
+    assert_eq!(reason(&tree(&"4".repeat(40)).unwrap_err()), "github.missing");
+    // only a whole commit names one commit: a branch moves
+    let before = w.paths().len();
+    for bad in ["main".to_string(), "HEAD".into(), "1".repeat(39), format!("{}/..", "1".repeat(40)), "g".repeat(40)] {
+        assert_eq!(reason(&tree(&bad).unwrap_err()), "github.refused", "{bad}");
+    }
+    assert_eq!(w.paths().len(), before);
+}
+
+#[test]
+fn facts_and_files_are_read_through_the_connection_the_list_names() {
+    let w = World::new(true);
+    w.connect("ada");
+    assert_eq!(reason(&w.call("ada", "github.repo", json!({"repo": "acme/kit"})).unwrap_err()), "github.not_connected");
+    w.call("ada", "connections.connect", json!({"fields": {"token": ADA}})).unwrap();
+    w.call("ada", "github.repo", json!({"repo": "acme/kit"})).unwrap();
+    w.call("ada", "github.tree", json!({"repo": "acme/kit", "commit": HEAD})).unwrap();
+    assert_eq!(w.list.1.lock().unwrap().last().unwrap(), "c-ada");
+    assert_eq!(reason(&w.call("sam", "github.tree", json!({"repo": "acme/kit", "commit": HEAD})).unwrap_err()), "github.not_connected");
 }
