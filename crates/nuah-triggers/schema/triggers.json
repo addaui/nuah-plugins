@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "triggers.rules": {
       "type": "object",
@@ -27,7 +27,8 @@
       "properties": {
         "kind": {"type": "string", "index": true},
         "event": {"type": "string"},
-        "delegation": {"type": "string"}
+        "delegation": {"type": "string"},
+        "before": {"removed": true}
       }
     },
     "triggers.waiting": {
