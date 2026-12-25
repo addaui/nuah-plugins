@@ -545,3 +545,92 @@ fn an_action_whose_work_is_a_run_is_done_later_under_a_yes_that_ends_soon() {
     let run = fire(&later).unwrap()["run"].as_str().unwrap().to_string();
     assert_eq!(ends(&c, &a, &run, "done")["cost"], 0.5);
 }
+
+/// All that is kept of a person's runs, as one text.
+fn kept(c: &Core, w: &Identity) -> String {
+    let mut all = String::new();
+    for r in list(c, w, json!({})) {
+        for op in ["runs.input", "runs.events"] {
+            all += &call(c, w, op, json!({"run": r["id"]})).unwrap().to_string();
+        }
+        all += &r.to_string();
+    }
+    all
+}
+
+#[test]
+fn words_are_erased_from_every_run_of_the_person_and_of_nobody_else() {
+    let (c, _s, _w) = start();
+    let (a, b) = (who("ada"), who("ben"));
+    let secret = "The key is under the \"blue\" pot\nby the door";
+    let words = json!({"text": format!("Noted: {secret}."), "deep": [{"flat": "The key is under the \"blue\" pot by the door", "coded": json!({"said": secret}).to_string()}]});
+    let run = |w: &Identity| {
+        let say = json!({"op": "runs.record", "me": true, "input": {"kind": "step", "data": words}});
+        let help = json!({"op": "runs.start", "input": {"executor": "work.helper", "ref": "help", "input": {"name": secret, "steps": [say, {"until_stop": true}]}}});
+        begin(&c, w, json!({"executor": "work.main", "ref": "main", "helpers": ["work.helper"], "meta": {"about": secret}, "input": {"steps": [say, help, {"until_stop": true}]}}))
+    };
+    let (mine, theirs) = (run(&a), run(&b));
+    // one that has ended, with what went wrong
+    let failed = call(&c, &a, "runs.create", json!({"kind": "note"})).unwrap()["run"].clone();
+    call(&c, &a, "runs.finish", json!({"run": failed, "status": "failed", "error": format!("cannot read {secret}")})).unwrap();
+    for w in [&a, &b] {
+        soon("the helper said it", || list(&c, w, json!({"ref": "help"})).first().is_some_and(|h| call(&c, w, "runs.events", json!({"run": h["id"]})).unwrap().to_string().contains("step")));
+    }
+    let before = kept(&c, &b);
+    let n = call(&c, &a, "runs.erase", json!({"texts": ["not there", secret]})).unwrap();
+    assert!(n["changed"].as_u64().unwrap() >= 5, "{n}");
+    let left = kept(&c, &a);
+    assert!(!left.contains("blue") && left.contains("Noted: [erased]."), "{left}");
+    assert!(left.contains("cannot read [erased]"), "{left}");
+    assert_eq!(kept(&c, &b), before, "another person's runs are theirs");
+    // the work goes on, and can still be stopped and ended
+    assert_eq!(get(&c, &a, &mine)["status"], "running");
+    call(&c, &a, "runs.cancel", json!({"run": mine})).unwrap();
+    ends(&c, &a, &mine, "cancelled");
+    soon("its cost is known", || get(&c, &a, &mine)["cost"] == 0.25);
+    call(&c, &b, "runs.cancel", json!({"run": theirs})).unwrap();
+    assert_eq!(call(&c, &a, "runs.erase", json!({"texts": [secret]})).unwrap()["changed"], 0, "nothing is left to change");
+}
+
+#[test]
+fn a_log_that_was_cut_short_in_the_middle_of_the_words_keeps_no_beginning_of_them() {
+    let (c, _s, _w) = start();
+    let a = who("ada");
+    let run = call(&c, &a, "runs.create", json!({})).unwrap()["run"].clone();
+    let say = |text: &str| call(&c, &a, "runs.record", json!({"run": run, "kind": "step", "data": {"text": text}})).map(|_| ()).unwrap();
+    say("Result: The spare key hangs in the ha");
+    say("Result: The spare key hangs in the ha…");
+    say("The spare room is free");
+    say("Is it The");
+    call(&c, &a, "runs.erase", json!({"texts": ["The spare key hangs in the hall"]})).unwrap();
+    let said: Vec<Value> = call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().iter().skip(1).map(|e| e["data"]["text"].clone()).collect();
+    assert_eq!(said, ["Result: [erased]", "Result: [erased]", "The spare room is free", "Is it The"]);
+}
+
+#[test]
+fn a_log_of_any_length_is_erased_and_names_stay_as_they_are() {
+    let (c, _s, _w) = start();
+    let a = who("ada");
+    let run = call(&c, &a, "runs.create", json!({"kind": "tidy", "ref": "tidy"})).unwrap()["run"].clone();
+    for n in 0..450 {
+        call(&c, &a, "runs.record", json!({"run": run, "kind": "tidy", "data": {"tidy": format!("tidy {n}")}})).unwrap();
+    }
+    assert_eq!(call(&c, &a, "runs.erase", json!({"texts": ["tidy", "erased"]})).unwrap()["changed"], 450);
+    let events = call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"].as_array().unwrap().clone();
+    assert!(events[1..].iter().enumerate().all(|(n, e)| e["kind"] == "tidy" && e["data"]["tidy"] == format!("[erased] {n}")), "{:?}", events.last());
+    let r = &list(&c, &a, json!({"ref": "tidy", "kind": "tidy"}))[0];
+    assert_eq!(r["id"], run);
+    call(&c, &a, "runs.erase", json!({"texts": ["erased"]})).unwrap();
+    assert_eq!(call(&c, &a, "runs.events", json!({"run": run})).unwrap()["events"][1]["data"]["tidy"], "[erased] 0", "the mark itself is not erased again");
+}
+
+#[test]
+fn a_text_too_short_to_mean_anything_is_refused_and_nothing_is_erased() {
+    let (c, _s, _w) = start();
+    let a = who("ada");
+    let run = call(&c, &a, "runs.create", json!({"input": {"text": "the blue pot"}})).unwrap()["run"].clone();
+    for texts in [json!(["blue pot", "the"]), json!(["blue pot", "   a   "]), json!(["blue pot", ""]), json!([]), json!(vec!["blue pot"; 101])] {
+        assert_eq!(call(&c, &a, "runs.erase", json!({"texts": texts})).unwrap_err().category, Category::Invalid, "{texts}");
+    }
+    assert_eq!(call(&c, &a, "runs.input", json!({"run": run})).unwrap()["input"]["text"], "the blue pot");
+}

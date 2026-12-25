@@ -35,6 +35,13 @@ const LOOK: Duration = Duration::from_secs(30);
 /// How a call made under an approval is marked by the Core.
 const UNDER: &str = "delegation:";
 
+/// What stands where words were erased.
+const ERASED: &str = "[erased]";
+/// A text to erase has at least this many characters: a shorter one stands in too many words that mean something else.
+const ERASE_MIN: usize = 4;
+/// So many characters of a text, at the very end of an entry, are the beginning of that text in a log that was cut short.
+const CUT_MIN: usize = 8;
+
 const ENDED_WITH: &str = "the run it worked for ended";
 
 fn manifest(v: Value) -> Manifest {
@@ -276,6 +283,71 @@ fn record(tx: &mut Tx, d: &Doc, kind: &str, data: Value) -> Result<i64> {
     Ok(seq)
 }
 
+/// The ways a text may stand in a log: as written, on one line, and each of them inside JSON kept as text. The longest first, so that a
+/// part never hides the whole.
+fn forms(texts: &[String]) -> Vec<String> {
+    let mut all = vec![];
+    for t in texts {
+        for f in [t.trim().to_string(), t.split_whitespace().collect::<Vec<_>>().join(" ")] {
+            let coded = Value::String(f.clone()).to_string();
+            all.push(coded[1..coded.len() - 1].to_string());
+            all.push(f);
+        }
+    }
+    all.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    all.dedup();
+    all
+}
+
+/// Where the end of `s` is the beginning of `form`, cut short in the middle.
+fn cut_at(s: &str, form: &str) -> Option<usize> {
+    let head = &form[..form.char_indices().nth(CUT_MIN)?.0];
+    let end = s.trim_end_matches('…');
+    end.match_indices(head).map(|(at, _)| at).find(|at| form.starts_with(&end[*at..]))
+}
+
+/// Put the mark where the words stand, in every text inside `v`. Names of fields stay. Answers whether anything changed.
+fn blank(v: &mut Value, forms: &[String]) -> bool {
+    match v {
+        Value::String(s) => {
+            let was = s.clone();
+            for form in forms {
+                // never inside a mark that is there already
+                let mut parts: Vec<String> = s.split(ERASED).map(|p| p.replace(form.as_str(), ERASED)).collect();
+                if let Some(last) = parts.last_mut() {
+                    if let Some(at) = cut_at(last, form) {
+                        last.truncate(at);
+                        last.push_str(ERASED);
+                    }
+                }
+                *s = parts.join(ERASED);
+            }
+            *s != was
+        }
+        Value::Array(a) => a.iter_mut().fold(false, |c, x| blank(x, forms) | c),
+        Value::Object(o) => o.values_mut().fold(false, |c, x| blank(x, forms) | c),
+        _ => false,
+    }
+}
+
+/// Erase words from the named fields of every record of the person in a collection. Answers how many records changed.
+fn erase(tx: &mut Tx, collection: &str, fields: &[&str], forms: &[String]) -> Result<u64> {
+    let (mut changed, mut from) = (0, 0);
+    loop {
+        let page = tx.query(collection, &Query::new().limit(200).offset(from))?;
+        for mut d in page.items {
+            if fields.iter().fold(false, |c, k| d.body.get_mut(*k).is_some_and(|v| blank(v, forms)) | c) {
+                tx.put(collection, &d.id, d.body, Expect::Any)?;
+                changed += 1;
+            }
+        }
+        match page.next {
+            Some(n) => from = n,
+            None => return Ok(changed),
+        }
+    }
+}
+
 /// What the work is given to begin with.
 fn order(run: &str, body: &Value) -> Value {
     json!({"run": run, "executor": body["executor"], "ref": body["ref"], "input": body["input"]})
@@ -509,6 +581,9 @@ impl Plugin for Runs {
                     "input": {"type": "object", "required": ["run"], "properties": {"run": {"type": "string"}}, "additionalProperties": false}}), &["runs.already_running", "runs.not_interrupted", "runs.busy", "runs.stopping"]),
                 "runs.create": with_reasons(id("Create the record of a run (used by runs.start). Without an executor it is only a record: nothing works on it and nothing is approved, and who made it ends it with runs.finish", begin.clone(), &[]), &["runs.already_running", "runs.not_approved", "runs.not_running"]),
                 "runs.remove": id("Delete the runs of a ref and their logs (when the product deletes what they belong to)", json!({"ref": {"type": "string"}}), &["ref"]),
+                "runs.erase": {"kind": "command", "permission": "runs.use", "description": "Take words out of all your runs and their logs, also of runs still at work: what a run was started with, the notes and the error on it and every step say [erased] in their place. For a product where a person deletes something its logs repeat. Answers how many records changed. What a run writes after this is not looked at",
+                    "input": {"type": "object", "required": ["texts"], "additionalProperties": false, "properties": {"texts": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"type": "string", "minLength": ERASE_MIN, "maxLength": 20000}, "description": "Each is erased wherever it stands, also inside a longer word; upper and lower case count"}}},
+                    "output": {"type": "object", "required": ["changed"], "properties": {"changed": {"type": "integer"}}}},
                 "runs.reopen": id("Mark an interrupted run as running again (used by runs.resume)", json!({"run": {"type": "string"}}), &["run"]),
                 "runs.input": {"kind": "query", "permission": "runs.use", "description": "What a run was started with (used by runs.resume)", "input": {"type": "object", "required": ["run"], "properties": {"run": {"type": "string"}}, "additionalProperties": false}},
                 "runs.get": {"kind": "query", "permission": "runs.use", "input": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false}},
@@ -616,6 +691,15 @@ impl Plugin for Runs {
                 }
             }
             Ok(json!({"removed": n}))
+        });
+        b.op("runs.erase", |tx, i| {
+            let texts = words(&i["texts"]);
+            if texts.iter().any(|t| t.trim().chars().count() < ERASE_MIN) {
+                return Err(Error::invalid("texts", "each has at least 4 characters"));
+            }
+            let forms = forms(&texts);
+            let runs = erase(tx, RUNS, &["input", "meta", "error"], &forms)?;
+            Ok(json!({"changed": runs + erase(tx, EVENTS, &["data"], &forms)?}))
         });
         b.op("runs.reopen", |tx, i| {
             let run = text(&i, "run");
