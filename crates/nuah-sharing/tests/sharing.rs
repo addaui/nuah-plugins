@@ -423,3 +423,152 @@ fn links_from_elsewhere_keep_their_id_pin_and_release_and_come_in_once() {
     assert_eq!(reason(open("")), "sharing.pin_required");
     assert_eq!(open("12345678").unwrap()["part"]["data"]["words"], "old");
 }
+
+// ---- wrong tries and where a PIN can be read ------------------------------------------------------------
+
+/// The same people and pictures, on a clock the test moves, in a file and with a log that can both be read.
+fn timed() -> (World, Arc<FixedClock>, std::path::PathBuf) {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("sharing-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clock = FixedClock::at(1_700_000_000_000);
+    let l: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterSqlite), Arc::new(AuthPassword), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(LogFile), Arc::new(Sharing::default()), Arc::new(Pics)];
+    let mut p = profile(&l);
+    p.settings.insert("@nuah/db-sqlite".into(), json!({"path": dir.join("it.db").to_str().unwrap()}));
+    p.settings.insert("@nuah/log-file".into(), json!({"path": dir.join("it.log").to_str().unwrap(), "level": "trace"}));
+    (World { core: start(l, p) }, clock, dir)
+}
+
+/// Every byte the program left behind.
+fn left_behind(dir: &std::path::Path) -> Vec<u8> {
+    std::fs::read_dir(dir).unwrap().flat_map(|f| std::fs::read(f.unwrap().path()).unwrap()).collect()
+}
+fn holds(bytes: &[u8], word: &str) -> bool {
+    bytes.windows(word.len()).any(|w| w == word.as_bytes())
+}
+
+fn pinned_with(w: &World, ann: &Identity, id: &str, pin: &str) -> Value {
+    w.save(ann, id, json!({"title": "Sea", "words": "waves"}));
+    w.share(ann, id, json!({"audience": "pin", "pin": pin}))
+}
+fn try_pin(w: &World, l: &Value, pin: &str) -> Result<Value> {
+    w.stranger("sharing.open", json!({"id": l["id"], "pin": pin}))
+}
+fn guess(w: &World, l: &Value, n: std::ops::Range<u32>) {
+    for n in n {
+        assert_eq!(reason(try_pin(w, l, &format!("guess-{n:04}"))), "sharing.bad_pin", "try {n}");
+    }
+}
+fn wait_of(r: Result<Value>) -> i64 {
+    let e = r.expect_err("refused");
+    assert_eq!(e.reason.as_deref(), Some("sharing.too_many_tries"), "{e:?}");
+    assert_eq!(e.category, Category::Denied);
+    e.params["retry_after"].as_i64().unwrap()
+}
+
+#[test]
+fn ten_wrong_tries_make_a_link_wait_and_whoever_was_in_stays_in() {
+    let (w, clock, _) = timed();
+    let ann = w.who("ann");
+    let l = pinned_with(&w, &ann, "p1", "open-sesame");
+    let pass = try_pin(&w, &l, "open-sesame").unwrap()["link"]["pass"].as_str().expect("a pass for whoever was right").to_string();
+    assert_ne!(pass, "open-sesame");
+    guess(&w, &l, 0..10);
+    assert_eq!(wait_of(try_pin(&w, &l, "guess-9999")), 600);
+    assert_eq!(wait_of(try_pin(&w, &l, "open-sesame")), 600, "a new reader waits, even with the right PIN");
+    assert_eq!(wait_of(w.stranger("sharing.file", json!({"id": l["id"], "pin": "open-sesame", "item": pic("p1")}))), 600);
+    assert_eq!(try_pin(&w, &l, &pass).unwrap()["part"]["data"]["words"], "waves", "who was in opens");
+    assert_eq!(w.stranger("sharing.file", json!({"id": l["id"], "pin": pass, "item": pic("p1")})).unwrap()["data"], "AAAA");
+    assert!(w.ok(&ann, "sharing.open_signed", json!({"id": l["id"]}))["part"].is_object(), "who looks after it needs no PIN");
+    // refused tries are not counted, so the wait ends
+    clock.advance(599_000);
+    assert_eq!(wait_of(try_pin(&w, &l, "open-sesame")), 1);
+    clock.advance(1_000);
+    assert_eq!(try_pin(&w, &l, "open-sesame").unwrap()["part"]["data"]["words"], "waves");
+}
+
+#[test]
+fn a_right_pin_counts_as_no_try_and_old_tries_are_forgotten() {
+    let (w, clock, _) = timed();
+    let ann = w.who("ann");
+    let l = pinned_with(&w, &ann, "p1", "open-sesame");
+    guess(&w, &l, 0..9);
+    for _ in 0..20 {
+        assert!(try_pin(&w, &l, "open-sesame").is_ok());
+    }
+    clock.advance(600_000);
+    guess(&w, &l, 9..19);
+    wait_of(try_pin(&w, &l, "open-sesame"));
+}
+
+#[test]
+fn tries_on_one_link_do_not_slow_another_and_an_unknown_link_answers_as_before() {
+    let (w, _, _) = timed();
+    let ann = w.who("ann");
+    let (a, b) = (pinned_with(&w, &ann, "p1", "open-sesame"), pinned_with(&w, &ann, "p2", "open-sesame"));
+    for n in 0..30 {
+        assert_eq!(reason(w.stranger("sharing.open", json!({"id": "never", "pin": format!("guess-{n:04}")}))), "NotFound");
+    }
+    guess(&w, &a, 0..10);
+    wait_of(try_pin(&w, &a, "open-sesame"));
+    assert!(try_pin(&w, &b, "open-sesame").is_ok());
+    // asking with no PIN is not a try
+    for _ in 0..20 {
+        assert_eq!(reason(w.stranger("sharing.open", json!({"id": b["id"]}))), "sharing.pin_required");
+    }
+    assert!(try_pin(&w, &b, "open-sesame").is_ok());
+}
+
+#[test]
+fn a_new_pin_ends_every_pass_and_starts_the_count_again() {
+    let (w, _, _) = timed();
+    let ann = w.who("ann");
+    let l = pinned_with(&w, &ann, "p1", "open-sesame");
+    let pass = try_pin(&w, &l, "open-sesame").unwrap()["link"]["pass"].as_str().unwrap().to_string();
+    assert_eq!(try_pin(&w, &l, &pass).unwrap()["link"]["pass"], pass.as_str(), "the same pass, also after a restart");
+    guess(&w, &l, 0..10);
+    w.ok(&ann, "sharing.update", json!({"id": l["id"], "audience": "pin", "pin": "another-one"}));
+    // an ended pass asks for the PIN again, and is no try: many readers coming back must not shut the link
+    for _ in 0..20 {
+        assert_eq!(reason(try_pin(&w, &l, &pass)), "sharing.pin_required");
+    }
+    assert!(try_pin(&w, &l, "another-one").is_ok());
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1"), "audience": "pin", "pin": pass}))), "Invalid", "a PIN cannot look like a pass");
+}
+
+#[test]
+fn a_pin_can_be_read_nowhere_after_it_was_told() {
+    let (w, _, dir) = timed();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let l = w.core.call_as(&ann, "sharing.create", json!({"on": pic("p1"), "audience": "pin", "pin": "seen-nowhere-77"}), Some("k1")).unwrap().output;
+    let made = w.share(&ann, "p1", json!({"audience": "pin"}))["pin"].as_str().unwrap().to_string();
+    w.core.call_as(&ann, "sharing.update", json!({"id": l["id"], "audience": "pin", "pin": "fresh-nowhere-88"}), Some("k2")).unwrap();
+    let mut told = vec![];
+    for (op, i) in [("sharing.list", json!({"on": pic("p1")})), ("sharing.options", json!({})), ("sharing.status", json!({"id": l["id"]})), ("sharing.releases", json!({"id": l["id"]})), ("sharing.publish", json!({"id": l["id"]}))] {
+        told.push(w.ok(&ann, op, i).to_string());
+    }
+    told.push(try_pin(&w, &l, "fresh-nowhere-88").unwrap().to_string());
+    told.push(format!("{:?}", try_pin(&w, &l, "seen-nowhere-77").unwrap_err()));
+    w.ok(&ann, "sharing.revoke", json!({"id": l["id"]}));
+    while w.core.drain_listeners().unwrap() > 0 {}
+    drop(w);
+    let bytes = left_behind(&dir);
+    assert!(holds(&bytes, "waves"), "the files were read");
+    for pin in ["seen-nowhere-77", "fresh-nowhere-88", made.as_str()] {
+        assert!(!holds(&bytes, pin), "{pin} can be read in a file");
+        assert!(told.iter().all(|t| !t.contains(pin)), "{pin} was told again");
+    }
+}
+
+#[test]
+fn a_pin_brought_from_elsewhere_opens_and_can_be_read_nowhere() {
+    let (w, _, dir) = timed();
+    let ann = w.who("ann");
+    let mut old = moved(true, &ann.subject);
+    old["links"][0]["pin"] = json!("made-up-old-pin-42");
+    w.ok(&mover(), "sharing.import", old);
+    assert!(w.stranger("sharing.open", json!({"id": "L1", "pin": "made-up-old-pin-42"})).is_ok());
+    drop(w);
+    assert!(!holds(&left_behind(&dir), "made-up-old-pin-42"));
+}
