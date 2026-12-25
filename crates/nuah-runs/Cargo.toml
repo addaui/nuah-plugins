@@ -12,3 +12,4 @@ serde_json = { workspace = true }
 [dev-dependencies]
 nuah-adapters = { workspace = true }
 parking_lot = { workspace = true }
+nuah-actions = { path = "../nuah-actions" }
