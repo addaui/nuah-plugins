@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "collections": {
+    "studio.projects": {
+      "type": "object",
+      "per_subject": true,
+      "x-refs": "complete",
+      "x-lifecycle": "user_content",
+      "required": ["title", "created", "updated"],
+      "properties": {
+        "title": {"type": "string", "maxLength": 120},
+        "favourite": {"type": "boolean", "index": true},
+        "latest": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+        "chosen": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+        "model": {"type": "string"},
+        "count": {"type": "integer", "minimum": 0},
+        "created": {"type": "integer"},
+        "updated": {"type": "integer", "index": true}
+      }
+    },
+    "studio.revisions": {
+      "type": "object",
+      "per_subject": true,
+      "x-refs": "complete",
+      "x-lifecycle": "user_content",
+      "description": "One run or one upload. Never changed but for the picture chosen in it",
+      "required": ["project", "files", "origin", "n", "created"],
+      "properties": {
+        "project": {"type": "string", "index": true, "x-ref": {"to": "studio.projects", "as": "part_of"}},
+        "n": {"type": "integer", "index": true},
+        "parent": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}},
+        "files": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "retains"}}},
+        "from": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}}},
+        "origin": {"type": "string", "enum": ["made", "added"]},
+        "prompt": {"type": "string"},
+        "model": {"type": "string"},
+        "size": {"type": "string"},
+        "cost": {"type": "object", "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}},
+        "accepted": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+        "created": {"type": "integer"}
+      }
+    },
+    "studio.runs": {
+      "type": "object",
+      "per_subject": true,
+      "x-refs": "complete",
+      "x-lifecycle": "temporary",
+      "x-expires": "expires",
+      "description": "What was asked for and what became of it, so that nothing is paid for twice",
+      "required": ["asked", "state", "created", "expires"],
+      "properties": {
+        "key": {"type": "string", "index": true},
+        "asked": {"type": "object", "properties": {
+          "project": {"type": "string", "x-ref": {"to": "studio.projects", "as": "link"}},
+          "title": {"type": "string"},
+          "prompt": {"type": "string"},
+          "model": {"type": "string"},
+          "size": {"type": "string"},
+          "count": {"type": "integer"},
+          "from": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}}},
+          "parent": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}}
+        }},
+        "state": {"type": "string", "index": true, "enum": ["running", "answered", "not_kept", "maybe_paid", "done"]},
+        "why": {"type": "string"},
+        "model": {"type": "string"},
+        "cost": {"type": "object", "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}},
+        "revision": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}},
+        "created": {"type": "integer", "index": true},
+        "expires": {"type": "integer", "index": true}
+      }
+    }
+  }
+}

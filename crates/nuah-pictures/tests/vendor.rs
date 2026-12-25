@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Pictures from a service in the common format: what is sent, and which answers are trusted.
+mod common;
+use common::*;
+use nuah_adapters::NetPublic;
+use nuah_kernel::*;
+use nuah_pictures::{Pictures, PicturesVendor};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, Mutex};
+
+const MAKE: &str = "https://vendor.test/v1/images/generations";
+
+fn answers(web: &Web, data: Value) {
+    web.put(MAKE, 200, serde_json::to_vec(&json!({"data": data, "usage": {"cost": 0.2}})).unwrap());
+}
+fn make(w: &World) -> Result<Value> {
+    w.call("ada", "pictures.make", json!({"prompt": "a boat"}))
+}
+
+/// A real server on this machine, asked over a real connection.
+#[test]
+fn a_picture_is_made_and_edited_at_a_service_on_this_machine() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", l.local_addr().unwrap());
+    let got: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Default::default();
+    let seen = got.clone();
+    let served = std::thread::spawn(move || {
+        for s in l.incoming().take(2) {
+            let mut s = s.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut head, mut len) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            seen.lock().unwrap().push((head, body));
+            let a = json!({"data": [{"b64_json": b64(&png(7))}]}).to_string();
+            write!(s, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{a}", a.len()).unwrap();
+        }
+    });
+    let w = World::of(vec![Arc::new(NetPublic { allow_private: true }), Arc::new(Pictures), Arc::new(PicturesVendor { allow_http: true })], &[("@nuah/pictures-vendor", vendor_settings(&address))]);
+    let made = w.ok("ada", "pictures.make", json!({"prompt": "a boat", "size": "1024x1024", "count": 1}));
+    assert_eq!((&made["pictures"], &made["model"]), (&json!([picture(7)]), &json!("vendor/draw-1")));
+    w.ok("ada", "pictures.make", json!({"prompt": "at \"sea\"\r\n--x", "from": made["pictures"]}));
+    served.join().unwrap();
+    let got = got.lock().unwrap();
+    assert!(got[0].0.starts_with("POST /v1/images/generations ") && got[0].0.to_lowercase().contains("authorization: bearer a-pretend-key"));
+    assert_eq!(serde_json::from_slice::<Value>(&got[0].1).unwrap(), json!({"model": "draw-1", "prompt": "a boat", "size": "1024x1024", "n": 1}));
+    assert!(got[1].0.starts_with("POST /v1/images/edits ") && got[1].0.contains("multipart/form-data; boundary="));
+    assert!(got[1].1.windows(13).any(|x| x == png(7)), "the picture itself goes along");
+}
+
+#[test]
+fn a_link_is_followed_only_to_the_service_itself() {
+    let web = Web::default();
+    let w = World::vendor(&web, vec![]);
+    web.put("https://vendor.test/p/1", 200, png(1));
+    answers(&web, json!([{"url": "https://vendor.test/p/1"}]));
+    let r = make(&w).unwrap();
+    assert_eq!((&r["pictures"], &r["cost"]), (&json!([picture(1)]), &json!({"amount": 0.2, "currency": "USD"})));
+    let link = web.seen.lock().unwrap()[1].clone();
+    assert!(!link.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("authorization")), "the key goes to the service, not after a link");
+    for bad in ["https://elsewhere.test/p/1", "http://vendor.test/p/1", "https://vendor.test:8443/p/1", "https://vendor.test@evil.test/p", "https://10.0.0.5/p", "file:///etc/passwd", "https://vendor.test.evil.test/p"] {
+        web.put(bad, 200, png(9));
+        answers(&web, json!([{"url": bad}]));
+        let e = make(&w).unwrap_err();
+        assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some("pictures-vendor.other_host"), &json!(true)), "{bad}");
+        assert!(!web.urls().contains(&bad.to_string()), "{bad} was not even asked");
+    }
+    web.moved("https://vendor.test/p/2", "https://elsewhere.test/p/2", 200, png(2));
+    answers(&web, json!([{"url": "https://vendor.test/p/2"}]));
+    assert_eq!(why(make(&w)), "pictures-vendor.other_host", "nor by way of a redirect");
+}
+
+#[test]
+fn a_second_host_is_used_when_the_administrator_names_it_but_never_a_private_one() {
+    let web = Web::default();
+    let mut s = vendor_settings("https://vendor.test/v1");
+    s["picture_hosts"] = json!(["store.test", "10.0.0.5"]);
+    let w = World::of(vec![Arc::new(web.clone()), Arc::new(Pictures), Arc::new(PicturesVendor::default())], &[("@nuah/pictures-vendor", s)]);
+    web.put("https://store.test/1", 200, png(3));
+    answers(&web, json!([{"url": "https://store.test/1"}]));
+    assert_eq!(make(&w).unwrap()["pictures"], json!([picture(3)]));
+    answers(&web, json!([{"url": "https://10.0.0.5/1"}]));
+    assert_eq!(why(make(&w)), "pictures-vendor.not_fetched");
+}
+
+#[test]
+fn too_large_and_not_a_picture_are_refused_and_the_good_one_stays() {
+    let web = Web::default();
+    let w = World::vendor(&web, vec![]);
+    let mut big = png(0);
+    big.resize(25 * 1024 * 1024 + 1, 0);
+    web.put("https://vendor.test/big", 200, big);
+    web.put("https://vendor.test/page", 200, b"<html>sign in</html>".to_vec());
+    web.put("https://vendor.test/ok", 200, png(4));
+    answers(&web, json!([{"url": "https://vendor.test/big"}]));
+    assert_eq!(why(make(&w)), "pictures.too_big");
+    answers(&web, json!([{"url": "https://vendor.test/page"}]));
+    assert_eq!(why(make(&w)), "pictures.not_a_picture");
+    answers(&web, json!([{"url": "https://vendor.test/big"}, {"url": "https://vendor.test/ok"}, {}]));
+    let r = make(&w).unwrap();
+    assert_eq!((r["pictures"].as_array().unwrap().len(), r["left_out"].as_array().unwrap().len()), (1, 2));
+}
+
+#[test]
+fn what_the_service_says_tells_whether_it_may_have_been_paid() {
+    let web = Web::default();
+    let w = World::vendor(&web, vec![]);
+    let e = make(&w).unwrap_err();
+    assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some("pictures-vendor.unknown"), &json!("unknown")), "no answer says nothing about the bill");
+    for (status, reason, charged) in [(401, "key_refused", json!(false)), (429, "refused", json!(false)), (400, "refused", json!(false)), (408, "unknown", json!("unknown")), (502, "unknown", json!("unknown"))] {
+        web.put(MAKE, status, b"a-pretend-key".to_vec());
+        let e = make(&w).unwrap_err();
+        assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some(format!("pictures-vendor.{reason}").as_str()), &charged), "{status}");
+        assert!(!format!("{e:?}").contains("a-pretend-key"), "nothing the service says is passed on");
+    }
+    web.put(MAKE, 200, b"not json".to_vec());
+    assert_eq!(make(&w).unwrap_err().params["charged"], json!(true));
+    answers(&web, json!([]));
+    assert_eq!(why(make(&w)), "pictures.nothing_came");
+}
+
+/// The key is the administrator's, so nobody spends it past the budget by asking the maker itself.
+#[test]
+fn a_person_cannot_go_round_the_budget_to_the_maker() {
+    let web = Web::default();
+    let w = World::vendor(&web, vec![Arc::new(Budgets(Arc::new(Mutex::new(Some(false)))))]);
+    assert_eq!(why(make(&w)), "pictures.over_budget");
+    for n in ["member", "admin"] {
+        let e = w.core.call_as(&Identity::new("ada", "ada", &[n]), "pictures-vendor.make", json!({"model": "draw-1", "prompt": "x"}), None).map(|_| ()).unwrap_err();
+        assert_eq!(e.category, Category::Denied);
+    }
+    assert!(web.urls().is_empty());
+}
+
+#[test]
+fn it_waits_to_be_set_up_and_refuses_an_open_address() {
+    let web = Web::default();
+    let plugins = || -> Vec<Arc<dyn Plugin>> { vec![Arc::new(web.clone()), Arc::new(Pictures), Arc::new(PicturesVendor::default())] };
+    let w = World::of(plugins(), &[]);
+    assert_eq!(w.ok("ada", "pictures.models", json!({}))["models"], json!([]));
+    let w = World::of(plugins(), &[("@nuah/pictures-vendor", vendor_settings("http://vendor.test/v1"))]);
+    assert_eq!(w.ok("ada", "pictures.models", json!({}))["models"], json!([]), "a key never travels in the open");
+    assert!(web.urls().is_empty());
+}
+
+#[test]
+fn its_settings_are_ones_an_administrator_can_be_shown() {
+    let s = PicturesVendor::default().manifest().settings_schema;
+    assert!(nuah_kernel::setup::settings_annotation_problems(&s).is_empty());
+    assert!(!nuah_kernel::setup::redact(&vendor_settings("https://vendor.test"), &s).to_string().contains("a-pretend-key"));
+}
