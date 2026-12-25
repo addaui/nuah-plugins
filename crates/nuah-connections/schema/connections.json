@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "collections": {
+    "connections.connections": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One service a person connected. The key is not here: the plugin of the kind keeps it as the person's secret, under this document's id",
+      "properties": {
+        "owner": {"type": "string", "index": true, "description": "Whose it is, taken from who was signed in"},
+        "kind": {"type": "string"},
+        "plugin": {"type": "string", "description": "The plugin that keeps the key: another one with the same kind never takes over"},
+        "title": {"type": "object", "description": "What the kind was called, for when its plugin is off"},
+        "label": {"type": ["string", "null"]},
+        "account": {"type": ["string", "null"]},
+        "status": {"type": "string", "description": "What the kind last said, or `connecting` until it has said anything"},
+        "message": {"type": ["string", "null"]},
+        "trouble": {"type": ["string", "null"], "description": "Why the last check got no answer"},
+        "added": {"type": "integer"},
+        "last_used": {"type": ["integer", "null"]},
+        "expires": {"type": ["integer", "null"]}
+      },
+      "required": ["owner", "kind", "plugin", "title", "status", "added"]
+    }
+  }
+}
