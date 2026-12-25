@@ -5,7 +5,10 @@ use nuah_adapters::*;
 use nuah_kernel::*;
 use nuah_triggers::{fill, holds, Triggers};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 /// Jobs that people add, in a room each: adding one is an Event and an action at the same time.
@@ -20,7 +23,7 @@ impl Plugin for Jobs {
                 {"extension_point": "actions.action", "operations": ["jobs.add"], "data": {"actions": [{"id": "jobs.add", "operation": "jobs.add", "title": "Add a job",
                     "fields": [{"name": "title", "title": "Title", "type": "text", "required": true}, {"name": "room", "title": "Room", "type": "text"}]}]}},
                 {"extension_point": "triggers.event", "data": {"events": [
-                    {"id": "jobs.added", "kind": "jobs.added", "title": "A job is added", "fields": [{"name": "title", "title": "Title", "path": "job.title"}, {"name": "by", "title": "By", "path": "by"}]},
+                    {"id": "jobs.added", "kind": "jobs.added", "title": "A job is added", "fields": [{"name": "title", "title": "Title", "path": "job.title"}, {"name": "by", "title": "By", "path": "by"}, {"name": "size", "title": "Size", "path": "job.size"}]},
                     {"id": "jobs.mine", "kind": "jobs.added", "title": "A job is given to me", "to": "for", "fields": [{"name": "title", "title": "Title", "path": "job.title"}]}]}}],
             "operations": {"jobs.add": {"kind": "command", "permission": "jobs.use", "input": {"type": "object"}}}}))
         .unwrap()
@@ -34,9 +37,76 @@ impl Plugin for Jobs {
         b.op("jobs.add", move |tx, i| {
             let by = tx.who().subject.clone();
             all.lock().unwrap().push(format!("{by}:{}", i["title"].as_str().unwrap()));
-            tx.emit("jobs.added", Audience::scope("jobs.room", i["room"].as_str().unwrap_or("all")), json!({"job": {"title": i["title"]}, "by": by, "for": i["for"]}))?;
+            tx.emit("jobs.added", Audience::scope("jobs.room", i["room"].as_str().unwrap_or("all")), json!({"job": {"title": i["title"], "size": i["size"]}, "by": by, "for": i["for"]}))?;
             Ok(json!({}))
         });
+    }
+}
+
+/// Work that goes on after the call that started it, under an approval of its own that asks for a week, as long runs do.
+#[derive(Clone, Default)]
+struct Work {
+    core: Arc<Mutex<Option<Core>>>,
+    /// While it is held, work that was started waits.
+    held: Arc<AtomicBool>,
+    started: Arc<AtomicUsize>,
+    ended: Arc<Mutex<Vec<String>>>,
+}
+struct Idle;
+impl Service for Idle {
+    fn stop(self: Box<Self>) {}
+}
+impl Plugin for Work {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/work", "version": "1", "namespaces": ["work"],
+            "requires": {"capabilities": ["serve", "delegate", "call:@test/jobs:jobs.add"], "extension_points": ["actions.action@^1"]},
+            "permissions": {"work.use": {"default": ["member"]}},
+            "provides": [{"extension_point": "actions.action", "operations": ["work.start", "work.do", "work.end"], "data": {"actions": [
+                {"id": "work.start", "operation": "work.start", "title": "Work", "later": ["work.do", "work.end"], "fields": [{"name": "title", "title": "Title", "type": "text"}]},
+                {"id": "work.unsaid", "operation": "work.start", "title": "Work, and nobody is told that it goes on"},
+                {"id": "work.greedy", "operation": "work.start", "title": "Work that wants more", "fixed": {"more": true}, "later": ["work.do", "work.end"]}]}}],
+            "operations": {"work.start": {"kind": "outbound", "permission": "work.use", "input": {"type": "object"}}, "work.approve": {"kind": "command", "permission": "work.use", "input": {"type": "object"}},
+                "work.do": {"kind": "command", "permission": "work.use", "description": "Do the work", "input": {"type": "object"}}, "work.end": {"kind": "command", "permission": "work.use"}, "work.secret": {"kind": "command", "permission": "work.use"}}}))
+        .unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("actions.action", |_, _| Ok(json!({})));
+        b.op("work.approve", |tx, i| {
+            let mut operations: Vec<String> = vec!["work.do".into(), "work.end".into()];
+            if i["more"] == true {
+                operations.push("work.secret".into());
+            }
+            let until = tx.now() + 7 * 86_400_000;
+            Ok(json!({"yes": tx.delegate(NewDelegation { purpose: "Work".into(), operations, until })?}))
+        });
+        let me = self.clone();
+        b.outbound("work.start", move |cx, i| {
+            let yes = cx.call("work.approve", i.clone())?["yes"].as_str().unwrap().to_string();
+            let (me, core) = (me.clone(), me.core.lock().unwrap().clone().unwrap());
+            me.started.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                while me.held.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let said = match core.call_delegated(&yes, "work.do", i) {
+                    Ok(who) => who.as_str().unwrap().to_string(),
+                    Err(e) => e.key,
+                };
+                let _ = core.call_delegated(&yes, "work.end", json!({}));
+                me.ended.lock().unwrap().push(said);
+            });
+            Ok(json!({}))
+        });
+        b.op("work.do", |tx, i| {
+            tx.call("jobs.add", json!({"title": i["title"]}))?;
+            Ok(json!(tx.who().subject))
+        });
+        b.op("work.end", |_, _| Ok(json!({})));
+        b.op("work.secret", |_, _| Ok(json!({})));
+    }
+    fn serve(&self, ctx: ServiceContext) -> Result<Option<Box<dyn Service>>> {
+        *self.core.lock().unwrap() = Some(ctx.core);
+        Ok(Some(Box::new(Idle)))
     }
 }
 
@@ -65,23 +135,25 @@ impl Plugin for EverybodyPlugin {
 struct Rig {
     core: Core,
     jobs: Jobs,
+    work: Work,
     clock: Arc<FixedClock>,
     _on: Services,
 }
 fn start() -> Rig {
-    let (jobs, clock) = (Jobs::default(), FixedClock::at(1_800_000_000_000));
-    let cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Actions), Arc::new(Triggers), Arc::new(jobs.clone())]);
+    let (jobs, work, clock) = (Jobs::default(), Work::default(), FixedClock::at(1_800_000_000_000));
+    let cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Actions), Arc::new(Triggers), Arc::new(jobs.clone()), Arc::new(work.clone())]);
     let mut p = Profile { name: "test".into(), enabled: cat.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
     p.enabled.sort();
     p.grants.insert("@test/jobs".into(), vec!["emit".into()]);
-    p.grants.insert("@nuah/actions".into(), vec!["call:@test/jobs:jobs.add".into()]);
+    p.grants.insert("@nuah/actions".into(), ["jobs:jobs.add", "work:work.start", "work:work.do", "work:work.end"].map(|o| format!("call:@test/{o}")).to_vec());
+    p.grants.insert("@test/work".into(), work.manifest().requires.capabilities);
     let mut g = Triggers.manifest().requires.capabilities;
     g.push("event:@test/jobs:jobs.added".into());
     p.grants.insert("@nuah/triggers".into(), g);
     p.settings.insert("@nuah/triggers".into(), json!({"per_hour": 5}));
     let core = Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|e| panic!("{e:#?}"));
     let on = core.start_services().unwrap();
-    Rig { core, jobs, clock, _on: on }
+    Rig { core, jobs, work, clock, _on: on }
 }
 fn who(n: &str) -> Identity {
     Identity::new(n, n, &["member"])
@@ -132,6 +204,18 @@ fn words_are_put_in_once_and_conditions_look_past_capitals() {
     assert!(c("title", "contains", "PAY") && c("by", "is", " Ada ") && c("by", "is_not", "sam"));
     assert!(!c("title", "contains", "x") && !c("by", "is_not", "ada") && !c("by", "like", "ada"));
     assert!(holds(&json!([]), &w));
+}
+
+#[test]
+fn a_number_is_compared_as_a_number_and_what_is_none_never_fits() {
+    let w = json!({"cost": "10.5", "owed": "-3", "title": "milk", "empty": "", "odd": "NaN", "all": "inf"});
+    let c = |f: &str, is: &str, v: &str| holds(&json!([{"field": f, "is": is, "value": v}]), &w);
+    assert!(c("cost", "at_least", "9") && c("cost", "at_least", " 10.50 ") && c("cost", "at_most", "10.5") && c("owed", "at_most", "-2"));
+    assert!(!c("cost", "at_least", "10.51") && !c("cost", "at_most", "9") && !c("owed", "at_least", "0"));
+    for f in ["title", "empty", "odd", "all", "gone"] {
+        assert!(!c(f, "at_least", "0") && !c(f, "at_most", "99"), "{f}");
+    }
+    assert!(!c("cost", "at_least", "much") && !c("cost", "at_least", "NaN") && !c("cost", "at_most", "inf"));
 }
 
 #[test]
@@ -223,10 +307,57 @@ fn what_cannot_be_is_refused_and_a_rule_is_its_persons_alone() {
     assert_eq!(reason(r.try_save("ada", json!({"event": "jobs.never"}))), "triggers.no_event");
     assert_eq!(reason(r.try_save("ada", json!({"only": [{"field": "colour", "is": "is", "value": "red"}]}))), "triggers.no_field");
     assert_eq!(reason(r.try_save("ada", json!({"input": {}}))), "actions.missing");
+    for value in ["much", "1,000", "NaN"] {
+        assert_eq!(reason(r.try_save("ada", json!({"only": [{"field": "size", "is": "at_least", "value": value}]}))), "triggers.no_number");
+    }
     let id = r.save("ada", json!({}))["id"].clone();
     assert_eq!(r.call("sam", "triggers.list", json!({})).unwrap()["rules"], json!([]));
     assert_eq!(reason(r.call("sam", "triggers.delete", json!({"id": id}))), "kernel.not_found");
     assert_eq!(reason(r.call("sam", "triggers.pending", json!({}))), "kernel.denied");
     let e = r.call("ada", "triggers.events", json!({})).unwrap();
     assert_eq!((e["events"].as_array().unwrap().len(), &e["events"][0]["plugin"]), (2, &json!("@test/jobs")));
+}
+
+#[test]
+fn a_rule_waits_for_a_number() {
+    let r = start();
+    r.save("sam", json!({"only": [{"field": "size", "is": "at_least", "value": "10"}, {"field": "size", "is": "at_most", "value": "20"}]}));
+    for size in [json!(9), json!(10), json!(20.5), json!("12"), Value::Null] {
+        r.add("ada", json!({"title": size.to_string(), "size": size}));
+    }
+    assert_eq!(r.echoes(), ["sam:after \"12\"", "sam:after 10"]);
+}
+
+#[test]
+fn three_rules_in_a_ring_stop_after_the_first_also_when_their_work_goes_on_later() {
+    let r = start();
+    for (when, then) in [("after one", "after two"), ("after two", "after three"), ("after three", "after one")] {
+        let rule = r.save("ada", json!({"only": [{"field": "title", "is": "is", "value": when}], "action": "work.start", "input": {"title": then}}));
+        assert_eq!(rule["later"], json!(["work.do", "work.end"]));
+    }
+    r.add("sam", json!({"title": "after one"}));
+    assert_eq!(r.echoes(), ["ada:after two", "sam:after one"]);
+    assert_eq!(*r.work.ended.lock().unwrap(), ["ada"]);
+    // someone's own work goes on starting them
+    r.add("sam", json!({"title": "after three"}));
+    assert_eq!(r.echoes().len(), 4);
+}
+
+#[test]
+fn work_a_rule_started_stops_with_the_rule_and_does_no_more_than_was_said() {
+    let r = start();
+    r.work.held.store(true, Ordering::SeqCst);
+    let rule = r.save("ada", json!({"action": "work.start"}));
+    let greedy = r.save("ada", json!({"action": "work.greedy", "input": {}}));
+    r.add("sam", json!({"title": "milk"}));
+    let since = Instant::now();
+    let failed = || r.call("ada", "actions.history", json!({"from_id": greedy["id"]})).unwrap()["done"][0]["status"] == "failed";
+    while r.work.started.load(Ordering::SeqCst) == 0 || !failed() {
+        assert!(since.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    r.call("ada", "triggers.delete", json!({"id": rule["id"]})).unwrap();
+    r.work.held.store(false, Ordering::SeqCst);
+    assert_eq!(r.echoes(), [""; 0]);
+    assert_eq!((&*r.work.ended.lock().unwrap(), r.work.started.load(Ordering::SeqCst)), (&vec!["kernel.delegation_ended".to_string()], 1));
 }
