@@ -1,0 +1,65 @@
+{
+  "version": 4,
+  "collections": {
+    "telegram.connections": {
+      "type": "object",
+      "x-refs": "complete",
+      "per_subject": true,
+      "required": ["label"],
+      "properties": {
+        "label": {"type": "string", "maxLength": 100},
+        "enabled": {"type": "boolean"},
+        "fields": {"type": "object", "description": "chat_id: the person's own chat"},
+        "created": {"type": "integer"},
+        "offset": {"type": "integer", "description": "The first update not yet taken"},
+        "bot": {"type": "string", "description": "The bot's name, without the @"},
+        "bot_id": {"type": "string"},
+        "chat_title": {"type": "string", "maxLength": 200},
+        "since": {"type": "integer", "description": "What was written before this does not count"},
+        "moved": {"type": "integer", "description": "When the last update was taken"},
+        "problem": {"type": "string", "enum": ["", "needs_key", "webhook"]},
+        "code": {"type": "string", "x-secret": true, "description": "Whoever writes this to the bot links their chat, once"},
+        "code_until": {"type": "integer"}
+      }
+    },
+    "telegram.watch": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One entry for each bot that is read, by the bot's number, so no bot is read twice. No words of anyone's",
+      "properties": {
+        "delegation": {"type": "string"},
+        "connection": {"type": "string"}
+      }
+    },
+    "telegram.places": {
+      "type": "object",
+      "x-refs": "complete",
+      "per_subject": true,
+      "description": "Groups and channels the person linked",
+      "required": ["connection", "chat"],
+      "properties": {
+        "connection": {"type": "string", "index": true, "x-ref": {"to": "telegram.connections", "as": "part_of"}},
+        "chat": {"type": "string"},
+        "title": {"type": "string", "maxLength": 200},
+        "kind": {"type": "string"}
+      }
+    },
+    "telegram.received": {
+      "type": "object",
+      "x-refs": "complete",
+      "per_subject": true,
+      "description": "The newest messages of linked chats",
+      "required": ["connection", "chat", "text", "at", "state"],
+      "properties": {
+        "connection": {"type": "string", "index": true, "x-ref": {"to": "telegram.connections", "as": "part_of"}},
+        "chat": {"type": "string", "index": true},
+        "title": {"type": "string", "maxLength": 200},
+        "from": {"type": "string", "maxLength": 200},
+        "text": {"type": "string", "maxLength": 4096},
+        "at": {"type": "integer", "index": true},
+        "state": {"type": "string", "index": true, "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed"]},
+        "changed": {"type": "integer"}
+      }
+    }
+  }
+}

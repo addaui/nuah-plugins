@@ -1,42 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The kinds of channel that send by one web request to a service: Telegram, WhatsApp, Slack, Discord, SMS (Twilio) and a plain
-//! web address. Each is its own plugin made from a `Spec` (ADR 0145): what a person fills in, how one message becomes the
-//! service's request, and what counts as accepted. The plugin keeps the person's connections of its kind; what is secret (a bot
-//! token, a webhook address) is kept as a per-person secret and never shown again.
+//! The kinds of channel that send by one web request to a service: WhatsApp, Slack, Discord, SMS (Twilio) and a plain web address.
+//! Each is its own plugin made from a `Spec` (ADR 0145): what a person fills in, how one message becomes the service's request, and what
+//! counts as accepted. The plugin keeps the person's connections of its kind; what is secret (a token, a webhook address) is kept as a
+//! per-person secret and never shown again. Telegram also receives, so it is a crate of its own.
 use crate::{manifest, text};
 use nuah_kernel::*;
 use serde_json::{json, Map, Value};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
-
-/// Who to poll for: one entry for each enabled connection of a kind that receives (Telegram), with the person to act as.
-const WATCH: &str = "telegram.watch";
-/// How long a person's approval of the polling lasts; saving the connection again renews it.
-const APPROVED_MS: i64 = 365 * 24 * 60 * 60 * 1000;
-
-/// Poll every connection that receives, each under the approval its owner gave when they connected it. The owner's rights are the ones
-/// they have now; a closed account or an ended approval is skipped.
-fn poll_all(core: &Core) {
-    let Ok(list) = core.call_as_self("telegram.watching", json!({})) else { return };
-    for w in list["watch"].as_array().into_iter().flatten() {
-        let _ = core.call_delegated(text(w, "delegation"), "telegram.poll", json!({"id": w["id"]}));
-    }
-}
-
-struct Poller {
-    stop: Arc<AtomicBool>,
-    handle: Option<std::thread::JoinHandle<()>>,
-}
-impl Service for Poller {
-    fn stop(mut self: Box<Self>) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
 
 pub struct Field {
     pub name: &'static str,
@@ -138,20 +107,7 @@ fn form(pairs: &[(&str, &str)]) -> Vec<u8> {
     pairs.iter().map(|(k, v)| format!("{}={}", enc(k), enc(v))).collect::<Vec<_>>().join("&").into_bytes()
 }
 
-pub static SPECS: [Spec; 6] = [
-    Spec {
-        id: "@nuah/channel-telegram", ns: "telegram", title: "Telegram", description: "A message from your own Telegram bot to a chat",
-        fields: &[
-            Field { name: "token", label: "Bot token", secret: true, required: true, help: "From @BotFather when you create the bot" },
-            Field { name: "chat_id", label: "Chat id", secret: false, required: true, help: "Your chat's number; message the bot first so it may write to you" }],
-        check: |m| if s(m, "chat_id").trim().is_empty() || s(m, "token").len() < 10 { Err(bad("token", "needs the bot token and the chat id")) } else { Ok(()) },
-        build: |m, msg| json_req(format!("https://api.telegram.org/bot{}/sendMessage", s(m, "token")), vec![], json!({"chat_id": s(m, "chat_id"), "text": msg.plain().chars().take(4000).collect::<String>()})),
-        accept: |r| {
-            ok_2xx(r)?;
-            let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
-            if v["ok"] == true { Ok(()) } else { Err(failed(format!("Telegram refused: {}", v["description"].as_str().unwrap_or("no reason given")))) }
-        },
-    },
+pub static SPECS: [Spec; 5] = [
     Spec {
         id: "@nuah/channel-whatsapp", ns: "whatsapp", title: "WhatsApp", description: "A WhatsApp message through Meta's Cloud API",
         fields: &[
@@ -221,8 +177,8 @@ impl Plugin for Kind {
         let sp = self.0;
         let ns = sp.ns;
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
-        let mut m = json!({
-            "id": sp.id, "version": if ns == "telegram" { "0.1.0" } else { "0.2.0" }, "name": sp.title, "namespaces": [ns],
+        let m = json!({
+            "id": sp.id, "version": "0.2.0", "name": sp.title, "namespaces": [ns],
             "description": sp.description,
             "requires": {"capabilities": ["net", "secrets"], "extension_points": ["channels.kind@^1"]},
             "provides": [{"extension_point": "channels.kind", "operations": [format!("{ns}.send")]}],
@@ -240,48 +196,7 @@ impl Plugin for Kind {
                     "reasons": {format!("{ns}.send_failed"): "The service did not accept the message"}}
             }
         });
-        if ns == "telegram" {
-            // Telegram also receives (ADR 0148): the poll is a service, so the plugin needs serve
-            // and it hands what came to `channels.receive`, an Operation of that very plugin and not of the point, so it names the plugin
-            m["requires"]["plugins"] = json!(["@nuah/channels"]);
-            m["requires"]["capabilities"] = json!(["net", "secrets", "call:@nuah/channels:channels.receive", "serve", "delegate"]);
-            m["permissions"] = json!({"telegram.watch": {"description": "Read whom the instance polls for (the instance's own clock)", "default": ["plugin:@nuah/channel-telegram"]}});
-            m["settings_schema"] = json!({"type": "object", "properties": {"poll_seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 3, "title": "Seconds between looks for new messages", "x-tier": "operator", "x-apply": "service"}}, "additionalProperties": false});
-            // a new collection and a new field of the connections: schema version 2; the owner's approval in place of a copy of their roles: 3
-            m["data"]["schema"]["version"] = json!(3);
-            m["data"]["schema"]["collections"][WATCH] = json!({"type": "object", "properties": {"delegation": {"type": "string"}}});
-            m["data"]["schema"]["collections"][conns(ns)]["properties"]["offset"] = json!({"type": "integer"});
-            m["operations"]["telegram.watching"] = json!({"kind": "query", "permission": "telegram.watch", "description": "The connections to poll for, each with its owner's approval"});
-            m["operations"]["telegram.cursor"] = json!({"kind": "command", "permission": "channels.use", "description": "Remember how far the messages were read (used by telegram.poll)",
-                "input": {"type": "object", "required": ["id", "offset"], "properties": {"id": {"type": "string"}, "offset": {"type": "integer"}}, "additionalProperties": false}});
-            m["operations"]["telegram.poll"] = json!({"kind": "outbound", "permission": "channels.use", "description": "Look for new messages from your own chat and hand them to the product (the clock calls it)",
-                "input": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false}});
-        }
         manifest(m)
-    }
-    fn serve(&self, ctx: ServiceContext) -> Result<Option<Box<dyn Service>>> {
-        if self.0.ns != "telegram" {
-            return Ok(None);
-        }
-        let secs = ctx.settings["poll_seconds"].as_u64().unwrap_or(3).clamp(1, 60);
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let core = ctx.core;
-        let handle = std::thread::Builder::new()
-            .name("channels-telegram-poll".into())
-            .spawn(move || {
-                let mut waited = 0u64;
-                while !flag.load(Ordering::SeqCst) {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                    waited += 100;
-                    if waited >= secs * 1000 {
-                        waited = 0;
-                        poll_all(&core);
-                    }
-                }
-            })
-            .map_err(|e| Error::internal(format!("cannot start the Telegram poll: {e}")))?;
-        Ok(Some(Box::new(Poller { stop, handle: Some(handle) })))
     }
     fn bind(&self, b: &mut Bindings) {
         let sp: &'static Spec = self.0;
@@ -290,7 +205,7 @@ impl Plugin for Kind {
             let list: Vec<Value> = tx.query(&c1, &Query::new().limit(100))?.items.iter().map(|d| json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false})).collect();
             let fields: Vec<Value> = sp.fields.iter().map(|f| json!({"name": f.name, "label": f.label, "secret": f.secret, "required": f.required, "help": f.help})).collect();
             Ok(json!({"kind": sp.ns, "title": sp.title, "description": sp.description, "fields": fields,
-                "inbound": sp.ns == "telegram", "ops": {"add": format!("{}.add", sp.ns), "update": format!("{}.update", sp.ns), "remove": format!("{}.remove", sp.ns), "send": format!("{}.send", sp.ns)}, "connections": list}))
+                "inbound": false, "ops": {"add": format!("{}.add", sp.ns), "update": format!("{}.update", sp.ns), "remove": format!("{}.remove", sp.ns), "send": format!("{}.send", sp.ns)}, "connections": list}))
         });
         b.op(&format!("{}.add", sp.ns), move |tx, i| {
             let reason = |e: Error| e.with_reason(&format!("{}.bad_field", sp.ns));
@@ -319,9 +234,6 @@ impl Plugin for Kind {
                     tx.set_secret(&secret_name(&d.id, f.name), v)?;
                 }
             }
-            if sp.ns == "telegram" {
-                watch(tx, &d.id, true)?;
-            }
             Ok(json!({"id": d.id}))
         });
         b.op(&format!("{}.update", sp.ns), move |tx, i| {
@@ -333,9 +245,6 @@ impl Plugin for Kind {
                 d.body["enabled"] = json!(e);
             }
             tx.put(&c3, &d.id, d.body.clone(), Expect::Any)?;
-            if sp.ns == "telegram" {
-                watch(tx, &d.id, d.body["enabled"] != false)?;
-            }
             Ok(json!({"id": d.id}))
         });
         b.op(&format!("{}.remove", sp.ns), move |tx, i| {
@@ -346,14 +255,11 @@ impl Plugin for Kind {
             for f in sp.fields.iter().filter(|f| f.secret) {
                 tx.delete_secret(&secret_name(&id, f.name))?;
             }
-            if sp.ns == "telegram" {
-                watch(tx, &id, false)?;
-            }
             Ok(json!({"deleted": true}))
         });
         b.op(&format!("{}.target", sp.ns), move |tx, i| {
             let d = tx.get(&c5, text(&i, "id"))?.ok_or_else(|| Error::not_found("connection"))?;
-            Ok(json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false, "fields": d.body["fields"], "offset": d.body["offset"], "created": d.body["created"]}))
+            Ok(json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false, "fields": d.body["fields"], "created": d.body["created"]}))
         });
         b.outbound(&format!("{}.send", sp.ns), move |cx, i| {
             let id = text(&i, "id").to_string();
@@ -379,80 +285,5 @@ impl Plugin for Kind {
             (sp.accept)(&r).map_err(|e| e.with_reason(&format!("{}.send_failed", sp.ns)))?;
             Ok(json!({"ok": true}))
         });
-        if sp.ns == "telegram" {
-            let conn = conns(sp.ns);
-            b.op("telegram.watching", |tx, _| {
-                let list: Vec<Value> = tx.query(WATCH, &Query::new().limit(2000))?.items.iter().filter(|d| d.body["delegation"].is_string()).map(|d| json!({"id": d.id, "delegation": d.body["delegation"]})).collect();
-                Ok(json!({"watch": list}))
-            });
-            b.op("telegram.cursor", move |tx, i| {
-                let mut d = tx.get(&conn, text(&i, "id"))?.ok_or_else(|| Error::not_found("connection"))?;
-                d.body["offset"] = i["offset"].clone();
-                tx.put(&conn, &d.id, d.body.clone(), Expect::Any)?;
-                Ok(json!({"ok": true}))
-            });
-            b.outbound("telegram.poll", |cx, i| poll(cx, i));
-        }
     }
-}
-
-/// Keep the index of connections to poll for in step with the connection (ADR 0148).
-fn watch(tx: &mut Tx, id: &str, on: bool) -> Result<()> {
-    if let Some(d) = tx.get(WATCH, id)? {
-        tx.revoke_delegation(text(&d.body, "delegation"))?;
-    }
-    if on {
-        let until = tx.now() + APPROVED_MS;
-        let approval = tx.delegate(NewDelegation { purpose: "Look for new messages from your Telegram chat".into(), operations: vec!["telegram.poll".into()], until })?;
-        tx.put(WATCH, id, json!({"delegation": approval}), Expect::Any)?;
-    } else {
-        tx.delete(WATCH, id)?;
-    }
-    Ok(())
-}
-
-/// One look at the bot's new messages (ADR 0148). Only a message in a private chat with the connection's own chat id is handed on;
-/// the position is saved first, so a message is handled at most once, and what was waiting before the first look is skipped.
-fn poll(cx: &Outbound, i: Value) -> Result<Value> {
-    let id = text(&i, "id").to_string();
-    let t = cx.call("telegram.target", json!({"id": id}))?;
-    if t["enabled"] == false {
-        return Ok(json!({"handled": 0}));
-    }
-    let Some(token) = cx.secret(&secret_name(&id, "token"))? else { return Ok(json!({"handled": 0})) };
-    let mut url = format!("https://api.telegram.org/bot{token}/getUpdates?timeout=0&limit=20&allowed_updates=%5B%22message%22%5D");
-    if let Some(o) = t["offset"].as_i64() {
-        url.push_str(&format!("&offset={o}"));
-    }
-    let mut req = NetRequest::get(&url);
-    req.max_bytes = 1 << 18;
-    req.timeout_ms = 15_000;
-    // the token is in the address: never in an error
-    let r = cx.net()?.fetch(&req).map_err(|_| failed("Telegram cannot be reached".into()))?;
-    let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
-    if !(200..300).contains(&r.status) || v["ok"] != true {
-        return Err(failed(format!("Telegram refused to hand over messages: {}", v["description"].as_str().unwrap_or("no reason given"))));
-    }
-    let updates = v["result"].as_array().cloned().unwrap_or_default();
-    let next = updates.iter().filter_map(|u| u["update_id"].as_i64()).max().map(|m| m + 1);
-    let first = t["offset"].is_null();
-    if let Some(n) = next.or(if first { Some(1) } else { None }) {
-        cx.call("telegram.cursor", json!({"id": id, "offset": n}))?;
-    }
-    if first {
-        return Ok(json!({"handled": 0, "skipped": updates.len()}));
-    }
-    let own = text(&t["fields"], "chat_id");
-    // nothing written before the connection was made counts, however long the backlog was
-    let since = t["created"].as_i64().unwrap_or(0);
-    let mut handled = 0;
-    for u in &updates {
-        let m = &u["message"];
-        let said = m["text"].as_str().unwrap_or("");
-        if m["chat"]["type"] == "private" && m["chat"]["id"].to_string() == own && !said.trim().is_empty() && m["date"].as_i64().unwrap_or(0) * 1000 >= since {
-            let _ = cx.call("channels.receive", json!({"kind": "telegram", "id": id, "text": said.chars().take(1000).collect::<String>()}));
-            handled += 1;
-        }
-    }
-    Ok(json!({"handled": handled}))
 }

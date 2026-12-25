@@ -28,7 +28,7 @@ pub(crate) fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).expect("an embedded manifest is valid")
 }
 
-/// Every kind of channel this crate ships, as plugins: the six services and the inbox.
+/// Every kind of channel this crate ships, as plugins: the five services and the inbox.
 pub fn kind_plugins() -> Vec<Arc<dyn Plugin>> {
     let mut v: Vec<Arc<dyn Plugin>> = SPECS.iter().map(|s| Arc::new(Kind(s)) as Arc<dyn Plugin>).collect();
     v.push(Arc::new(Inbox));
