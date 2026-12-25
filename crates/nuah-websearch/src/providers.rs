@@ -154,7 +154,7 @@ fn brave(cx: &Outbound, fail: &Fail, key: &str, q: &str, limit: u64) -> Result<V
     let req = NetRequest::get(u.as_str()).header("accept", "application/json").header("x-subscription-token", key);
     let v = read(fail, send(cx, fail, req, None)?)?;
     // Brave leaves `web` out when it found nothing
-    if v.is_object() && v["web"].is_null() {
+    if v["type"] == "search" && v["web"].is_null() {
         return Ok(vec![]);
     }
     pages(fail, &v["web"]["results"], "description")
@@ -214,6 +214,10 @@ fn exa(cx: &Outbound, fail: &Fail, _: &str, q: &str, limit: u64) -> Result<Vec<V
         if !url.is_empty() {
             out.push(json!({"title": title, "url": url, "snippet": body.join(" ")}));
         }
+    }
+    // it answers in words, so only its own words for nothing count as nothing
+    if out.is_empty() && !all.trim_start().starts_with("No search results") {
+        return Err(fail.with("bad_answer"));
     }
     Ok(out)
 }
