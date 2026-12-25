@@ -241,3 +241,114 @@ fn asked_twice_at_the_same_moment_it_is_made_once() {
     assert_eq!(m.calls(), 1);
     assert!(answers.into_iter().all(|a| a.is_ok() || why(a) == "studio.running"));
 }
+
+fn rich(m: &Maker) {
+    let options = json!({"shape": {"values": ["1:1", "16:9"]}, "quality": {"values": ["low", "high"]}});
+    *m.models.lock().unwrap() = Some(json!([{"id": "a", "max_count": 8, "max_from": 2, "mask": true, "marks": true, "sizes": ["big"], "options": options}, {"id": "b", "max_from": 2}]));
+}
+
+#[test]
+fn a_later_version_keeps_the_model_and_its_options_until_others_are_named() {
+    let m = Maker::default();
+    rich(&m);
+    let w = World::studio(&m, vec![]);
+    let one = w.ok("ada", "studio.make", json!({"prompt": "x", "model": "fake/a", "size": "big", "options": {"shape": "16:9"}}));
+    let next = |more: Value| {
+        let mut i = json!({"project": one["project"], "parent": one["revision"]["id"], "prompt": "y"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let r = w.ok("ada", "studio.make", i)["revision"].clone();
+        let sent = m.asked.lock().unwrap().last().unwrap().clone();
+        assert_eq!((&r["options"], &r["size"]), (&sent["options"], &sent["size"]), "what is kept is what was sent");
+        (sent["model"].clone(), sent["size"].clone(), sent["options"].clone())
+    };
+    assert_eq!(next(json!({})), (json!("a"), json!("big"), json!({"shape": "16:9"})));
+    assert_eq!(next(json!({"options": {"quality": "low"}})), (json!("a"), Value::Null, json!({"quality": "low"})), "others named: only those");
+    assert_eq!(next(json!({"model": "fake/b"})), (json!("b"), Value::Null, Value::Null), "options belong to their model");
+}
+
+#[test]
+fn a_part_of_a_picture_is_changed_with_a_mask_among_the_files() {
+    let m = Maker::default();
+    rich(&m);
+    let w = World::studio(&m, vec![]);
+    let (f, mask, marks) = (w.upload("ada", &png(1)), w.upload("ada", &png(2)), w.upload("ada", &png(3)));
+    let r = w.ok("ada", "studio.make", json!({"prompt": "x", "model": "fake/a", "from": [f], "mask": mask, "marks": marks}));
+    let sent = m.asked.lock().unwrap()[0].clone();
+    assert_eq!((&sent["from"], &sent["mask"], &sent["marks"]), (&json!([picture(1)]), &picture(2), &picture(3)));
+    assert_eq!((&r["revision"]["mask"], &r["revision"]["marks"]), (&json!(mask), &json!(marks)));
+    assert_eq!(w.call("sam", "studio.make", json!({"prompt": "x", "mask": mask})).unwrap_err().category, Category::NotFound);
+}
+
+#[test]
+fn nothing_is_paid_for_a_place_that_is_not_there() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    let gone = w.ok("ada", "studio.make", json!({"prompt": "x"}));
+    w.ok("ada", "studio.delete", json!({"id": gone["project"]}));
+    for i in [json!({"prompt": "x", "project": "nope"}), json!({"prompt": "x", "project": gone["project"]}), json!({"prompt": "x", "parent": gone["revision"]["id"]}), json!({"prompt": "x", "from": ["nope"]})] {
+        assert_eq!(w.call("ada", "studio.make", i.clone()).unwrap_err().category, Category::NotFound, "{i}");
+    }
+    assert_eq!((m.calls(), w.ok("ada", "studio.runs", json!({}))["runs"].clone()), (1, json!([])));
+}
+
+#[test]
+fn many_at_once_are_made_once_the_person_said_yes() {
+    let m = Maker::default();
+    rich(&m);
+    let w = World::studio(&m, vec![]);
+    let ask = |more: Value| {
+        let mut i = json!({"key": "k", "prompt": "x", "model": "fake/a", "count": 6});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        w.call("ada", "studio.make", i)
+    };
+    for no in [json!({}), json!({"confirm": false})] {
+        let e = ask(no).unwrap_err();
+        assert_eq!((e.reason.as_deref(), &e.params["count"], &e.params["charged"]), (Some("studio.confirm"), &json!(6), &json!(false)));
+    }
+    assert_eq!(m.calls(), 0);
+    m.next(Ok(json!({"pictures": (1..=6).map(picture).collect::<Vec<_>>()})));
+    let r = ask(json!({"confirm": true})).unwrap();
+    assert_eq!((r["revision"]["files"].as_array().unwrap().len(), &m.asked.lock().unwrap()[0]["count"]), (6, &json!(6)));
+    assert_eq!(ask(json!({"confirm": true})).unwrap()["revision"], r["revision"]);
+    assert_eq!(m.calls(), 1);
+    let w = World::studio_with(&m, vec![], &[("@nuah/picture-studio", json!({"confirm_from": 2}))]);
+    assert_eq!(why(w.call("ada", "studio.make", json!({"prompt": "x", "model": "fake/a", "count": 2}))), "studio.confirm");
+}
+
+/// What may have been paid is made again only when asked for by name, and then once, however often that is asked.
+#[test]
+fn a_lost_picture_is_made_again_once() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    m.next(Err(Error::internal("the line went dead")));
+    let ask = json!({"key": "k", "prompt": "x"});
+    w.call("ada", "studio.make", ask.clone()).unwrap_err();
+    let run = w.ok("ada", "studio.runs", json!({}))["runs"][0]["id"].clone();
+    assert_eq!(w.call("sam", "studio.again", json!({"run": run})).unwrap_err().category, Category::NotFound);
+    // a try that cost nothing leaves the first one open
+    m.next(Err(Error::reason(Category::Invalid, "fake.busy", "busy").with_params(json!({"charged": false}))));
+    assert_eq!(why(w.call("ada", "studio.again", json!({"run": run}))), "fake.busy");
+    assert_eq!(w.ok("ada", "studio.runs", json!({}))["runs"][0]["id"], run);
+    let answers: Vec<Result<Value>> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8).map(|_| s.spawn(|| w.call("ada", "studio.again", json!({"run": run})))).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(m.calls(), 3);
+    assert!(answers.into_iter().all(|a| a.is_ok() || why(a) == "studio.running"));
+    let r = w.ok("ada", "studio.again", json!({"run": run}));
+    assert_eq!((&r["repeated"], w.ok("ada", "studio.make", ask)["revision"].clone(), m.calls()), (&json!(true), r["revision"].clone(), 3), "and its first key leads to it");
+    assert_eq!(w.ok("ada", "studio.runs", json!({}))["runs"], json!([]));
+    assert_eq!(w.ok("ada", "studio.list", json!({}))["projects"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn projects_are_found_by_the_model_that_made_them() {
+    let m = Maker::default();
+    rich(&m);
+    let w = World::studio(&m, vec![]);
+    let made = |model: &str| w.ok("ada", "studio.make", json!({"prompt": "a fox", "model": model}))["project"].clone();
+    let (a, b) = (made("fake/a"), made("fake/b"));
+    let ids = |i: Value| -> Vec<Value> { w.ok("ada", "studio.list", i)["projects"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect() };
+    assert_eq!((ids(json!({"model": "fake/a"})), ids(json!({"model": "fake/b", "q": "fox"}))), (vec![a], vec![b]));
+    assert!(ids(json!({"model": "fake/c"})).is_empty());
+}

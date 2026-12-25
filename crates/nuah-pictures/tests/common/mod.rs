@@ -37,6 +37,20 @@ pub struct Maker {
     pub says: Arc<Mutex<Option<Result<Value>>>>,
     /// How often it was asked for its models.
     pub listed: Arc<Mutex<usize>>,
+    /// Its models, when they are not the usual one.
+    pub models: Arc<Mutex<Option<Value>>>,
+    /// What it let through and nobody used yet: the pass, for whom, and on which terms.
+    pub passes: Arc<Mutex<Vec<(String, String, Value)>>>,
+}
+/// What a pass is for, read off an order.
+pub fn terms(i: &Value) -> Value {
+    let mut t = json!({"model": i["model"], "count": i["count"], "from": i["from"].as_array().map_or(0, |f| f.len()), "mask": i["mask"].is_object(), "marks": i["marks"].is_object()});
+    for k in ["size", "options"] {
+        if !i[k].is_null() {
+            t[k] = i[k].clone();
+        }
+    }
+    t
 }
 impl Maker {
     pub fn calls(&self) -> usize {
@@ -50,22 +64,38 @@ impl Plugin for Maker {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/maker", "version": "1.0.0", "namespaces": ["fake"],
             "requires": {"extension_points": ["pictures.maker@^1"]},
-            "permissions": {"fake.use": {"default": ["member"]}},
-            "provides": [{"extension_point": "pictures.maker", "operations": ["fake.models", "fake.make"],
-                "data": {"id": "fake", "title": {"en": "Pretend"}, "models_op": "fake.models", "make_op": "fake.make"}}],
-            "operations": {"fake.models": {"kind": "outbound", "permission": "fake.use", "input": {"type": "object"}, "output": {"type": "object"}},
+            "permissions": {"fake.use": {"default": ["member"]}, "fake.pass": {"default": ["plugin:@nuah/pictures"]}},
+            "provides": [{"extension_point": "pictures.maker", "operations": ["fake.models", "fake.make", "fake.pass"],
+                "data": {"id": "fake", "title": {"en": "Pretend"}, "models_op": "fake.models", "make_op": "fake.make", "pass_op": "fake.pass"}}],
+            "operations": {"fake.pass": {"kind": "command", "permission": "fake.pass", "input": {"type": "object"}, "output": {"type": "object"}},
+                "fake.models": {"kind": "outbound", "permission": "fake.use", "input": {"type": "object"}, "output": {"type": "object"}},
                 "fake.make": {"kind": "outbound", "permission": "fake.use", "input": {"type": "object"}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         b.provide("pictures.maker", |_, _| Ok(json!({})));
         let listed = self.listed.clone();
+        let models = self.models.clone();
+        let passes = self.passes.clone();
+        b.op("fake.pass", move |tx, i| {
+            let pass = tx.new_id();
+            passes.lock().unwrap().push((pass.clone(), tx.who().acting_for.clone().unwrap(), i));
+            Ok(json!({"pass": pass}))
+        });
         b.outbound("fake.models", move |_, _| {
             *listed.lock().unwrap() += 1;
+            if let Some(m) = models.lock().unwrap().clone() {
+                return Ok(json!({"models": m}));
+            }
             Ok(json!({"models": [{"id": "lab/one", "name": "One", "sizes": ["1024x1024"], "max_count": 4, "max_from": 2}]}))
         });
         let me = self.clone();
-        b.outbound("fake.make", move |_, i| {
+        b.outbound("fake.make", move |cx, mut i| {
+            let pass = i.as_object_mut().unwrap().remove("pass").unwrap_or_default();
+            let mut open = me.passes.lock().unwrap();
+            let n = open.iter().position(|p| p.0 == pass && p.1 == cx.who().subject && p.2 == terms(&i)).ok_or_else(|| Error::denied("no pass").with_params(json!({"charged": false})))?;
+            open.remove(n);
+            drop(open);
             me.asked.lock().unwrap().push(i);
             me.says.lock().unwrap().take().unwrap_or_else(|| Ok(json!({"pictures": [picture(1)], "cost": {"amount": 0.04, "currency": "USD"}})))
         });
@@ -193,6 +223,10 @@ pub struct World {
 impl World {
     /// A product of these plugins beside the platform's own, each granted what it asks for.
     pub fn of(plugins: Vec<Arc<dyn Plugin>>, settings: &[(&str, Value)]) -> World {
+        World::with(plugins, settings, &[])
+    }
+    /// The same, where the operator gave a permission to one role.
+    pub fn with(plugins: Vec<Arc<dyn Plugin>>, settings: &[(&str, Value)], permissions: &[(&str, &str)]) -> World {
         let clock = FixedClock::at(1_800_000_000_000);
         let mut all: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds)];
         all.extend(plugins);
@@ -206,6 +240,9 @@ impl World {
         }
         for (id, s) in settings {
             p.settings.insert(id.to_string(), s.clone());
+        }
+        for (permission, role) in permissions {
+            p.permissions.insert(permission.to_string(), vec![role.to_string()]);
         }
         let core = Core::start(&Distribution { name: "t".into(), catalog: Catalog(all), profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()));
         World { core, clock }
@@ -240,4 +277,41 @@ impl World {
 }
 pub fn vendor_settings(address: &str) -> Value {
     json!({"address": address, "key": "a-pretend-key", "models": [{"id": "draw-1", "name": "Draw", "sizes": ["1024x1024"], "max_count": 4, "max_from": 4}]})
+}
+
+/// A small server on this machine: what it was asked, as head and body, and one answer for every question.
+pub struct Served {
+    pub address: String,
+    pub got: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+}
+pub fn serve(status: &'static str, answer: Value) -> Served {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/v1", l.local_addr().unwrap());
+    let got: Arc<Mutex<Vec<(String, Vec<u8>)>>> = Default::default();
+    let seen = got.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut head, mut len) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                    len = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            seen.lock().unwrap().push((head, body));
+            let a = answer.to_string();
+            write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{a}", a.len()).unwrap();
+        }
+    });
+    Served { address, got }
 }

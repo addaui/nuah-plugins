@@ -6,13 +6,14 @@
       "per_subject": true,
       "x-refs": "complete",
       "x-lifecycle": "user_content",
-      "required": ["title", "created", "updated"],
+      "required": ["title", "ready", "created", "updated"],
       "properties": {
         "title": {"type": "string", "maxLength": 120},
         "favourite": {"type": "boolean", "index": true},
+        "ready": {"type": "boolean", "index": true, "description": "False while it is still being brought in"},
         "latest": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
         "chosen": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
-        "model": {"type": "string"},
+        "model": {"type": "string", "index": true},
         "count": {"type": "integer", "minimum": 0},
         "created": {"type": "integer"},
         "updated": {"type": "integer", "index": true}
@@ -31,6 +32,9 @@
         "parent": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}},
         "files": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "retains"}}},
         "from": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}}},
+        "mask": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+        "marks": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+        "options": {"type": "object", "additionalProperties": {"type": ["string", "integer"]}},
         "origin": {"type": "string", "enum": ["made", "added"]},
         "prompt": {"type": "string"},
         "model": {"type": "string"},
@@ -58,8 +62,18 @@
           "size": {"type": "string"},
           "count": {"type": "integer"},
           "from": {"type": "array", "items": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}}},
+          "mask": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+          "marks": {"type": "string", "x-ref": {"to": "files.files", "as": "link"}},
+          "options": {"type": "object", "additionalProperties": {"type": ["string", "integer"]}},
           "parent": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}}
         }},
+        "how": {"type": "object", "description": "The model, size and options it is made with, also those taken from the version before", "properties": {
+          "model": {"type": "string"},
+          "size": {"type": "string"},
+          "options": {"type": "object", "additionalProperties": {"type": ["string", "integer"]}}
+        }},
+        "next": {"type": "string", "x-ref": {"to": "studio.runs", "as": "link"}, "description": "The run that was made in its place"},
+        "before": {"type": "string", "x-ref": {"to": "studio.runs", "as": "link"}},
         "state": {"type": "string", "index": true, "enum": ["running", "answered", "not_kept", "maybe_paid", "done"]},
         "why": {"type": "string"},
         "model": {"type": "string"},
@@ -67,6 +81,31 @@
         "revision": {"type": "string", "x-ref": {"to": "studio.revisions", "as": "link"}},
         "created": {"type": "integer", "index": true},
         "expires": {"type": "integer", "index": true}
+      }
+    },
+    "studio.passes": {
+      "type": "object",
+      "x-refs": "complete",
+      "x-lifecycle": "temporary",
+      "x-expires": "until",
+      "description": "Who may bring in pictures for whom, for a while",
+      "required": ["person", "by", "until"],
+      "properties": {
+        "person": {"type": "string"},
+        "by": {"type": "string"},
+        "until": {"type": "integer", "index": true}
+      }
+    },
+    "studio.moved": {
+      "type": "object",
+      "per_subject": true,
+      "x-refs": "complete",
+      "x-lifecycle": "operational",
+      "description": "Which projects were brought in, so that none comes twice or after it was deleted",
+      "required": ["whole", "at"],
+      "properties": {
+        "whole": {"type": "boolean"},
+        "at": {"type": "integer"}
       }
     }
   }
