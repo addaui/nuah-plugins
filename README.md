@@ -14,6 +14,8 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-schedule` | `schedule` | Does one of those things at a time a person sets, by the clock of their city |
 | `nuah-comments` | `comments` | Comments and answers on anything; whoever keeps the item says at the point `comments.item` who may read and write them |
 | `nuah-activity` | `activity` | One feed about any item, newest first: its comments, its history and what other plugins tell (`activity.source`) |
+| `nuah-sharing` | `sharing` | Share any item by a link: anyone, a PIN, people with an account, or named people (`sharing.item`) |
+| `nuah-export` | `exports` | Any item as one document, each plugin handing over its own part (`exports.part`) |
 | `nuah-connections` | `connections` | The services a person connected, in one list; each kind keeps its own key (`connections.kind`) |
 | `nuah-connection-web-address` | `connection-web-address` | A web address with an optional key, as a connection |
 | `nuah-github` | `github` | Read your repositories, files, issues and pull requests at GitHub, with a token of your own |

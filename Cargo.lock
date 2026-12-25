@@ -1883,6 +1883,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-export"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-comments",
+ "nuah-history",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-features"
 version = "0.23.0"
 dependencies = [
@@ -2129,6 +2140,18 @@ dependencies = [
  "nuah-adapters",
  "nuah-kernel",
  "serde_json",
+]
+
+[[package]]
+name = "nuah-sharing"
+version = "0.23.0"
+dependencies = [
+ "argon2",
+ "nuah-adapters",
+ "nuah-kernel",
+ "parking_lot 0.12.5",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2693,6 +2716,7 @@ dependencies = [
  "nuah-emoji",
  "nuah-entities",
  "nuah-excalidraw",
+ "nuah-export",
  "nuah-features",
  "nuah-files",
  "nuah-fonts",
@@ -2712,6 +2736,7 @@ dependencies = [
  "nuah-python",
  "nuah-runs",
  "nuah-schedule",
+ "nuah-sharing",
  "nuah-speech",
  "nuah-tasks",
  "nuah-telegram",

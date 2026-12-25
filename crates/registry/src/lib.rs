@@ -37,6 +37,8 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-comments", Arc::new(nuah_comments::Comments)),
         ("nuah-history", Arc::new(nuah_history::History)),
         ("nuah-activity", Arc::new(nuah_activity::Activity)),
+        ("nuah-sharing", Arc::new(nuah_sharing::Sharing::default())),
+        ("nuah-export", Arc::new(nuah_export::Export)),
         ("nuah-github", Arc::new(nuah_github::Github)),
         ("nuah-connections", Arc::new(nuah_connections::Connections)),
         ("nuah-connection-web-address", Arc::new(nuah_connection_web_address::WebAddress)),

@@ -84,7 +84,7 @@ impl Plugin for Export {
                 "input": {"type": "object", "required": ["on", "limit"], "properties": {"on": {"type": "array", "minItems": 1, "maxItems": PAGE, "items": item}, "in": {"type": "array", "items": item}, "of": {"type": "string"}, "after": {"type": "string"}, "limit": {"type": "integer"}}},
                 "output": {"type": ["object", "null"], "required": ["name", "items"], "properties": {"name": name, "items": {"type": "array"}, "next": {"type": ["string", "null"]}, "holds": {"type": "string"}}},
                 "data": {"type": "object", "required": ["parts"], "additionalProperties": false, "properties": {"parts": {"type": "array", "minItems": 1, "maxItems": 20, "items": name}}}}}},
-            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_BYTES, "x-tier": "owner", "description": "The most one export holds, in bytes"}}},
+            "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_BYTES, "title": "Size of one export", "x-tier": "owner", "x-apply": "live", "description": "The most one export holds, in bytes"}}},
             "permissions": {"exports.read": {"description": "Export what you can see", "default": ["admin", "member"]}},
             "operations": {
                 "exports.make": {"kind": "query", "permission": "exports.read", "description": "An item as one document: for each part, what a plugin keeps about it and about the items in it, as far as you may read it. `incomplete` names the parts that failed or did not fit. This is not a backup: it cannot be loaded again",

@@ -1055,6 +1055,16 @@
         },
         {
           "data": {
+            "parts": [
+              "comments"
+            ]
+          },
+          "extension_point": "exports.part",
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "data": {
             "events": [
               {
                 "fields": [
@@ -2256,6 +2266,47 @@
       "version": "0.3.0"
     },
     {
+      "crate": "nuah-export",
+      "defines": [
+        "exports.allow",
+        "exports.part"
+      ],
+      "description": "Any item as one document, with what every plugin keeps about it",
+      "fills": null,
+      "id": "@nuah/export",
+      "kind": "plugin",
+      "name": "Export",
+      "operations": [
+        "exports.make"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "exports.part@^1",
+          "exports.allow@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "max_bytes": {
+            "description": "The most one export holds, in bytes",
+            "maximum": 62914560,
+            "minimum": 1,
+            "title": "Size of one export",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-features",
       "defines": [],
       "description": "The Owner switches, replaces and configures the feature plugins of this instance; platform plugins stay with the operator",
@@ -2653,6 +2704,16 @@
       "provides": [
         {
           "extension_point": "activity.source",
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "data": {
+            "parts": [
+              "history"
+            ]
+          },
+          "extension_point": "exports.part",
           "optional": true,
           "priority": 0
         }
@@ -3641,6 +3702,47 @@
         },
         "type": "object"
       },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-sharing",
+      "defines": [
+        "sharing.item"
+      ],
+      "description": "Share any item by link: with anyone, with a PIN, with people who are signed in or with named people; pinned to a release or kept live. Whoever keeps the item says who may, and what is shown",
+      "fills": null,
+      "id": "@nuah/sharing",
+      "kind": "plugin",
+      "name": "Sharing",
+      "operations": [
+        "sharing.acknowledge",
+        "sharing.create",
+        "sharing.file",
+        "sharing.file_signed",
+        "sharing.import",
+        "sharing.list",
+        "sharing.open",
+        "sharing.open_signed",
+        "sharing.options",
+        "sharing.publish",
+        "sharing.releases",
+        "sharing.revoke",
+        "sharing.status",
+        "sharing.unacknowledge",
+        "sharing.update"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [
+          "sharing.item@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
       "version": "0.1.0"
     },
     {
