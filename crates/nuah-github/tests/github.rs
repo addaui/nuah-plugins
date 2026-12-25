@@ -361,7 +361,7 @@ fn a_repository_that_moved_is_found_at_github_under_its_new_address() {
     assert_eq!(got["issues"][0]["title"], "Moved along");
     let asked = w.asked.lock().unwrap();
     let there: Vec<&str> = asked.iter().filter(|a| a.0.starts_with("/repositories/7")).map(|a| a.1.as_str()).collect();
-    assert_eq!(there, ["", ADA], "first as the network Adapter follows it, then as Ada, at GitHub");
+    assert_eq!(there, [ADA], "asked once, as Ada, still at GitHub");
 }
 
 #[test]

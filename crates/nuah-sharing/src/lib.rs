@@ -141,8 +141,17 @@ struct Copy {
     about: Value,
 }
 
+/// Whether whoever made a link still has an open account here. Where nobody keeps a list of people it cannot be told, and the keeper of the
+/// item alone decides.
+fn maker_is_here(tx: &Tx, link: &Doc) -> Result<bool> {
+    Ok(tx.is_active(text(&link.body, "created_by"))? != Some(false))
+}
+
 /// An item as it is now, by the right of whoever shared it; none when that right or the item is gone.
 fn copy(tx: &mut Tx, link: &Doc) -> Result<Option<Copy>> {
+    if !maker_is_here(tx, link)? {
+        return Ok(None);
+    }
     let mut got = ask(tx, "copy", &item_of(link), text(&link.body, "created_by"), &link.body["options"])?;
     let Value::Array(parts) = got["parts"].take() else { return Ok(None) };
     // more than a link may hold is refused, so nobody takes a part for the whole
@@ -155,7 +164,7 @@ fn copy(tx: &mut Tx, link: &Doc) -> Result<Option<Copy>> {
 }
 
 fn stands(tx: &mut Tx, link: &Doc) -> Result<bool> {
-    Ok(!ask(tx, "stands", &item_of(link), text(&link.body, "created_by"), &link.body["options"])?.is_null())
+    Ok(maker_is_here(tx, link)? && !ask(tx, "stands", &item_of(link), text(&link.body, "created_by"), &link.body["options"])?.is_null())
 }
 
 // ---- links ---------------------------------------------------------------------------------------------
@@ -453,21 +462,21 @@ impl Plugin for Sharing {
         let maybe = |t: &str| json!({"type": [t, "null"]});
         let (audience, mode) = (json!({"type": "string", "enum": AUDIENCES}), json!({"type": "string", "enum": ["pinned", "live"]}));
         let people = json!({"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200}, "description": "The usernames people sign in with"});
-        let pin = json!({"type": "string", "minLength": 8, "maxLength": 64, "description": "Left out, one is made"});
+        let pin = json!({"type": "string", "minLength": 8, "maxLength": 64, "x-secret": true, "description": "Left out, one is made"});
         let name = json!({"type": "string", "maxLength": 40, "description": "A readable address, one link's own"});
         let options = json!({"type": "object", "description": "What to show of the item, in the words of whoever keeps it"});
         let person = json!({"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string"}, "display": maybe("string")}});
         let link = json!({"type": "object", "required": ["id", "on", "title", "audience", "people", "mode", "release", "options", "created_by", "created_at", "pin"], "properties": {"id": id, "on": item, "title": maybe("string"), "name": maybe("string"), "audience": audience,
             "people": {"type": "array", "items": person}, "mode": mode, "release": {"type": "integer"}, "options": options, "created_by": {"type": "string"}, "created_at": {"type": "integer"},
             "manage": {"type": "boolean", "description": "In a list: whether you may change it"},
-            "pin": {"type": ["string", "null"], "description": "Only in the answer to the call that set it; it cannot be read again"}}});
+            "pin": {"type": ["string", "null"], "x-secret": true, "description": "Only in the answer to the call that set it; it cannot be read again"}}});
         let part = json!({"type": "object", "required": ["id", "about"], "properties": {"id": id, "rev": {"type": "integer"}, "about": {"type": "object"}, "data": {"type": "object"}}});
         let mut part_or_none = part.clone();
         part_or_none["type"] = json!(["object", "null"]);
         let by_id = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id}});
         let done = json!({"type": "object"});
-        let open_in = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "name": name, "part": id, "pin": {"type": "string", "maxLength": 64}}});
-        let file_in = json!({"type": "object", "required": ["item"], "additionalProperties": false, "properties": {"id": id, "name": name, "item": item, "pin": {"type": "string", "maxLength": 64}}});
+        let open_in = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "name": name, "part": id, "pin": {"type": "string", "maxLength": 64, "x-secret": true}}});
+        let file_in = json!({"type": "object", "required": ["item"], "additionalProperties": false, "properties": {"id": id, "name": name, "item": item, "pin": {"type": "string", "maxLength": 64, "x-secret": true}}});
         let opened = json!({"type": "object", "required": ["link", "parts", "part"], "properties": {"link": {"type": "object", "required": ["id", "type", "title", "audience", "mode"]}, "parts": {"type": "array", "items": part}, "part": part_or_none}});
         let file = json!({"type": "object", "required": ["name", "type", "data"], "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "data": {"type": "string", "description": "base64"}}});
         let reasons = json!({

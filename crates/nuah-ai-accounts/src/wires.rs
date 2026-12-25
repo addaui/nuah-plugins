@@ -68,7 +68,7 @@ impl Line<'_> {
         if self.wire == Wire::Anthropic {
             req = req.header("anthropic-version", ANTHROPIC_VERSION);
         }
-        // both formats take it here, and it is the one header a client drops when a service sends it on to another address
+        // both formats take it here
         if let Some(k) = self.key {
             req = req.header("authorization", &format!("Bearer {k}"));
         }
@@ -78,8 +78,9 @@ impl Line<'_> {
             Some(_) => refusal(Category::Internal, "aiaccounts.no_answer", "The service did not answer. Whether it did the work, and charged for it, is not known").with_params(json!({"outcome": "unknown"})),
             None => refusal(Category::Internal, "aiaccounts.no_answer", "The service did not answer"),
         })?;
-        if origin(&r.url) != origin(&url) {
-            return Err(refusal(Category::Invalid, "aiaccounts.moved", "The service sent the request on to another address. Give that address if you trust it, and a new key: this one may have gone along"));
+        // the network keeps the key and the words at the address they were meant for
+        if origin(&r.url) != origin(&url) || (300..400).contains(&r.status) {
+            return Err(refusal(Category::Invalid, "aiaccounts.moved", "The service sent the request on to another address. Give that address if you trust it"));
         }
         // a careless service repeats the key it was sent
         let mut said = String::from_utf8_lossy(&r.body).to_string();

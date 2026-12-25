@@ -79,11 +79,11 @@ export class Link<Ops extends OpsOf<Ops> = Record<string, OperationTypes>> {
     return !!d && d.allowed !== false;
   }
 
-  #headers(command: boolean, key: string | undefined, extra?: Record<string, string>): Headers {
+  #headers(key: string | undefined, extra?: Record<string, string>): Headers {
     const h = new Headers({ "Content-Type": "application/json", "X-Nuah-Face": this.#o.face });
     const hash = this.#o.contract?.() ?? this.#desc?.contract;
     if (hash) h.set("X-Nuah-Contract", hash);
-    if (command && key) h.set("Idempotency-Key", key);
+    if (key) h.set("Idempotency-Key", key);
     for (const [k, v] of Object.entries(extra ?? {})) h.set(k, v);
     return h;
   }
@@ -97,13 +97,13 @@ export class Link<Ops extends OpsOf<Ops> = Record<string, OperationTypes>> {
   }
 
   async call<K extends keyof Ops & string>(op: K, input?: Ops[K]["input"], options: CallOptions = {}): Promise<Ops[K]["output"]> {
-    const command = (this.#desc?.operations[op]?.kind ?? "command") === "command";
-    const key = command ? options.idempotencyKey ?? newKey() : undefined;
+    // whatever may change something carries one: a retry after a lost answer must not do it, or pay for it, twice
+    const key = (this.#desc?.operations[op]?.kind ?? "command") !== "query" ? options.idempotencyKey ?? newKey() : undefined;
     const body = JSON.stringify(input ?? {});
     const url = `${this.#o.baseUrl}/link/call/${op}`;
     for (let attempt = 0; ; attempt++) {
       try {
-        const reply = options.onProgress ? await this.#xhr(url, body, key, options) : await this.#fetch(url, body, command, key, options);
+        const reply = options.onProgress ? await this.#xhr(url, body, key, options) : await this.#fetch(url, body, key, options);
         return this.#unwrap(reply.status, reply.body);
       } catch (e) {
         if (options.signal?.aborted) throw e;
@@ -115,10 +115,10 @@ export class Link<Ops extends OpsOf<Ops> = Record<string, OperationTypes>> {
     }
   }
 
-  async #fetch(url: string, body: string, command: boolean, key: string | undefined, o: CallOptions) {
+  async #fetch(url: string, body: string, key: string | undefined, o: CallOptions) {
     const f = this.#o.fetch ?? fetch;
     const signals = [o.signal, this.#o.timeoutMs ? AbortSignal.timeout(this.#o.timeoutMs) : undefined].filter((s): s is AbortSignal => !!s);
-    const res = await f(url, { method: "POST", headers: this.#headers(command, key, o.headers), credentials: "same-origin", body, signal: signals.length ? AbortSignal.any(signals) : undefined });
+    const res = await f(url, { method: "POST", headers: this.#headers(key, o.headers), credentials: "same-origin", body, signal: signals.length ? AbortSignal.any(signals) : undefined });
     return { status: res.status, body: await res.json().catch(() => null) };
   }
 
@@ -127,7 +127,7 @@ export class Link<Ops extends OpsOf<Ops> = Record<string, OperationTypes>> {
       const x = new XMLHttpRequest();
       x.open("POST", url);
       x.withCredentials = true;
-      this.#headers(true, key, o.headers).forEach((v, k) => x.setRequestHeader(k, v));
+      this.#headers(key, o.headers).forEach((v, k) => x.setRequestHeader(k, v));
       x.upload.onprogress = (e) => { if (e.lengthComputable) o.onProgress?.(e.loaded / e.total); };
       x.onerror = x.ontimeout = () => reject(new TypeError("network"));
       o.signal?.addEventListener("abort", () => { x.abort(); reject(o.signal?.reason); }, { once: true });

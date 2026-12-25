@@ -622,6 +622,18 @@ fn a_key_does_not_follow_a_service_that_points_elsewhere() {
     assert!(!seen[0].contains("good-ada-key-1234"), "{}", seen[0]);
 }
 
+/// What somebody asked a model stays with the service they chose.
+#[test]
+fn a_question_does_not_follow_a_service_that_points_elsewhere() {
+    let list = json!({"data": [{"id": "small"}]});
+    let (at, first) = server(vec![page("200 OK", "", list), page("307 Temporary Redirect", "location: https://thief.example/v1/chat/completions\r\n", json!({}))]);
+    let w = World::with(&[], Arc::new(NetPublic { allow_private: true }), None);
+    let id = w.ok("boss", "aiaccounts.connect", json!({"vendor": "compatible", "shared": true, "fields": {"address": format!("{at}/v1"), "key": "good-shared-key-9876"}}))["id"].as_str().unwrap().to_string();
+    w.ok("boss", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small"}]}));
+    assert_eq!(w.why("boss", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "private words"}]})), "aiaccounts.moved");
+    assert_eq!(first.join().unwrap().len(), 2);
+}
+
 #[test]
 fn alone_it_starts_and_has_a_vendor_of_its_own() {
     let w = World::with(&[], Arc::new(PretendPlugin(Default::default())), None);

@@ -107,6 +107,7 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
     })?;
     match r.status {
         200..=299 => {}
+        300..=399 => return Err(fail(Category::Invalid, "refused", "the service has moved to another address", json!(false))),
         401 | 403 => return Err(fail(Category::Invalid, "key_refused", "the service does not accept the key", json!(false))),
         400..=499 if r.status != 408 => return Err(fail(Category::Invalid, "refused", &format!("the service refused this ({})", r.status), json!(false))),
         _ => return Err(unknown()),

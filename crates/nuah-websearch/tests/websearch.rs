@@ -387,11 +387,9 @@ fn each_provider_is_asked_as_its_documentation_says_and_read_right() {
     assert_eq!(ask("exa"), json!([{"title": "Rust 1.100 | Blog", "url": "https://blog.example/a", "snippet": "A point release. URL: in the text"}, {"title": "Releases", "url": "https://git.example/r", "snippet": "Rust"}]));
     assert_eq!(ask("parallel"), json!([{"title": "P", "url": "https://p.example/", "snippet": "first second"}]));
     let sent = r.web.sent.lock().unwrap();
-    // looked at first without the key and without the question
-    assert_eq!((sent[0].url.as_str(), sent[0].headers.len()), ("https://api.search.brave.com/res/v1/web/search", 0));
-    assert_eq!(sent[1].url, "https://api.search.brave.com/res/v1/web/search?q=tea+%26+milk&count=5");
-    assert!(sent[1].headers.contains(&("x-subscription-token".into(), "made-up-brave".into())));
-    assert!(sent[4].headers.contains(&("mcp-session-id".into(), "s-1".into())), "the session goes on");
+    assert_eq!(sent[0].url, "https://api.search.brave.com/res/v1/web/search?q=tea+%26+milk&count=5");
+    assert!(sent[0].headers.contains(&("x-subscription-token".into(), "made-up-brave".into())));
+    assert!(sent[3].headers.contains(&("mcp-session-id".into(), "s-1".into())), "the session goes on");
 }
 
 #[test]
@@ -469,9 +467,7 @@ fn a_key_does_not_follow_a_redirect_to_a_second_server() {
         r.order(&[id]);
         assert_eq!(r.find("tea").unwrap_err().params["tried"][0]["reason"], "moved", "{id}");
         assert!(!asked.lock().unwrap().is_empty());
-        let got = got.lock().unwrap();
-        assert!(!got.is_empty(), "the Adapter does follow");
-        assert!(got.iter().all(|g| !g.contains(KEY) && !g.contains("tea")), "{id}: {got:?}");
+        assert!(got.lock().unwrap().is_empty(), "{id}: neither the key nor the question went on");
     }
 }
 

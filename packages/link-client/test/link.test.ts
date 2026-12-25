@@ -49,6 +49,22 @@ describe("Link.call", () => {
     expect(keys).toHaveLength(3);
   });
 
+  it("gives outside work a key too, so a retry does not do it twice, and a Query none", async () => {
+    const kinds = { "pictures.make": "outbound", "tasks.list": "query" };
+    const operations = Object.fromEntries(Object.entries(kinds).map(([k, kind]) => [k, { kind }]));
+    const keys: (string | null)[] = [];
+    const f = vi.fn(async (u: string, init: RequestInit) => {
+      if (u.endsWith("/describe")) return reply({ operations });
+      keys.push((init.headers as Headers).get("Idempotency-Key"));
+      return reply({ ok: true, output: {} });
+    });
+    const l = link(f as unknown as typeof fetch);
+    await l.describe();
+    await l.call("pictures.make", {});
+    await l.call("tasks.list", {});
+    expect(keys).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/), null]);
+  });
+
   it("uses the key the caller made, so a retry of the whole mutation reuses it", async () => {
     const f = vi.fn(async () => reply({ ok: true, output: { id: "t1" } }));
     await link(f as unknown as typeof fetch).call("tasks.update", { id: "t1" }, { idempotencyKey: "k-1" });

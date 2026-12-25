@@ -202,7 +202,7 @@ impl Plugin for Connections {
                     "output": {"type": "object", "required": ["connection"], "properties": {"connection": {"type": ["object", "null"], "required": ["id", "account", "status"], "properties": {"id": id, "account": maybe("string"), "status": {"type": "string"}}}}}},
                 "connections.connect": {"kind": "outbound", "permission": "connections.use", "description": "Connect a service with the fields its kind asks for. The key goes to the kind's plugin and is never shown again",
                     "reasons": {"connections.missing_field": "A field the service needs was left empty", "connections.bad_field": "A field is too long or spans lines", "connections.unavailable": off, "connections.too_many": "You have as many connections as one person may have"},
-                    "input": {"type": "object", "required": ["kind"], "additionalProperties": false, "properties": {"kind": name, "fields": {"type": "object"}, "label": label}}, "output": answer},
+                    "input": {"type": "object", "required": ["kind"], "additionalProperties": false, "properties": {"kind": name, "fields": {"type": "object", "x-secret": true}, "label": label}}, "output": answer},
                 "connections.check": {"kind": "outbound", "permission": "connections.use", "description": "Ask the service how a connection is now. When it does not answer, the connection stays and says so",
                     "reasons": {"connections.unavailable": off, "connections.busy": "It is still being connected"}, "input": by_id, "output": answer},
                 "connections.rename": {"kind": "command", "permission": "connections.use", "description": "Give a connection a name of your own; an empty one takes it away",

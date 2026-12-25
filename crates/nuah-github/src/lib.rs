@@ -110,6 +110,7 @@ pub struct Github;
 impl Plugin for Github {
     fn manifest(&self) -> Manifest {
         let s = |max: u32| json!({"type": "string", "maxLength": max});
+        let secret = json!({"type": "string", "maxLength": 500, "x-secret": true});
         let string = json!({"type": "string"});
         let whole = json!({"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64});
         let time = json!({"type": ["integer", "null"], "minimum": -9_007_199_254_740_991i64, "maximum": 9_007_199_254_740_991u64});
@@ -160,7 +161,7 @@ impl Plugin for Github {
                 "wait_seconds": {"type": "integer", "minimum": 1, "maximum": 60, "default": 20, "title": "Seconds to wait for GitHub", "x-tier": "operator", "x-apply": "live"}}},
             "operations": {
                 "github.connect": {"kind": "outbound", "permission": "github.use", "description": "Try a token at GitHub and, if it works, keep it as your secret. Says whose it is and when it ends",
-                    "input": object(json!(["fields"]), json!({"id": id, "fields": object(json!(["token"]), json!({"token": s(500)}))})), "output": is_account,
+                    "input": object(json!(["fields"]), json!({"id": id, "fields": object(json!(["token"]), json!({"token": secret}))})), "output": is_account,
                     "reasons": {"github.bad_token": "GitHub did not accept that token", "github.busy": whys["github.busy"], "github.unreachable": whys["github.unreachable"], "github.refused": whys["github.refused"]},
                     "effects": {"changes": "Keeps the token as your secret, in place of an earlier one", "external": "Asks GitHub whose token it is", "recovery": "reversible", "undo": "github.disconnect", "retry": "safe", "cancel": "finishes"}},
                 "github.check": {"kind": "outbound", "permission": "github.use", "description": "Ask GitHub whether a connection still works", "input": by_id, "output": is_checked, "reasons": whys,
@@ -169,7 +170,7 @@ impl Plugin for Github {
                     "output": object(json!(["forgotten"]), json!({"forgotten": {"type": "boolean"}})),
                     "effects": {"changes": "Deletes your token here", "recovery": "irreversible"}},
                 "github.keep": {"kind": "command", "permission": "github.use", "description": "Keep a token of your own without trying it (github.connect calls this once it has)",
-                    "input": object(json!(["id", "token"]), json!({"id": id, "token": s(500)})), "output": object(json!([]), json!({})),
+                    "input": object(json!(["id", "token"]), json!({"id": id, "token": secret})), "output": object(json!([]), json!({})),
                     "effects": {"changes": "Keeps the token as your secret, in place of an earlier one", "recovery": "reversible", "undo": "github.disconnect"}},
                 "github.repos": reads("The repositories you can reach, the last changed first", input(json!([]), json!({})),
                     object(json!(["repos", "next"]), json!({"next": next, "repos": list(&object(json!(["repo", "description", "private", "branch", "updated", "url"]), json!({"repo": string, "description": string, "private": {"type": "boolean"}, "branch": string, "updated": time, "url": string})))}))),

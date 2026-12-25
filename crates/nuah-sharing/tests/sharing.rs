@@ -214,6 +214,35 @@ fn a_link_stands_on_the_right_of_whoever_shared_it() {
     }
 }
 
+/// Whoever shared it has no open account any more: their links stop at once, and stand again when the account does.
+#[test]
+fn a_link_of_somebody_whose_account_is_closed_opens_for_nobody() {
+    let w = World::new();
+    let (ann, root) = (w.who("ann"), w.who("root"));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let links = [w.share(&ann, "p1", json!({"mode": "live"})), w.share(&ann, "p1", json!({"mode": "pinned"}))];
+    let shut = |yes: bool| w.ok(&root, "auth.account.update", json!({"subject": ann.subject, "disabled": yes}));
+    shut(true);
+    for l in &links {
+        assert_eq!(reason(w.stranger("sharing.open", json!({"id": l["id"]}))), "NotFound");
+        assert_eq!(reason(w.stranger("sharing.file", json!({"id": l["id"], "item": pic("p1")}))), "NotFound");
+    }
+    shut(false);
+    assert!(links.iter().all(|l| w.words(l) == "waves"), "nothing was lost");
+}
+
+/// The answer of a call is kept a day for a retry with the same key. The PIN is not in it.
+#[test]
+fn a_pin_is_told_once_and_not_to_a_retry() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea"}));
+    let ask = || w.core.call_as(&ann, "sharing.create", json!({"on": pic("p1"), "audience": "pin", "pin": "open-sesame"}), Some("k")).unwrap();
+    assert_eq!(ask().output["pin"], "open-sesame");
+    let again = ask();
+    assert!(again.replayed && again.output["pin"].is_null() && again.left_out == ["pin"], "{again:?}");
+}
+
 /// A picture that is deleted is not a right that was lost: what was published of it stays, and what shows it as it is now has nothing to show.
 #[test]
 fn a_release_outlives_its_item_and_a_live_link_does_not() {
@@ -366,12 +395,12 @@ fn alone_it_runs_and_shares_nothing() {
     assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1")}))), "NotFound");
     assert_eq!(reason(w.stranger("sharing.open", json!({"id": "x"}))), "NotFound");
     // a link whose keeper is not running cannot say whether it still stands
-    w.ok(&mover(), "sharing.import", moved(true));
+    w.ok(&mover(), "sharing.import", moved(true, "ann"));
     assert_eq!(reason(w.stranger("sharing.open", json!({"id": "L1", "pin": "12345678"}))), "NotFound");
 }
 
-fn moved(done: bool) -> Value {
-    json!({"links": [{"id": "L1", "on": pic("p1"), "title": "Sea", "audience": "pin", "pin": "12345678", "people": [], "mode": "pinned", "release": 3, "options": {}, "created_by": "ann", "created_at": 5, "done": done}],
+fn moved(done: bool, by: &str) -> Value {
+    json!({"links": [{"id": "L1", "on": pic("p1"), "title": "Sea", "audience": "pin", "pin": "12345678", "people": [], "mode": "pinned", "release": 3, "options": {}, "created_by": by, "created_at": 5, "done": done}],
         "releases": [{"link": "L1", "number": 3, "at": 6, "by": "ann", "home": "p1", "shows": [], "about": {}, "parts": [{"id": "p1", "rev": 4, "about": {"title": "Sea"}, "data": {"words": "old"}}]}]})
 }
 
@@ -380,14 +409,14 @@ fn moved(done: bool) -> Value {
 fn links_from_elsewhere_keep_their_id_pin_and_release_and_come_in_once() {
     let w = World::new();
     let ann = w.who("ann");
-    assert_eq!(w.call(&ann, "sharing.import", moved(true)).unwrap_err().category, Category::Denied);
+    assert_eq!(w.call(&ann, "sharing.import", moved(true, &ann.subject)).unwrap_err().category, Category::Denied);
     let open = |pin: &str| w.stranger("sharing.open", json!({"id": "L1", "pin": pin}));
-    w.ok(&mover(), "sharing.import", moved(false));
+    w.ok(&mover(), "sharing.import", moved(false, &ann.subject));
     assert_eq!(reason(open("12345678")), "NotFound", "not all of it is here");
-    assert_eq!(w.ok(&mover(), "sharing.import", moved(true))["imported"], 1);
+    assert_eq!(w.ok(&mover(), "sharing.import", moved(true, &ann.subject))["imported"], 1);
     assert_eq!(open("12345678").unwrap()["part"]["data"]["words"], "old");
     assert_eq!(reason(open("12345679")), "sharing.bad_pin");
-    let mut again = moved(true);
+    let mut again = moved(true, &ann.subject);
     again["links"][0]["audience"] = json!("anyone");
     again["releases"][0]["parts"][0]["data"]["words"] = json!("other");
     assert_eq!(w.ok(&mover(), "sharing.import", again)["imported"], 0);

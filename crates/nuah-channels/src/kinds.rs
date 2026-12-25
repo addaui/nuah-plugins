@@ -186,7 +186,7 @@ impl Plugin for Kind {
                 conns(ns): {"type": "object", "per_subject": true, "required": ["label"], "properties": {"label": {"type": "string", "maxLength": 100}, "enabled": {"type": "boolean"}, "fields": {"type": "object"}, "created": {"type": "integer"}}}}}},
             "operations": {
                 format!("{ns}.add"): {"kind": "command", "permission": "channels.use", "description": format!("Connect {}", sp.title),
-                    "input": {"type": "object", "required": ["label", "fields"], "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 100}, "fields": {"type": "object"}}, "additionalProperties": false},
+                    "input": {"type": "object", "required": ["label", "fields"], "properties": {"label": {"type": "string", "minLength": 1, "maxLength": 100}, "fields": {"type": "object", "x-secret": true}}, "additionalProperties": false},
                     "reasons": {format!("{ns}.bad_field"): "A field is missing or not valid", format!("{ns}.too_many"): "At most 10 connections of a kind"}},
                 format!("{ns}.update"): {"kind": "command", "permission": "channels.use", "input": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}, "label": {"type": "string", "maxLength": 100}, "enabled": {"type": "boolean"}}, "additionalProperties": false}},
                 format!("{ns}.remove"): {"kind": "command", "permission": "channels.use", "input": by_id.clone()},

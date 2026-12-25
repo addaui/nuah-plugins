@@ -68,12 +68,12 @@ impl Plugin for WebAddress {
             "data": {"schema": {"version": 1, "collections": {KEPT: {"type": "object", "x-refs": "complete", "per_subject": true, "required": ["address", "keyed"], "properties": {"address": {"type": "string"}, "keyed": {"type": "boolean"}}}}}},
             "operations": {
                 "webaddress.connect": {"kind": "outbound", "permission": "webaddress.use", "description": "Ask an address, and keep it with its key under this id when it answers well", "reasons": reasons,
-                    "input": {"type": "object", "required": ["id", "fields"], "additionalProperties": false, "properties": {"id": id, "fields": {"type": "object", "required": ["address"], "additionalProperties": false, "properties": {"address": {"type": "string", "maxLength": 2000}, "key": {"type": "string", "maxLength": 2000}}}}}, "output": answer},
+                    "input": {"type": "object", "required": ["id", "fields"], "additionalProperties": false, "properties": {"id": id, "fields": {"type": "object", "required": ["address"], "additionalProperties": false, "properties": {"address": {"type": "string", "maxLength": 2000}, "key": {"type": "string", "maxLength": 2000, "x-secret": true}}}}}, "output": answer},
                 "webaddress.check": {"kind": "outbound", "permission": "webaddress.use", "description": "Ask a kept address again", "reasons": reasons, "input": by_id, "output": answer},
                 "webaddress.get": {"kind": "query", "permission": "webaddress.use", "description": "An address you kept, and whether it has a key", "input": by_id,
                     "output": {"type": "object", "required": ["address", "keyed"], "properties": {"address": {"type": "string"}, "keyed": {"type": "boolean"}}}},
                 "webaddress.keep": {"kind": "command", "permission": "webaddress.use", "description": "Keep an address and its key under a new id (used by webaddress.connect)", "reasons": reasons,
-                    "input": {"type": "object", "required": ["id", "address"], "additionalProperties": false, "properties": {"id": id, "address": {"type": "string", "maxLength": 2000}, "key": {"type": "string", "maxLength": 2000}}}, "output": done},
+                    "input": {"type": "object", "required": ["id", "address"], "additionalProperties": false, "properties": {"id": id, "address": {"type": "string", "maxLength": 2000}, "key": {"type": "string", "maxLength": 2000, "x-secret": true}}}, "output": done},
                 "webaddress.disconnect": {"kind": "command", "permission": "webaddress.use", "description": "Forget an address and its key", "input": by_id, "output": {"type": "object"}}
             }
         }))

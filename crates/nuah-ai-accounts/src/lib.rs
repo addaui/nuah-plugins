@@ -344,7 +344,9 @@ impl Plugin for AiAccounts {
         let messages = json!({"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "object", "required": ["role", "content"], "additionalProperties": false,
             "properties": {"role": {"type": "string", "enum": ["system", "user", "assistant"]}, "content": {"type": "string", "minLength": 1, "maxLength": 2_000_000}}}});
         let max = json!({"type": "integer", "minimum": 1, "maximum": 1_000_000, "description": "The most tokens the answer may have"});
-        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": word(500)}});
+        let mut secret = word(500);
+        secret["x-secret"] = json!(true);
+        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": secret}});
         let answer = json!({"type": "object", "required": ["text", "usage"], "properties": {"text": {"type": "string"}, "cut": {"type": "boolean", "description": "The answer stopped at the limit"},
             "usage": {"type": "object", "required": ["input", "output"], "properties": {"input": {"type": "integer"}, "output": {"type": "integer"}}},
             "cost": {"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}}}});
@@ -358,7 +360,7 @@ impl Plugin for AiAccounts {
         let mut ask = op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
             "properties": {"model": word(300), "messages": messages, "max": max}}), &answer);
         ask["hooks"] = json!({"before": {"reads": ["model", "max"], "veto": true}});
-        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": word(500)}});
+        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret}});
         let aim = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id, "model": word(200)}});
         let aimed = json!({"type": "object", "required": ["address", "wire"]});
         serde_json::from_value(json!({

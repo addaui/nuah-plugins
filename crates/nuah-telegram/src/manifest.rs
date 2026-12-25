@@ -17,7 +17,7 @@ pub fn manifest() -> Manifest {
     let state = json!({"type": "string", "enum": ["active", "needs_chat", "needs_key", "needs_yes", "error", "off"]});
     let by_id = object(&["id"], json!({"id": id}));
     let done = object(&["ok"], json!({"ok": {"type": "boolean"}}));
-    let fields = object(&["token"], json!({"token": {"type": "string"}, "label": {"type": "string"}, "chat_id": {"type": "string"}}));
+    let fields = object(&["token"], json!({"token": {"type": "string", "x-secret": true}, "label": {"type": "string"}, "chat_id": {"type": "string"}}));
     let answer = |more: Value| {
         let mut p = json!({"account": name, "status": state, "message": words});
         p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -76,7 +76,7 @@ pub fn manifest() -> Manifest {
             "telegram.check": {"kind": "outbound", "permission": "telegram.use", "description": "Ask Telegram whether the bot still works, and give your yes to reading it for another year",
                 "input": by_id, "output": answer(json!({})), "reasons": refused, "effects": asks("Renews your approval to read the bot", "safe")},
             "telegram.link": {"kind": "command", "permission": "telegram.use", "description": "A word that links one chat, once, within an hour: press Start behind `url`, add the bot to a group with `group_url`, or write `/start <code>` in the chat",
-                "input": by_id, "output": object(&["code", "until"], json!({"code": {"type": "string"}, "until": time, "url": {"type": "string"}, "group_url": {"type": "string"}})), "effects": own("Replaces an earlier word that was not used")},
+                "input": by_id, "output": object(&["code", "until"], json!({"code": {"type": "string", "x-secret": true}, "until": time, "url": {"type": "string", "x-secret": true}, "group_url": {"type": "string", "x-secret": true}})), "effects": own("Replaces an earlier word that was not used")},
             "telegram.unlink": {"kind": "command", "permission": "telegram.use", "description": "Stop reading a chat and writing to it", "input": object(&["id", "chat"], json!({"id": id, "chat": id})), "output": done, "effects": own("Forgets the chat and its messages")},
             "telegram.update": {"kind": "command", "permission": "telegram.use", "description": "Rename a bot, or switch it off and on. What is written while it is off is not read later",
                 "input": object(&["id"], json!({"id": id, "label": {"type": "string", "maxLength": NAME_LIMIT}, "enabled": {"type": "boolean"}})), "output": object(&["id"], json!({"id": id})), "reasons": refused, "effects": own("Changes the name, or whether the bot is read and may write")},
@@ -97,7 +97,7 @@ pub fn manifest() -> Manifest {
             "telegram.look": {"kind": "query", "permission": "telegram.use", "description": "Whether a bot is to be read and from where (used by telegram.poll)", "input": by_id,
                 "output": object(&["read"], json!({"read": {"type": "boolean"}, "trouble": {"type": "boolean"}, "offset": number}))},
             "telegram.keep": {"kind": "command", "permission": "telegram.use", "description": "Keep a bot Telegram knows, and your yes to reading it (used by telegram.connect and telegram.check)",
-                "input": object(&["id", "bot", "bot_id"], json!({"id": id, "bot": name, "bot_id": id, "token": {"type": "string"}, "label": {"type": "string"}, "chat_id": id})), "output": answer(json!({})), "reasons": refused, "effects": own("Keeps the bot")},
+                "input": object(&["id", "bot", "bot_id"], json!({"id": id, "bot": name, "bot_id": id, "token": {"type": "string", "x-secret": true}, "label": {"type": "string"}, "chat_id": id})), "output": answer(json!({})), "reasons": refused, "effects": own("Keeps the bot")},
             "telegram.trouble": {"kind": "command", "permission": "telegram.use", "description": "Keep why a bot cannot be read (used by telegram.poll and telegram.send)",
                 "input": object(&["id", "problem"], json!({"id": id, "problem": {"type": "string", "enum": ["", "needs_key", "webhook"]}})), "output": done, "effects": own("Changes how the bot is shown")},
             "telegram.take": {"kind": "command", "permission": "telegram.use", "description": "Take in one update, once (used by telegram.poll)",

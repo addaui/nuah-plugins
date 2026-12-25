@@ -88,25 +88,16 @@ pub fn file_path(path: &str) -> Result<String> {
 /// Ask GitHub for `path` with this token. An error of the network Adapter is not passed on: it could name the address.
 pub fn ask(cx: &Outbound, token: &str, path: &str) -> Result<Answer> {
     let seconds = cx.settings()["wait_seconds"].as_u64().unwrap_or(20).max(1);
-    let fetch = |url: &str| -> Result<NetResponse> {
-        let req = NetRequest { max_bytes: MAX_ANSWER, timeout_ms: seconds * 1000, ..NetRequest::get(url) }
-            .header("Authorization", &format!("Bearer {token}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "nuah");
-        let got = cx.net()?.fetch(&req).map_err(|_| unreachable())?;
-        // what another host answered after a redirect is not GitHub's word
-        match got.url.strip_prefix(API).is_some_and(|p| p.starts_with('/')) {
-            true => Ok(got),
-            false => Err(refused("GitHub sent the request to another place")),
-        }
-    };
-    let url = format!("{API}{path}");
-    let mut got = fetch(&url)?;
-    // the network Adapter follows a renamed repository without the token; still at GitHub, so it is asked once more with it
-    if got.url != url && !(200..300).contains(&got.status) {
-        let moved = got.url.clone();
-        got = fetch(&moved)?;
+    // a renamed repository is found by a redirect: the token goes along at GitHub itself, and nowhere else
+    let req = NetRequest { max_bytes: MAX_ANSWER, timeout_ms: seconds * 1000, ..NetRequest::get(&format!("{API}{path}")) }
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .header("User-Agent", "nuah");
+    let got = cx.net()?.fetch(&req).map_err(|_| unreachable())?;
+    // what another host answered after a redirect is not GitHub's word
+    if !got.url.strip_prefix(API).is_some_and(|p| p.starts_with('/')) {
+        return Err(refused("GitHub sent the request to another place"));
     }
     let body = serde_json::from_slice(&got.body).unwrap_or(Value::Null);
     Ok(Answer { status: got.status, body, headers: got.headers, whole: !got.truncated, now: cx.now() })

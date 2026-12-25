@@ -227,7 +227,7 @@ impl Plugin for WebSearch {
                     "effects": {"changes": "Who is sent the questions people search for", "recovery": "reversible", "undo": "websearch.order", "retry": "safe"},
                     "reasons": {"websearch.unknown_provider": "No installed plugin offers this provider", "websearch.same_id": "Two plugins offer a provider under this id"}},
                 "websearch.key": {"kind": "outbound", "permission": "websearch.manage", "description": "Give a provider its key, or take it away with null. Nobody can read it back",
-                    "input": obj(json!({"id": id, "key": {"type": ["string", "null"], "minLength": 8, "maxLength": 500}}), &["id", "key"]), "output": obj(json!({}), &[]),
+                    "input": obj(json!({"id": id, "key": {"type": ["string", "null"], "minLength": 8, "maxLength": 500, "x-secret": true}}), &["id", "key"]), "output": obj(json!({}), &[]),
                     "effects": {"changes": "Replaces or forgets the provider's key", "external": "Nothing outside is reached; the provider keeps the key here", "recovery": "irreversible", "retry": "safe", "cancel": "finishes"},
                     "reasons": {"websearch.unknown_provider": "No installed plugin offers this provider", "websearch.same_id": "Two plugins offer a provider under this id", "websearch.no_key_needed": "This provider takes no key", "websearch.key_not_kept": "The provider did not keep the key"}},
                 "websearch.test": {"kind": "outbound", "permission": "websearch.manage", "description": "Ask one provider the same small question and say whether it works; it need not be on the list",
