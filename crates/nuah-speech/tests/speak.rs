@@ -144,7 +144,7 @@ fn it_is_counted_for_the_person_without_a_word_of_the_text() {
     let (v, usage) = (sound(), Usage::default());
     let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(usage.clone()), Arc::new(Budgets("allowed", "0.1.0"))], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))]);
     call(&c, "ada", "speak.read", json!({"text": "secret"})).unwrap();
-    assert_eq!(*usage.0.lock().unwrap(), [("ada".to_string(), json!({"source": "speak", "what": ALLOY, "units": {"letters": 6}, "ok": true}))]);
+    assert_eq!(*usage.0.lock().unwrap(), [("ada".to_string(), json!({"source": "speak", "what": ALLOY, "units": {"letters": 6}, "ok": true, "shared": true}))]);
 }
 
 #[test]
@@ -178,8 +178,14 @@ fn both_plugins_live_together_and_the_log_holds_nothing_that_was_said() {
     let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(Transcribe), Arc::new(TranscribeCompat), Arc::new(diary.clone())], &[(COMPAT, set_up(&says.url, json!({"voice": "alloy"}))), ("@nuah/transcribe-compat", set_up(&hears.url, json!({})))]);
     call(&c, "ada", "speak.read", json!({"text": "pineapple"})).unwrap();
     assert_eq!(reason(call(&c, "ada", "transcribe.text", json!({"mime": "audio/ogg", "data": STANDARD.encode("pineapple")}))), "transcribe.refused");
-    let log = diary.0.lock().unwrap().join("\n");
-    assert!(log.contains("transcribe.text"), "the failure is in the log: {log}");
+    // the log is written on a thread of its own, in order; the last line is this failure
+    let written = || diary.0.lock().unwrap().join("\n");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !written().contains("\"transcribe.text\"") && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let log = written();
+    assert!(log.contains("\"transcribe.text\""), "the failure is in the log: {log}");
     for word in ["pineapple", &STANDARD.encode("pineapple"), KEY, "127.0.0.1"] {
         assert!(!log.contains(word), "{word} in {log}");
     }

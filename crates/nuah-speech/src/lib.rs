@@ -102,7 +102,8 @@ pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Val
     // as this plugin, not as the person: the vendor's operation is for this plugin only, so nobody goes around the budget
     let done = cx.call_as_self(text(by, "op"), input).map_err(|e| told(ns, &e));
     if cx.provider("usage").is_some() {
-        let mut line = json!({"source": ns, "what": by["id"], "units": units, "ok": done.is_ok()});
+        // called as this plugin, a vendor can only spend what the administrator set up for everyone
+        let mut line = json!({"source": ns, "what": by["id"], "units": units, "ok": done.is_ok(), "shared": true});
         if let Some(item) = item {
             line["item"] = item;
         }

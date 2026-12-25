@@ -55,7 +55,7 @@ fn a_file_is_heard_for_its_owner_and_for_nobody_else() {
     assert_eq!(call(&c, "ada", "transcribe.text", json!({"file": id})).unwrap()["text"], "Buy milk.");
     let body = String::from_utf8_lossy(&v.last().2).to_string();
     assert!(body.contains("filename=\"sound.mp3\"") && body.contains("ID3 hello") && !body.contains("lawyer"), "the vendor does not need its name");
-    assert_eq!(*usage.0.lock().unwrap(), [("ada".to_string(), json!({"source": "transcribe", "what": "@nuah/transcribe-compat:compat", "units": {"bytes": 9}, "ok": true, "item": {"type": "files.file", "id": id}}))]);
+    assert_eq!(*usage.0.lock().unwrap(), [("ada".to_string(), json!({"source": "transcribe", "what": "@nuah/transcribe-compat:compat", "units": {"bytes": 9}, "ok": true, "shared": true, "item": {"type": "files.file", "id": id}}))]);
 }
 
 #[test]

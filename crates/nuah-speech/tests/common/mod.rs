@@ -77,7 +77,7 @@ impl Plugin for Usage {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"],
             "operations": {"usage.record": {"kind": "command", "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": {"type": "object"},
-                "cost": {"type": "object"}, "item": {"type": "object", "required": ["type", "id"]}, "ok": {"type": "boolean"}}}, "output": {"type": "object"}}}}))
+                "cost": {"type": "object"}, "item": {"type": "object", "required": ["type", "id"]}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
