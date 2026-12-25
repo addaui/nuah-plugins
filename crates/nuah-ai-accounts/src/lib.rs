@@ -280,12 +280,17 @@ fn afford(cx: &Outbound) -> Result<()> {
     Err(Error::reason(Category::Denied, "aiaccounts.budget", "A budget stops this").with_params(json!({"reason": b["reason"]})))
 }
 
-/// Tell Usage. Only of a shared account: a record cannot yet say that it is private, and one that is added up would tell of the account.
-fn note(cx: &Outbound, id: &str, model: &str, answer: Option<&Value>) {
+/// Tell Usage. A record is the person's alone unless it says `shared`. That of a private account does not name the account either, so
+/// nobody who comes by it learns which one it was.
+fn note(cx: &Outbound, shared: bool, id: &str, model: &str, answer: Option<&Value>) {
     if cx.provider("usage").is_none() {
         return;
     }
-    let mut r = json!({"source": "aiaccounts", "what": model, "units": {"calls": 1}, "item": {"type": "aiaccounts.account", "id": id}, "ok": answer.is_some()});
+    let mut r = json!({"source": "aiaccounts", "what": model, "units": {"calls": 1}, "ok": answer.is_some()});
+    if shared {
+        r["shared"] = json!(true);
+        r["item"] = json!({"type": "aiaccounts.account", "id": id});
+    }
     if let Some(a) = answer {
         r["units"]["input_tokens"] = a["usage"]["input"].clone();
         r["units"]["output_tokens"] = a["usage"]["output"].clone();
@@ -525,9 +530,7 @@ impl Plugin for AiAccounts {
                 run["max"] = i["max"].clone();
             }
             let a = reach(cx, p["shared"] == true, run);
-            if p["shared"] == true {
-                note(cx, text(&p, "id"), text(&p, "model"), a.as_ref().ok());
-            }
+            note(cx, p["shared"] == true, text(&p, "id"), text(&p, "model"), a.as_ref().ok());
             a
         });
         b.op("aiaccounts.mine.keep", |tx, i| keep(tx, false, &i));

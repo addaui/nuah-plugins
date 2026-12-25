@@ -139,7 +139,7 @@ impl Plugin for Usage {
         let units = json!({"type": "object", "additionalProperties": {"type": "number"}});
         serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "operations": {"usage.record": {"kind": "command", "public": true, "output": {"type": "object"},
             "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": units,
-                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}}}}}})).unwrap()
+                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let kept = self.0.clone();
@@ -326,9 +326,9 @@ fn a_private_account_is_seen_used_and_counted_by_nobody_else() {
     }
     assert!(w.left().is_empty(), "nothing was sent for them");
     w.settle();
-    // no event and no use tells of it: whoever listens to everything, or adds everything up, would learn of it
+    // no event tells of it, or whoever listens to everything would know. Her use is hers: not marked shared, and without the account's id
     assert!(!w.heard.lock().iter().any(|h| h.contains("aiaccounts.changed")));
-    assert_eq!(*w.used.lock(), Vec::<Value>::new());
+    assert_eq!(*w.used.lock(), [json!({"by": "ada", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1, "input_tokens": 1000, "output_tokens": 100}, "cost": {"amount": 0.003, "currency": "USD"}, "ok": true}})]);
     assert_eq!(w.mine("ada").len(), 1);
 }
 
@@ -433,8 +433,8 @@ fn use_of_a_shared_account_is_told_and_a_full_book_loses_no_answer() {
     w.call("sam", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "fail"}]})).unwrap_err();
     let item = json!({"type": "aiaccounts.account", "id": id});
     assert_eq!(*w.used.lock(), [
-        json!({"by": "sam", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1, "input_tokens": 1000, "output_tokens": 100}, "cost": {"amount": 0.003, "currency": "USD"}, "item": item, "ok": true}}),
-        json!({"by": "sam", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1}, "item": item, "ok": false}})]);
+        json!({"by": "sam", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1, "input_tokens": 1000, "output_tokens": 100}, "cost": {"amount": 0.003, "currency": "USD"}, "item": item, "shared": true, "ok": true}}),
+        json!({"by": "sam", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1}, "item": item, "shared": true, "ok": false}})]);
     assert!(w.ask("unlucky", &id, "small").is_ok());
 }
 
