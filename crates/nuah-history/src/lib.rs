@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 pub const ENTRIES: &str = "history.entries";
 const EVENTS: &str = "history.event";
 const ITEM: &str = "history.item";
+const ID: &str = "@nuah/history";
 const MINUTE: i64 = 60_000;
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -43,6 +44,19 @@ fn short(v: &str) -> String {
     format!("{:x}", Sha256::digest(v.as_bytes()))[..8].to_string()
 }
 
+/// What an item belonged to when something last happened to it.
+fn last_in(tx: &Tx, on: &str) -> Result<Option<Value>> {
+    Ok(tx.query(ENTRIES, &Query::new().eq("on", on).desc("at").limit(1))?.items.first().map(|d| item_of(text(&d.body, "in"))))
+}
+
+/// Nothing for one who may not read here: a plugin that asks learns no more than that.
+fn open(got: Result<Value>) -> Result<Option<Value>> {
+    match got {
+        Err(e) if matches!(e.category, Category::NotFound | Category::Denied) => Ok(None),
+        got => got.map(Some),
+    }
+}
+
 pub struct History;
 
 impl Plugin for History {
@@ -51,7 +65,7 @@ impl Plugin for History {
         let place = json!({"type": "object", "required": ["path"], "additionalProperties": false, "properties": {"type": {"type": "string"}, "path": {"type": "string"}}});
         let entry = json!({"type": "object", "required": ["id", "in", "on", "kind", "actor", "at"], "properties": {"id": {"type": "string"}, "in": item, "on": item, "kind": {"type": "string"}, "actor": {"type": "string"}, "at": {"type": "integer"}, "data": {"type": "object"}}});
         serde_json::from_value(json!({
-            "id": "@nuah/history", "version": "0.1.0", "name": "History", "namespaces": ["history"],
+            "id": ID, "version": "0.1.0", "name": "History", "namespaces": ["history"],
             "description": "What happened to any item, by whom and when. Whoever keeps the item says who may read it",
             "requires": {"extension_points": ["history.item@^1"]},
             "defines": {"extension_points": {
@@ -62,7 +76,7 @@ impl Plugin for History {
                 "history.item": {"policy": "first", "version": "1.0.0",
                     "description": "Whether the person asking may read the history of an item and of everything in it. A plugin answers `{}` for an item it keeps when they may, and null for any other and when they may not",
                     "input": {"type": "object", "required": ["on"], "properties": {"on": item}}, "output": {"type": ["object", "null"]}}}},
-            "provides": [{"extension_point": "activity.source", "optional": true}],
+            "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "exports.part", "optional": true, "data": {"parts": ["history"]}}],
             "permissions": {
                 "history.read": {"description": "Read the history of what you look after", "default": ["admin", "member"]},
                 "history.import": {"description": "Bring in history written elsewhere: whoever holds this can say anyone did anything", "default": []}},
@@ -126,7 +140,7 @@ impl Plugin for History {
         // What happened to an item, for a feed about it. It is read through the whole it belongs to: the one the caller names, or where it was last.
         b.provide("activity.source", |tx, i| {
             let on = key(&i["on"])?;
-            let whole = if i["in"].is_object() { Some(i["in"].clone()) } else { tx.query(ENTRIES, &Query::new().eq("on", on.as_str()).desc("at").limit(1))?.items.first().map(|d| item_of(text(&d.body, "in"))) };
+            let whole = if i["in"].is_object() { Some(i["in"].clone()) } else { last_in(tx, &on)? };
             let Some(whole) = whole else { return Ok(Value::Null) };
             let mut without = vec![];
             for p in tx.provided(EVENTS)? {
@@ -136,15 +150,34 @@ impl Plugin for History {
             if let Some(at) = i["before"].as_i64() {
                 ask["before"] = i["tie"].as_str().map_or(json!(at), |id| json!(format!("{at}:{id}")));
             }
-            match tx.call("history.list", ask) {
-                Ok(got) => Ok(json!({"items": got["entries"].as_array().into_iter().flatten().map(|e| {
-                    let mut e = e.clone();
-                    e["source"] = json!("history");
-                    e
-                }).collect::<Vec<_>>()})),
-                Err(e) if matches!(e.category, Category::NotFound | Category::Denied) => Ok(Value::Null),
-                Err(e) => Err(e),
+            Ok(open(tx.call("history.list", ask))?.map_or(Value::Null, |got| json!({"items": got["entries"].as_array().into_iter().flatten().map(|e| {
+                let mut e = e.clone();
+                e["source"] = json!("history");
+                e
+            }).collect::<Vec<_>>()})))
+        });
+        // The history of an item, newest first, to be taken out of the product: of a whole with everything in it, of anything else its own.
+        // What is taken out with the whole it belongs to was told there.
+        b.provide("exports.part", |tx, i| {
+            if i["of"].as_str().is_some_and(|p| p != ID) {
+                return Ok(Value::Null);
             }
+            let whole = last_in(tx, &key(&i["on"])?)?;
+            if whole.as_ref().is_some_and(|w| *w == i["in"]) {
+                return Ok(Value::Null);
+            }
+            let mut ask = json!({"in": i["on"], "limit": i["limit"]});
+            if i["after"].is_string() {
+                ask["before"] = i["after"].clone();
+            }
+            let mut got = open(tx.call("history.list", ask.clone()))?;
+            if got.is_none() {
+                let Some(whole) = whole.filter(|w| *w != i["on"]) else { return Ok(Value::Null) };
+                ask["in"] = whole;
+                ask["on"] = i["on"].clone();
+                got = open(tx.call("history.list", ask))?;
+            }
+            Ok(got.map_or(Value::Null, |got| json!({"name": "history", "items": got["entries"], "next": got["next"]})))
         });
         b.op("history.import", |tx, i| {
             let mut n = 0;
