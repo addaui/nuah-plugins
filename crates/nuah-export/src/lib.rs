@@ -2,7 +2,7 @@
 //! Any item as one document, with everything the plugins keep about it. This plugin keeps nothing and knows no item: each plugin hands over
 //! its own part at the point `exports.part`, and only what the person asking may read, so a new plugin is in the export by itself.
 //!
-//! A part may hold items of its own (the tasks of a project). Every plugin is asked about each of those too, so what is said on a task comes
+//! A part may hold items of its own (the tasks of a project). Every plugin is asked about those too, many at a time, so what is said on a task comes
 //! with its project, and neither of the two plugins knows of the other. It is no backup: nothing here can be loaded again.
 
 use nuah_kernel::*;
@@ -19,10 +19,10 @@ fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("")
 }
 
-/// An item still to be asked about, and what holds it.
+/// Items of one type still to be asked about, and what holds them.
 struct Asked {
-    on: Value,
-    within: Option<Value>,
+    on: Vec<Value>,
+    within: Vec<Value>,
 }
 
 /// The names of the parts of each plugin, as it declares them.
@@ -75,8 +75,8 @@ impl Plugin for Export {
             "description": "Any item as one document, with what every plugin keeps about it",
             "requires": {"extension_points": ["exports.part@^1"]},
             "defines": {"extension_points": {"exports.part": {"policy": "many", "version": "1.0.0",
-                "description": "What a plugin keeps about an item, a page at a time and in the same order each time. It declares the names of its parts in `data`: its namespace, or a word after it. It answers only with what the person asking may read, and null for an item it knows nothing of or may not speak of. `next` is asked for again as `after`, together with `of`, the plugin it came from: any other answers null. The next page may be of the plugin's next part. `holds` says that every item of the page is one of that type, by its `id`, and others are then asked about each: `in` names what holds it, and a plugin that told of it there already answers null",
-                "input": {"type": "object", "required": ["on", "limit"], "properties": {"on": item, "in": item, "of": {"type": "string"}, "after": {"type": "string"}, "limit": {"type": "integer"}}},
+                "description": "What a plugin keeps about some items of one type, all together: item by item as `on` has them, a page at a time and in the same order each time. It declares the names of its parts in `data`: its namespace, or a word after it. It answers only with what the person asking may read, and null when there is none of them it knows of and may speak of. `next` is asked for again as `after`, together with `of`, the plugin it came from: any other answers null. The next page may be of the plugin's next part, and a part it has left is whole. `holds` says that every item of the page is one of that type, by its `id`, and others are then asked about them: `in` names what holds them, and a plugin leaves out what it told there already",
+                "input": {"type": "object", "required": ["on", "limit"], "properties": {"on": {"type": "array", "minItems": 1, "maxItems": PAGE, "items": item}, "in": {"type": "array", "items": item}, "of": {"type": "string"}, "after": {"type": "string"}, "limit": {"type": "integer"}}},
                 "output": {"type": ["object", "null"], "required": ["name", "items"], "properties": {"name": name, "items": {"type": "array"}, "next": {"type": ["string", "null"]}, "holds": {"type": "string"}}},
                 "data": {"type": "object", "required": ["parts"], "additionalProperties": false, "properties": {"parts": {"type": "array", "minItems": 1, "maxItems": 20, "items": name}}}}}},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {"max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_BYTES, "x-tier": "owner", "description": "The most one export holds, in bytes"}}},
@@ -98,16 +98,16 @@ impl Plugin for Export {
             }).collect());
             let mut made = Made { parts: Map::new(), incomplete: BTreeSet::new(), left: tx.settings()["max_bytes"].as_u64().unwrap_or(MAX_BYTES) };
             let mut seen = BTreeSet::from([i["on"].to_string()]);
-            let mut waiting = VecDeque::from([Asked { on: i["on"].clone(), within: None }]);
+            let mut waiting = VecDeque::from([Asked { on: vec![i["on"].clone()], within: vec![] }]);
             // who had something to tell about the items of a type
             let mut tells: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             let mut full = false;
             while let Some(Asked { on, within }) = (!full).then(|| waiting.pop_front()).flatten() {
                 let mut ask = json!({"on": on, "limit": PAGE});
-                if let Some(whole) = &within {
-                    ask["in"] = whole.clone();
+                if !within.is_empty() {
+                    ask["in"] = json!(within);
                 }
-                let told = tells.entry(text(&on, "type").into()).or_default();
+                let told = tells.entry(text(&on[0], "type").into()).or_default();
                 for mut a in answers(tx, ask.clone())? {
                     let plugin = text(&a, "provider").to_string();
                     if a["ok"] == true && a["output"].is_null() {
@@ -119,7 +119,7 @@ impl Plugin for Export {
                     loop {
                         let page = &a["output"];
                         let name = text(page, "name").to_string();
-                        let known = names.0.get(&plugin).is_some_and(|n| n.contains(&name));
+                        let known = names.0.get(&plugin).is_some_and(|n| n.contains(&name)) && !done.contains(&name);
                         if full || a["ok"] != true || !known {
                             made.incomplete.extend(names.missing(&plugin, &done));
                             break;
@@ -131,12 +131,8 @@ impl Plugin for Export {
                         let items = page["items"].as_array().cloned().unwrap_or_default();
                         full = !made.take(&names.shown(&plugin, &now), &items);
                         if let Some(kind) = page["holds"].as_str() {
-                            for id in items.iter().filter_map(|x| x["id"].as_str()) {
-                                let held = json!({"type": kind, "id": id});
-                                if seen.insert(held.to_string()) {
-                                    waiting.push_back(Asked { on: held, within: Some(on.clone()) });
-                                }
-                            }
+                            let held: Vec<Value> = items.iter().filter_map(|x| x["id"].as_str()).map(|id| json!({"type": kind, "id": id})).filter(|x| seen.insert(x.to_string())).collect();
+                            waiting.extend(held.chunks(PAGE).map(|some| Asked { on: some.to_vec(), within: on.clone() }));
                         }
                         let next = page["next"].as_str().map(String::from);
                         if full {
@@ -160,7 +156,7 @@ impl Plugin for Export {
             }
             // items nobody was asked about: whoever had something on others of their type, or anybody where none was asked about yet
             for Asked { on, .. } in &waiting {
-                let of_type = tells.get(text(on, "type"));
+                let of_type = tells.get(text(&on[0], "type"));
                 for plugin in names.0.keys().filter(|p| of_type.is_none_or(|t| t.contains(*p))) {
                     made.incomplete.extend(names.missing(plugin, &[]));
                 }

@@ -33,10 +33,10 @@ impl Plugin for Files {
         });
         // three files at a time, then the tags
         b.provide("exports.part", |tx, i| {
-            if i["on"]["type"] != "files.folder" || !friend(&tx.who().subject) || i["of"].as_str().is_some_and(|p| p != "@test/files") {
+            if i["on"][0]["type"] != "files.folder" || !friend(&tx.who().subject) || i["of"].as_str().is_some_and(|p| p != "@test/files") {
                 return Ok(Value::Null);
             }
-            if i["on"]["id"] == "shelf" {
+            if i["on"][0]["id"] == "shelf" {
                 return Ok(json!({"name": "files", "holds": "files.folder", "items": [{"id": "docs"}]}));
             }
             if i["after"] == "tags" {
@@ -69,12 +69,16 @@ impl Plugin for Scan {
             if !friend(&tx.who().subject) || i["of"].as_str().is_some_and(|p| p != me) {
                 return Ok(Value::Null);
             }
-            match (i["on"]["id"].as_str().unwrap(), i["after"].is_string()) {
-                ("clean" | "f3", _) => Ok(json!({"name": "scan", "items": [{"by": me, "on": i["on"], "in": i["in"]}]})),
-                ("broken", _) | ("half", true) => Err(Error::internal("no disk")),
-                ("half", false) => Ok(json!({"name": "scan", "items": [1], "next": "2"})),
-                ("endless", _) => Ok(json!({"name": "scan", "items": [1], "next": "again"})),
-                ("astray", _) => Ok(json!({"name": "files", "items": [1]})),
+            let asked = |id: &str| i["on"].as_array().unwrap().iter().any(|on| on["id"] == id);
+            if let Some(on) = i["on"].as_array().unwrap().iter().find(|on| on["id"] == "clean" || on["id"] == "f3") {
+                return Ok(json!({"name": "scan", "items": [{"by": me, "on": on, "in": i["in"]}]}));
+            }
+            match i["after"].is_string() {
+                _ if asked("broken") => Err(Error::internal("no disk")),
+                true if asked("half") => Err(Error::internal("no disk")),
+                false if asked("half") => Ok(json!({"name": "scan", "items": [1], "next": "2"})),
+                _ if asked("endless") => Ok(json!({"name": "scan", "items": [1], "next": "again"})),
+                _ if asked("astray") => Ok(json!({"name": "files", "items": [1]})),
                 _ => Ok(Value::Null),
             }
         });
@@ -198,7 +202,7 @@ fn what_is_kept_about_the_items_of_a_whole_comes_with_it() {
     assert_eq!((said, count(&got, "files"), count(&got, "files.tags")), (vec!["Sooner", "Later"], FILES, 1), "in the order of the files, over three pages");
     assert_eq!(got["parts"]["comments"][0]["on"], json!({"type": "files.file", "id": "f1"}));
     assert!(got["parts"]["comments"][0].get("can_remove").is_none(), "what the reader may do is not part of what is kept");
-    assert_eq!(got["parts"]["scan"], json!([{"by": "@test/scan", "on": {"type": "files.file", "id": "f3"}, "in": {"type": "files.folder", "id": "docs"}}]));
+    assert_eq!(got["parts"]["scan"], json!([{"by": "@test/scan", "on": {"type": "files.file", "id": "f3"}, "in": [{"type": "files.folder", "id": "docs"}]}]));
     assert_eq!(count(&got, "history"), 1, "the folder's history told it already");
 }
 
@@ -258,7 +262,7 @@ fn two_plugins_with_a_part_of_one_name_are_told_apart_whichever_comes_first() {
 fn more_comments_and_changes_than_one_page_holds_all_come_once() {
     let w = World::whole(None);
     for n in 0..501 {
-        w.call("ada", "comments.add", json!({"on": {"type": "files.file", "id": "f1"}, "body": format!("c{n}")})).unwrap();
+        w.call("ada", "comments.add", json!({"on": {"type": "files.file", "id": if n < 300 { "f1" } else { "f2" }}, "body": format!("c{n}")})).unwrap();
         w.call("ada", "files.tell", json!({"file": "f1", "folder": "docs", "n": n})).unwrap();
     }
     while w.0.drain_listeners().unwrap() > 0 {}
@@ -268,6 +272,16 @@ fn more_comments_and_changes_than_one_page_holds_all_come_once() {
         ids.sort();
         ids.dedup();
         assert_eq!((ids.len(), count(&got, part)), (501, 501), "{part}");
+    }
+    // a page that ends where the comments on a file do, and one that ends within them
+    for more in [200, 1] {
+        for n in 0..more {
+            w.call("ada", "comments.add", json!({"on": {"type": "files.file", "id": "f1"}, "body": format!("d{n}")})).unwrap();
+        }
+        let got = w.make("ada", "files.folder", "docs");
+        assert_eq!((count(&got, "comments") - 501) % 200, if more == 1 { 1 } else { 0 });
+        let on: Vec<&str> = got["parts"]["comments"].as_array().unwrap().iter().map(|c| c["on"]["id"].as_str().unwrap()).collect();
+        assert!(on.windows(2).all(|p| p[0] <= p[1]), "those on one file stay together");
     }
 }
 

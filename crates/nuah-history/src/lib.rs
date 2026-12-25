@@ -156,28 +156,46 @@ impl Plugin for History {
                 e
             }).collect::<Vec<_>>()})))
         });
-        // The history of an item, newest first, to be taken out of the product: of a whole with everything in it, of anything else its own.
+        // The history of items, each newest first, to be taken out of the product: of a whole with everything in it, of anything else its own.
         // What is taken out with the whole it belongs to was told there.
         b.provide("exports.part", |tx, i| {
             if i["of"].as_str().is_some_and(|p| p != ID) {
                 return Ok(Value::Null);
             }
-            let whole = last_in(tx, &key(&i["on"])?)?;
-            if whole.as_ref().is_some_and(|w| *w == i["in"]) {
-                return Ok(Value::Null);
+            // where the page before stopped: at which of the items, and how far into its history
+            let (from, mut after) = match i["after"].as_str() {
+                Some(c) => c.split_once('|').and_then(|(n, c)| Some((n.parse::<usize>().ok()?, Some(c.to_string()).filter(|c| !c.is_empty())))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))?,
+                None => (0, None),
+            };
+            let limit = i["limit"].as_u64().unwrap_or(500).clamp(1, 1000) as usize;
+            let (mut items, mut known) = (vec![], i["after"].is_string());
+            for (n, on) in i["on"].as_array().into_iter().flatten().enumerate().skip(from) {
+                let page = |items: Vec<Value>, c: &str| Ok(json!({"name": "history", "items": items, "next": format!("{n}|{c}")}));
+                if items.len() == limit {
+                    return page(items, "");
+                }
+                let whole = last_in(tx, &key(on)?)?;
+                if whole.as_ref().is_some_and(|w| i["in"].as_array().is_some_and(|told| told.contains(w))) {
+                    continue;
+                }
+                let mut ask = json!({"in": on, "limit": limit - items.len()});
+                if let Some(c) = after.take() {
+                    ask["before"] = json!(c);
+                }
+                let mut got = open(tx.call("history.list", ask.clone()))?;
+                if let (None, Some(whole)) = (&got, whole.filter(|w| w != on)) {
+                    ask["in"] = whole;
+                    ask["on"] = on.clone();
+                    got = open(tx.call("history.list", ask))?;
+                }
+                let Some(got) = got else { continue };
+                known = true;
+                items.extend(got["entries"].as_array().into_iter().flatten().cloned());
+                if let Some(c) = got["next"].as_str() {
+                    return page(items, c);
+                }
             }
-            let mut ask = json!({"in": i["on"], "limit": i["limit"]});
-            if i["after"].is_string() {
-                ask["before"] = i["after"].clone();
-            }
-            let mut got = open(tx.call("history.list", ask.clone()))?;
-            if got.is_none() {
-                let Some(whole) = whole.filter(|w| *w != i["on"]) else { return Ok(Value::Null) };
-                ask["in"] = whole;
-                ask["on"] = i["on"].clone();
-                got = open(tx.call("history.list", ask))?;
-            }
-            Ok(got.map_or(Value::Null, |got| json!({"name": "history", "items": got["entries"], "next": got["next"]})))
+            Ok(if known { json!({"name": "history", "items": items}) } else { Value::Null })
         });
         b.op("history.import", |tx, i| {
             let mut n = 0;

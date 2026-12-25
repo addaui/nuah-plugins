@@ -284,15 +284,34 @@ impl Plugin for Comments {
             if i["of"].as_str().is_some_and(|p| p != ID) {
                 return Ok(Value::Null);
             }
-            let mut ask = json!({"on": i["on"], "limit": i["limit"]});
-            if i["after"].is_string() {
-                ask["after"] = i["after"].clone();
+            // where the page before stopped: at which of the items, and how far into its comments
+            let (from, mut after) = match i["after"].as_str() {
+                Some(c) => c.split_once('|').and_then(|(n, c)| Some((n.parse::<usize>().ok()?, Some(c.to_string()).filter(|c| !c.is_empty())))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))?,
+                None => (0, None),
+            };
+            let limit = i["limit"].as_u64().unwrap_or(500).clamp(1, 500) as usize;
+            let (mut items, mut known) = (vec![], i["after"].is_string());
+            for (n, on) in i["on"].as_array().into_iter().flatten().enumerate().skip(from) {
+                let page = |items: Vec<Value>, c: &str| Ok(json!({"name": "comments", "items": items, "next": format!("{n}|{c}")}));
+                if items.len() == limit {
+                    return page(items, "");
+                }
+                let mut ask = json!({"on": on, "limit": limit - items.len()});
+                if let Some(c) = after.take() {
+                    ask["after"] = json!(c);
+                }
+                let Some(got) = open(tx.call("comments.list", ask))? else { continue };
+                known = true;
+                for c in got["comments"].as_array().into_iter().flatten() {
+                    let mut c = c.clone();
+                    c.as_object_mut().map(|c| c.remove("can_remove"));
+                    items.push(c);
+                }
+                if let Some(c) = got["next"].as_str() {
+                    return page(items, c);
+                }
             }
-            let Some(mut got) = open(tx.call("comments.list", ask))? else { return Ok(Value::Null) };
-            for c in got["comments"].as_array_mut().into_iter().flatten().filter_map(|c| c.as_object_mut()) {
-                c.remove("can_remove");
-            }
-            Ok(json!({"name": "comments", "items": got["comments"], "next": got["next"]}))
+            Ok(if known { json!({"name": "comments", "items": items}) } else { Value::Null })
         });
         b.op("comments.counts", |tx, i| {
             item(tx, &i["on"])?;
