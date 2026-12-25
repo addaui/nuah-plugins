@@ -220,14 +220,139 @@ fn when_all_fail_there_is_one_clear_reason_without_the_key() {
 }
 
 #[test]
-fn a_provider_that_found_nothing_is_followed_by_the_next_and_nothing_at_all_is_an_answer() {
-    let (none, one, bad) = (made("none", empty), made("one", good), made("bad", broken));
-    let r = with(&[&none, &one, &bad]);
+fn nothing_found_is_an_answer_and_the_next_one_is_only_offered() {
+    let (none, one) = (made("none", empty), made("one", good));
+    let r = with(&[&none, &one]);
     r.order(&["none", "one"]);
-    assert_eq!(r.find("tea").unwrap()["provider"], "one");
-    r.order(&["none", "bad"]);
+    assert_eq!(r.find("tea").unwrap(), json!({"items": [], "provider": "none", "tried": [], "next": {"id": "one", "title": "ONE"}}));
+    assert!(one.asked.lock().unwrap().is_empty(), "nothing is sent to the next one without the person's word");
+}
+
+#[test]
+fn after_a_failure_the_next_is_asked_and_its_nothing_ends_the_search() {
+    let (bad, none, one) = (made("bad", broken), made("none", empty), made("one", good));
+    let r = with(&[&bad, &none, &one]);
+    r.order(&["bad", "none", "one"]);
     let a = r.find("tea").unwrap();
-    assert_eq!((&a["items"], &a["provider"]), (&json!([]), &json!("none")));
+    assert_eq!(a, json!({"items": [], "provider": "none", "tried": [{"id": "bad", "title": "BAD", "reason": "key_refused"}], "next": {"id": "one", "title": "ONE"}}));
+    assert!(one.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_last_one_finding_nothing_offers_nobody() {
+    let (bad, none) = (made("bad", broken), made("none", empty));
+    let r = with(&[&bad, &none]);
+    r.order(&["bad", "none"]);
+    assert_eq!(r.find("tea").unwrap()["next"], Value::Null);
+    assert!(r.find("tea").unwrap().as_object().unwrap().contains_key("next"));
+}
+
+#[test]
+fn one_that_could_not_be_asked_is_not_offered() {
+    let none = made("none", empty);
+    let mut more = provider_plugins();
+    more.push(Arc::new(none));
+    let r = rig(more, json!({}));
+    // no key for tavily
+    r.order(&["none", "tavily", "exa"]);
+    assert_eq!(r.find("tea").unwrap()["next"], json!({"id": "exa", "title": "Exa (free server)"}));
+}
+
+#[test]
+fn the_person_names_the_one_to_ask_and_only_that_one_gets_the_words() {
+    let (none, one, two) = (made("none", empty), made("one", good), made("two", good));
+    let r = with(&[&none, &one, &two]);
+    r.order(&["none", "one", "two"]);
+    let a = r.call("ada", "websearch.find", json!({"q": "tea", "provider": "one"})).unwrap();
+    assert_eq!((&a["provider"], &a["tried"], a.get("next")), (&json!("one"), &json!([]), None));
+    assert!(none.asked.lock().unwrap().is_empty() && two.asked.lock().unwrap().is_empty());
+    assert_eq!(r.call("ada", "websearch.find", json!({"q": "tea", "provider": "none"})).unwrap()["next"]["id"], "one");
+    assert_eq!(one.asked.lock().unwrap().len(), 1);
+    // the checks of any search still apply
+    assert_eq!(r.call("vic", "websearch.find", json!({"q": "tea", "provider": "one"})).unwrap_err().category, Category::Denied);
+    let e = r.call("ada", "websearch.find", json!({"q": "password=hunter2", "provider": "one"})).unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("websearch.secret"));
+    assert_eq!(one.asked.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_chosen_one_that_fails_is_not_replaced_by_another() {
+    let (bad, one) = (made("bad", broken), made("one", good));
+    let r = with(&[&bad, &one]);
+    r.order(&["bad", "one"]);
+    let e = r.call("ada", "websearch.find", json!({"q": "tea", "provider": "bad"})).unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("websearch.all_failed"));
+    assert_eq!(e.params["tried"], json!([{"id": "bad", "title": "BAD", "reason": "key_refused"}]));
+    assert!(one.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_provider_that_is_not_on_the_list_cannot_be_named() {
+    let (one, off) = (made("one", good), made("off", good));
+    let r = with(&[&one, &off]);
+    r.order(&["one"]);
+    for id in ["off", "nobody"] {
+        let e = r.call("ada", "websearch.find", json!({"q": "tea", "provider": id})).unwrap_err();
+        assert_eq!(e.reason.as_deref(), Some("websearch.not_listed"), "{id}");
+    }
+    assert!(one.asked.lock().unwrap().is_empty() && off.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_answer_with_no_readable_page_is_a_failure_and_never_nothing() {
+    let junk = made("junk", || Ok(json!({"items": ["text", {"url": 5}, {"url": "javascript:alert(1)"}]})));
+    let one = made("one", good);
+    let r = with(&[&junk, &one]);
+    r.order(&["junk", "one"]);
+    let a = r.find("tea").unwrap();
+    assert_eq!((&a["provider"], &a["tried"][0]["reason"]), (&json!("one"), &json!("bad_answer")));
+}
+
+#[test]
+fn each_company_says_nothing_found_in_its_own_way_and_anything_else_is_a_failure() {
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "result": {}});
+    let told = |text: &str| json!({"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": text}]}});
+    let none = json!({"results": []}).to_string();
+    for (id, at, body, nothing) in [
+        ("tavily", "api.tavily.com", json!({"results": []}), true),
+        ("tavily", "api.tavily.com", json!({}), false),
+        ("brave", "api.search.brave.com", json!({"type": "search"}), true),
+        ("brave", "api.search.brave.com", json!({}), false),
+        ("exa", "mcp.exa.ai web_search_exa", told("No search results found. Please try a different query."), true),
+        ("exa", "mcp.exa.ai web_search_exa", told("Something went wrong on our side"), false),
+        ("exa", "mcp.exa.ai web_search_exa", json!({"jsonrpc": "2.0", "id": 2, "result": {}}), false),
+        ("parallel", "mcp.parallel.ai web_search", told(&none), true),
+        ("parallel", "mcp.parallel.ai web_search", told("Something went wrong"), false),
+    ] {
+        let r = rig(provider_plugins(), json!({}));
+        for k in ["tavily", "brave"] {
+            r.call("root", "websearch.key", json!({"id": k, "key": KEY})).unwrap();
+        }
+        r.says(at, 200, "application/json", &body);
+        for mcp in ["mcp.exa.ai \"initialize\"", "mcp.parallel.ai \"initialize\""] {
+            r.says(mcp, 200, "application/json", &hello);
+        }
+        for mcp in ["mcp.exa.ai notifications/initialized", "mcp.parallel.ai notifications/initialized"] {
+            r.says(mcp, 202, "", "");
+        }
+        r.order(&[id]);
+        match r.find("tea") {
+            Ok(a) => assert!(nothing && a["items"] == json!([]), "{id} {body}"),
+            Err(e) => assert!(!nothing && e.params["tried"][0]["reason"] == "bad_answer", "{id} {body} {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_second_company_is_sent_nothing_when_the_first_finds_nothing() {
+    let r = rig(provider_plugins(), json!({}));
+    r.call("root", "websearch.key", json!({"id": "tavily", "key": KEY})).unwrap();
+    r.says("api.tavily.com", 200, "application/json", json!({"results": []}));
+    r.order(&["tavily", "exa"]);
+    assert_eq!(r.find("tea").unwrap()["next"]["id"], "exa");
+    let sent = r.web.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].url.contains("api.tavily.com"));
 }
 
 #[test]
@@ -290,6 +415,8 @@ fn another_plugin_that_takes_the_same_id_is_not_asked_in_its_place() {
     let r = start(&twin);
     let e = r.find("tea").unwrap_err();
     assert_eq!(e.params["tried"][0]["reason"], "gone");
+    let e = r.call("ada", "websearch.find", json!({"q": "tea", "provider": "one"})).unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("websearch.not_listed"));
     assert!(twin.asked.lock().unwrap().is_empty());
     let _ = std::fs::remove_file(dir);
 }
@@ -498,6 +625,23 @@ fn a_budget_stops_the_paid_ones_only() {
     assert!(r.web.sent.lock().unwrap().iter().all(|s| s.url.contains("exa")), "the paid one was sent nothing");
     let noted = p.noted.lock().unwrap();
     assert_eq!((noted.len(), &noted[0]["ok"], &noted[0]["shared"]), (1, &json!(false), &Value::Null));
+}
+
+#[test]
+fn a_budget_refuses_the_chosen_one_and_nothing_is_sent_to_anybody() {
+    let (_, r) = purse(Some(false));
+    let e = r.call("ada", "websearch.find", json!({"q": "tea", "provider": "tavily"})).unwrap_err();
+    assert_eq!(e.params["tried"], json!([{"id": "tavily", "title": "Tavily", "reason": "budget"}]));
+    assert!(r.web.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_search_stopped_by_unchecked_limits_still_names_who_was_asked() {
+    let (_, r) = purse(None);
+    r.order(&["exa", "tavily"]);
+    let e = r.find("tea").unwrap_err();
+    assert_eq!(e.reason.as_deref(), Some("websearch.budget_unknown"));
+    assert_eq!(e.params["tried"], json!([{"id": "exa", "title": "Exa (free server)", "reason": "unreachable"}]));
 }
 
 #[test]
