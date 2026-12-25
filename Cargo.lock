@@ -1809,6 +1809,7 @@ dependencies = [
 name = "nuah-channels"
 version = "0.23.0"
 dependencies = [
+ "nuah-actions",
  "nuah-adapters",
  "nuah-kernel",
  "parking_lot 0.12.5",
@@ -2085,6 +2086,7 @@ dependencies = [
  "nuah-adapters",
  "nuah-files",
  "nuah-kernel",
+ "nuah-prefs",
  "nuah-spending",
  "nuah-usage",
  "serde_json",
@@ -2144,6 +2146,7 @@ dependencies = [
 name = "nuah-runs"
 version = "0.23.0"
 dependencies = [
+ "nuah-actions",
  "nuah-adapters",
  "nuah-kernel",
  "parking_lot 0.12.5",
@@ -2230,6 +2233,7 @@ dependencies = [
  "nuah-actions",
  "nuah-adapters",
  "nuah-channels",
+ "nuah-connections",
  "nuah-kernel",
  "nuah-schedule",
  "parking_lot 0.12.5",

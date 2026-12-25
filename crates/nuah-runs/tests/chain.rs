@@ -524,7 +524,6 @@ impl Plugin for Offer {
 }
 
 #[test]
-#[ignore = "needs `later` of @nuah/actions and the Core that cuts the end of a part, both on the branch numas/later"]
 fn an_action_whose_work_is_a_run_is_done_later_under_a_yes_that_ends_soon() {
     let _one = LATER_ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (c, _w) = core(Runs::default(), vec![Arc::new(Actions), Arc::new(Offer), Arc::new(Later)], &[
