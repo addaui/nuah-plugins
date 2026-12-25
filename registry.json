@@ -92,6 +92,7 @@
     {
       "crate": "nuah-ai-accounts",
       "defines": [
+        "aiaccounts.follower",
         "aiaccounts.vendor"
       ],
       "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
@@ -105,9 +106,13 @@
         "aiaccounts.choose",
         "aiaccounts.connect",
         "aiaccounts.enable",
+        "aiaccounts.follower.of",
+        "aiaccounts.import",
+        "aiaccounts.import.permit",
         "aiaccounts.kinds",
         "aiaccounts.list",
         "aiaccounts.mine.forget",
+        "aiaccounts.mine.import",
         "aiaccounts.mine.keep",
         "aiaccounts.mine.target",
         "aiaccounts.models",
@@ -115,6 +120,7 @@
         "aiaccounts.prepare",
         "aiaccounts.remove",
         "aiaccounts.shared.forget",
+        "aiaccounts.shared.import",
         "aiaccounts.shared.keep",
         "aiaccounts.shared.run",
         "aiaccounts.shared.target",
@@ -153,10 +159,15 @@
         "capabilities": [
           "net",
           "secrets",
-          "emit"
+          "emit",
+          "call:aiaccounts.follower"
         ],
         "extension_points": [
-          "aiaccounts.vendor@^1"
+          "aiaccounts.vendor@^1",
+          "aiaccounts.follower@^1"
+        ],
+        "optional": [
+          "call:aiaccounts.follower"
         ],
         "plugins": [],
         "ports": [
@@ -192,6 +203,198 @@
             "id": "anthropic",
             "title": "Anthropic",
             "wire": "anthropic"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-ai-accounts",
+      "defines": [],
+      "description": "Services that speak Anthropic's format as a vendor for AI accounts",
+      "fills": null,
+      "id": "@nuah/ai-vendor-anthropic-compatible",
+      "kind": "plugin",
+      "name": "Anthropic-compatible services",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "fields": [
+              {
+                "hint": "For example https://api.example.com, with or without /v1",
+                "key": "address",
+                "kind": "text",
+                "required": true,
+                "title": "Address"
+              },
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": false,
+                "title": "Key"
+              }
+            ],
+            "id": "anthropic-compatible",
+            "title": "Any service that speaks Anthropic's format",
+            "wire": "anthropic"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-ai-accounts",
+      "defines": [],
+      "description": "Google's Gemini as a vendor for AI accounts",
+      "fills": null,
+      "id": "@nuah/ai-vendor-gemini",
+      "kind": "plugin",
+      "name": "Gemini",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "address": "https://generativelanguage.googleapis.com/v1beta",
+            "fields": [
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": true,
+                "title": "Key"
+              }
+            ],
+            "id": "gemini",
+            "title": "Google Gemini",
+            "wire": "gemini"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-ai-accounts",
+      "defines": [],
+      "description": "OpenCode Go as a vendor for AI accounts",
+      "fills": null,
+      "id": "@nuah/ai-vendor-opencode-go",
+      "kind": "plugin",
+      "name": "OpenCode Go",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "address": "https://opencode.ai/inference/go/v1",
+            "also": [
+              "https://opencode.ai/inference/go",
+              "https://opencode.ai/zen/go"
+            ],
+            "fields": [
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": true,
+                "title": "Key"
+              },
+              {
+                "hint": "Use balance spends your money once a limit of the plan is reached. Switch it off on the Go page of the OpenCode console first",
+                "key": "confirmed",
+                "kind": "confirm",
+                "required": true,
+                "title": "I turned off Use balance in my OpenCode account"
+              }
+            ],
+            "id": "opencode-go",
+            "session_header": "x-opencode-session",
+            "title": "OpenCode Go",
+            "wire": "openai"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-ai-accounts",
+      "defines": [],
+      "description": "OpenRouter as a vendor for AI accounts",
+      "fills": null,
+      "id": "@nuah/ai-vendor-openrouter",
+      "kind": "plugin",
+      "name": "OpenRouter",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "address": "https://openrouter.ai/api/v1",
+            "cache_marks": [
+              "anthropic/",
+              "~anthropic/"
+            ],
+            "charge_path": "generation?id=",
+            "charges": true,
+            "fields": [
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": true,
+                "title": "Key"
+              }
+            ],
+            "id": "openrouter",
+            "title": "OpenRouter",
+            "wire": "openai"
           },
           "extension_point": "aiaccounts.vendor",
           "optional": false,
@@ -941,7 +1144,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-channels",
@@ -1037,6 +1240,7 @@
         "channels.handlers",
         "channels.history",
         "channels.kinds",
+        "channels.message",
         "channels.notify",
         "channels.plan",
         "channels.receive",
@@ -1045,7 +1249,39 @@
         "channels.test",
         "channels.topics"
       ],
-      "provides": [],
+      "provides": [
+        {
+          "data": {
+            "actions": [
+              {
+                "fields": [
+                  {
+                    "name": "text",
+                    "required": true,
+                    "title": "Message",
+                    "type": "long"
+                  },
+                  {
+                    "name": "title",
+                    "title": "Title",
+                    "type": "text"
+                  }
+                ],
+                "icon": "send",
+                "id": "channels.message",
+                "operation": "channels.message",
+                "title": "Send me a message"
+              }
+            ]
+          },
+          "extension_point": "actions.action",
+          "operations": [
+            "channels.message"
+          ],
+          "optional": true,
+          "priority": 0
+        }
+      ],
       "requires": {
         "capabilities": [
           "call:channels.kind",
@@ -1060,7 +1296,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-comments",
@@ -2643,8 +2879,10 @@
         "github.issues",
         "github.keep",
         "github.pulls",
+        "github.repo",
         "github.repos",
-        "github.search"
+        "github.search",
+        "github.tree"
       ],
       "provides": [
         {
@@ -2724,7 +2962,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-history",
@@ -3132,11 +3370,14 @@
       "operations": [
         "studio.accept",
         "studio.add",
+        "studio.admit",
+        "studio.again",
         "studio.begin",
         "studio.create",
         "studio.delete",
         "studio.favourite",
         "studio.get",
+        "studio.import",
         "studio.list",
         "studio.make",
         "studio.note",
@@ -3151,7 +3392,22 @@
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm_from": {
+            "default": 5,
+            "description": "9 never asks",
+            "maximum": 9,
+            "minimum": 2,
+            "title": "Ask before this many pictures at once",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.1.0"
     },
     {
@@ -3180,7 +3436,20 @@
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "description": "The id of a model, as pictures.models lists it. Needed when several plugins make pictures",
+            "maxLength": 300,
+            "title": "Model for whoever chose none",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.1.0"
     },
     {
@@ -3263,6 +3532,9 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "mask": {
+                  "type": "boolean"
+                },
                 "max_count": {
                   "maximum": 8,
                   "minimum": 1,
@@ -3276,6 +3548,152 @@
                 "name": {
                   "maxLength": 100,
                   "type": "string"
+                },
+                "options": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "background": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "compression": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "format": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "quality": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "resolution": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "seed": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "shape": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "max": {
+                          "type": "integer"
+                        },
+                        "min": {
+                          "type": "integer"
+                        },
+                        "values": {
+                          "items": {
+                            "maxLength": 100,
+                            "type": "string"
+                          },
+                          "maxItems": 30,
+                          "type": "array"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
                 },
                 "sizes": {
                   "items": {
@@ -3660,9 +4078,11 @@
       "kind": "plugin",
       "name": "Runs",
       "operations": [
+        "runs.begin",
         "runs.cancel",
         "runs.create",
         "runs.delta",
+        "runs.drop",
         "runs.events",
         "runs.finish",
         "runs.get",
@@ -3673,10 +4093,71 @@
         "runs.reopen",
         "runs.resume",
         "runs.settle",
+        "runs.stale",
         "runs.start",
+        "runs.startable",
         "runs.status"
       ],
-      "provides": [],
+      "provides": [
+        {
+          "data": {
+            "actions": [
+              {
+                "fields": [
+                  {
+                    "choices": {
+                      "at": "work",
+                      "operation": "runs.startable",
+                      "title": "title",
+                      "value": "executor"
+                    },
+                    "name": "executor",
+                    "required": true,
+                    "title": "Work",
+                    "type": "choice"
+                  },
+                  {
+                    "name": "ref",
+                    "title": "What it is for",
+                    "type": "text"
+                  },
+                  {
+                    "name": "text",
+                    "title": "Words for the work",
+                    "type": "long"
+                  }
+                ],
+                "icon": "play",
+                "id": "runs.start",
+                "operation": "runs.begin",
+                "title": "Start a run"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "run",
+                    "required": true,
+                    "title": "Run",
+                    "type": "text"
+                  }
+                ],
+                "icon": "stop",
+                "id": "runs.stop",
+                "operation": "runs.cancel",
+                "title": "Stop a run"
+              }
+            ]
+          },
+          "extension_point": "actions.action",
+          "operations": [
+            "runs.begin",
+            "runs.cancel",
+            "runs.finish"
+          ],
+          "optional": true,
+          "priority": 0
+        }
+      ],
       "requires": {
         "capabilities": [
           "emit",
@@ -3687,8 +4168,40 @@
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
-      "version": "0.1.0"
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "startable": {
+            "default": [],
+            "description": "Only these operations; none when empty",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "executor": {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 100,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "executor",
+                "title"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "title": "Work that can be started as an action",
+            "type": "array",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-schedule",

@@ -23,7 +23,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-telegram` | `telegram` | One Telegram bot of your own: it tells you things and passes on what you write to it |
 | `nuah-usage` | `usage, budgets` | What was used of anything, and limits that stop spending; two plugins |
 | `nuah-websearch` | `websearch` | Ask the web, get links, from the providers an administrator chose (`websearch.provider`); Tavily, Brave, Exa and Parallel as plugins |
-| `nuah-ai-accounts` | `aiaccounts` | AI accounts, shared or private, and one way to ask a model (`aiaccounts.vendor`) |
+| `nuah-ai-accounts` | `aiaccounts` | AI accounts, shared or private, and one way to ask a model, whole or as it is written (`aiaccounts.vendor`, `aiaccounts.follower`); Anthropic, Gemini, OpenRouter, OpenCode Go and services that speak a known format |
 | `nuah-pictures` | `pictures, studio` | Make a picture (`pictures.maker`), and a studio that keeps pictures and their versions |
 | `nuah-speech` | `speak, transcribe` | Read text aloud (`speak.voice`), and turn speech into text (`transcribe.engine`); two plugins |
 | `nuah-history` | `history` | What happened to any item, by whom and when; plugins say which events count (`history.event`) and who may read (`history.item`) |
