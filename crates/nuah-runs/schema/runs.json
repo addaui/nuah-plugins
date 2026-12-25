@@ -1,12 +1,11 @@
 {
-  "version": 3,
+  "version": 4,
   "collections": {
     "runs.runs": {
       "type": "object",
       "per_subject": true,
       "description": "One run of long work: what started it (executor, input), where it stands, how it ended, and what it used. `ref` is the product's own handle (a thread id, say) so a product can list its runs; `meta` is the product's free notes about the run",
       "required": [
-        "executor",
         "status",
         "started"
       ],
@@ -37,7 +36,8 @@
         },
         "delegation": {
           "type": "string",
-          "description": "The person's approval this run works under; it ends with the run"
+          "description": "The person's approval this run works under; it ends with the run",
+          "index": true
         },
         "started": {
           "type": "integer",
@@ -66,6 +66,37 @@
         },
         "currency": {
           "type": "string"
+        },
+        "helpers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The operations it may start runs of, approved together with it"
+        },
+        "until": {
+          "type": "integer",
+          "description": "When the approval ends; a follow-up keeps it"
+        },
+        "under": {
+          "type": "string",
+          "index": true,
+          "description": "The approval of the work that started this one"
+        },
+        "parent": {
+          "type": "string",
+          "description": "The run that started this one"
+        },
+        "next": {
+          "type": "string",
+          "description": "The run that followed this one"
+        },
+        "alone": {
+          "type": "boolean"
+        },
+        "ended": {
+          "type": "boolean",
+          "description": "Its work has ended; the approval may stay until its helpers have too"
         }
       }
     },
@@ -96,6 +127,29 @@
         },
         "data": {
           "type": "object"
+        }
+      }
+    },
+    "runs.live": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "The runs that have not ended, for the clock: which process drives each, when it last said something, and the approval to end it under",
+      "required": [
+        "boot",
+        "seen"
+      ],
+      "properties": {
+        "boot": {
+          "type": "string",
+          "index": true
+        },
+        "seen": {
+          "type": "integer",
+          "index": true
+        },
+        "delegation": {
+          "type": "string",
+          "index": true
         }
       }
     }
