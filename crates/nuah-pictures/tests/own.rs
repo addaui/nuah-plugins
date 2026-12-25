@@ -108,7 +108,7 @@ fn each_person_pays_with_their_own_key() {
     let got = s.got.lock().unwrap();
     assert!(got[0].0.contains("Bearer key-of-ada") && got[1].0.contains("Bearer key-of-sam"));
     let kept = u.0.lock().unwrap().clone();
-    assert_eq!((&kept[0]["by"], &kept[0]["shared"], kept.len()), (&json!("ada"), &Value::Null, 2), "her own money counts as hers alone");
+    assert_eq!((&kept[0]["by"], &kept[0]["shared"], kept.len()), (&json!("ada"), &json!(false), 2), "her own money counts as hers alone");
 }
 
 #[test]

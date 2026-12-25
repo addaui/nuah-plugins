@@ -435,7 +435,7 @@ fn asking_at_once_may_pass_the_limit_and_keeping_aside_never_does() {
 }
 
 #[test]
-fn money_kept_aside_counts_until_it_is_settled_or_its_time_is_over() {
+fn money_kept_aside_counts_until_it_is_settled() {
     let w = whole();
     w.limit(json!({"person": "ada", "amount": 10}));
     let hold = w.ok("ada", "printer.reserves", json!({"cost": usd(8.0), "lost": true}))["hold"].clone();
@@ -444,8 +444,10 @@ fn money_kept_aside_counts_until_it_is_settled_or_its_time_is_over() {
     assert!(!w.allowed("ada", json!({"source": "printer", "cost": usd(3.0)})));
     assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], false);
     assert_eq!(w.call("ada", "budgets.settle", json!({"id": hold})).unwrap_err().category, Category::Denied, "only who kept it gives it back");
-    w.clock.advance(15 * 60_000);
-    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], true);
+    // its time is over and nobody said how it ended: it was most likely paid
+    w.clock.advance(16 * 60_000);
+    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], false);
+    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(2.0)}))["printed"], true);
 }
 
 #[test]
@@ -522,4 +524,193 @@ fn what_one_kept_aside_another_cannot_give_back() {
     let id = w.ok("ada", "budgets.reserve", json!({"source": "printer", "cost": usd(1.0)}))["id"].clone();
     assert_eq!(w.ok("sam", "budgets.settle", json!({"id": id}))["settled"], false);
     assert_eq!(w.ok("ada", "budgets.settle", json!({"id": id}))["settled"], true);
+}
+
+/// A plugin that does as itself what it is told: a book-keeper, or the mover of an old book.
+struct Clerk(&'static str, &'static str);
+impl Plugin for Clerk {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": self.0, "version": "1.0.0", "namespaces": [self.1],
+            "imports": {"usage": {"plugin": "@nuah/usage", "version": "^0.1", "operations": ["usage.record", "usage.correct", "usage.import"]},
+                "budgets": {"plugin": "@nuah/budgets", "version": "^0.1", "operations": ["budgets.reserve", "budgets.settle"]}},
+            "operations": {(format!("{}.do", self.1)): {"kind": "outbound", "signed_in": true, "input": {"type": "object"}}}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.outbound(&format!("{}.do", self.1), |cx, i| cx.call_as_self(i["op"].as_str().unwrap(), i["input"].clone()));
+    }
+}
+const CLERK: Clerk = Clerk("@test/clerk", "clerk");
+const OTHER: Clerk = Clerk("@test/other", "other");
+fn clerks(change: impl Fn(&mut Profile)) -> World {
+    start(&Arc::new(Data::new()), vec![Arc::new(Usage), Arc::new(Budgets), Arc::new(CLERK), Arc::new(OTHER)], |p| {
+        // nobody but the plugins, and those need nothing but their grants
+        p.permissions.remove("budgets.reserve");
+        p.permissions.insert("usage.record".into(), vec!["admin".into(), "member".into()]);
+        change(p);
+    })
+}
+impl World {
+    fn clerk(&self, n: &str, op: &str, i: Value) -> Result<Value> {
+        self.call(n, "clerk.do", json!({"op": op, "input": i}))
+    }
+    fn list(&self, n: &str) -> Vec<Value> {
+        self.ok(n, "usage.list", ever(json!({})))["records"].as_array().unwrap().clone()
+    }
+    fn spent(&self) -> f64 {
+        self.ok("root", "budgets.list", json!({}))["budgets"][0]["spent"].as_f64().unwrap()
+    }
+}
+
+#[test]
+fn a_correction_is_a_second_entry_and_counts_on_the_day_of_the_first() {
+    let w = clerks(|_| {});
+    w.limit(json!({"amount": 100}));
+    let write = |cost: Value| {
+        let mut i = json!({"source": "printer", "what": "A4", "units": {"pages": 3}, "item": {"type": "notes.note", "id": "7"}, "shared": true});
+        if !cost.is_null() {
+            i["cost"] = cost;
+        }
+        w.clerk("ada", "usage.record", i).unwrap()["id"].clone()
+    };
+    let first = write(usd(5.0));
+    w.clock.advance(5 * DAY); // January
+    let fix = |id: &Value, n: f64| w.clerk("sam", "usage.correct", json!({"id": id, "cost": usd(n)}));
+    assert_eq!(fix(&first, 2.0).unwrap()["corrected"], true);
+    assert_eq!(fix(&first, 2.0).unwrap(), json!({"corrected": false}), "saying it again writes nothing");
+    assert_eq!(fix(&first, 2.5).unwrap()["corrected"], true);
+    assert_eq!(w.spent(), 0.0, "January has nothing of it");
+    let list = w.list("ada");
+    let costs: std::collections::BTreeSet<String> = list.iter().map(|r| r["cost"]["amount"].to_string()).collect();
+    assert_eq!(costs, ["5.0", "-3.0", "0.5"].map(String::from).into());
+    let original = list.iter().find(|r| r["id"] == first).unwrap();
+    assert_eq!((&original["cost"], original.get("corrects")), (&usd(5.0), None), "the first entry stays as it was");
+    assert!(list.iter().filter(|r| r["id"] != first).all(|r| r["corrects"] == first && r["at"] == NOW && r["written"] == NOW + 5 * DAY && r["person"] == "ada"));
+    let t = w.totals("ada");
+    assert_eq!((&t[0]["cost"], &t[0]["count"], &t[0]["units"]["pages"]), (&json!(2.5), &json!(1), &json!(3)), "one use");
+    w.clock.advance(-5 * DAY);
+    assert_eq!(w.spent(), 2.5);
+
+    // a price that comes later, also when it is that it cost nothing
+    let late = write(Value::Null);
+    assert_eq!(fix(&late, 0.0).unwrap()["corrected"], true);
+    assert_eq!(fix(&late, 4.0).unwrap()["corrected"], true);
+    assert_eq!(w.spent(), 6.5);
+    let euro = w.clerk("ada", "usage.correct", json!({"id": first, "cost": {"amount": 1, "currency": "EUR"}}));
+    assert_eq!(euro.unwrap_err().category, Category::Invalid);
+    let second = w.list("ada").into_iter().find(|r| r["corrects"] == first).unwrap()["id"].clone();
+    assert_eq!(fix(&second, 1.0).unwrap_err().category, Category::NotFound, "a correction is not corrected");
+}
+
+#[test]
+fn who_may_not_correct_learns_nothing_and_changes_nothing() {
+    let w = clerks(|_| {});
+    let shared = w.clerk("ada", "usage.record", json!({"source": "printer", "what": "A4", "units": {}, "cost": usd(5.0), "shared": true})).unwrap()["id"].clone();
+    let private = w.clerk("ada", "usage.record", pages(1, 5.0)).unwrap()["id"].clone();
+    let fix = |id: &Value| json!({"id": id, "cost": usd(1.0)});
+    // the plugin that did not write it, its own person, and an administrator for what is private
+    for r in [w.call("sam", "other.do", json!({"op": "usage.correct", "input": fix(&shared)})), w.call("ada", "usage.correct", fix(&shared)), w.call("root", "usage.correct", fix(&private))] {
+        let nobody = w.call("ada", "usage.correct", fix(&json!("nothing"))).unwrap_err();
+        let e = r.unwrap_err();
+        assert_eq!((e.category, e.message), (nobody.category, nobody.message));
+    }
+    assert_eq!(w.totals("ada")[0]["cost"], 10.0);
+    w.ok("root", "usage.correct", fix(&shared));
+    assert_eq!(w.totals("ada")[0]["cost"], 6.0);
+}
+
+#[test]
+fn an_old_book_moves_with_its_time_and_its_people_and_can_be_moved_again() {
+    let w = clerks(|p| {
+        p.permissions.insert("usage.import".into(), vec!["plugin:@test/clerk".into(), "admin".into()]);
+    });
+    let item = json!({"type": "shop.till", "id": "t1"});
+    w.limit(json!({"source": "printer", "item": item}));
+    let old = |key: &str, at: i64, person: &str, cost: Value| {
+        let mut e = json!({"key": key, "at": at, "person": person, "source": "printer", "what": "A4", "units": {"pages": 1}, "item": item, "shared": true});
+        if !cost.is_null() {
+            e["cost"] = cost;
+        }
+        e
+    };
+    let one = vec![old("1", NOW - 40 * DAY, "ada", usd(9.0)), old("2", NOW - DAY, "sam", usd(2.0)), old("3", NOW - DAY, "ada", Value::Null)];
+    // cut off after the first two, then all of it, then once more
+    assert_eq!(w.clerk("root", "usage.import", json!({"entries": one[..2]})).unwrap(), json!({"written": 2, "present": 0}));
+    assert_eq!(w.clerk("root", "usage.import", json!({"entries": one})).unwrap(), json!({"written": 1, "present": 2}));
+    assert_eq!(w.clerk("ada", "usage.import", json!({"entries": one})).unwrap(), json!({"written": 0, "present": 3}));
+    let ada: Vec<_> = w.list("ada").iter().map(|r| (r["at"].as_i64().unwrap(), r["person"].clone(), r.get("cost").cloned())).collect();
+    assert_eq!(ada, [(NOW - DAY, json!("ada"), None), (NOW - 40 * DAY, json!("ada"), Some(usd(9.0)))], "no price stays no price");
+    assert_eq!((w.list("sam").len(), w.list("root").len()), (1, 3));
+    assert_eq!(w.spent(), 2.0, "only what is of this month counts");
+    assert_eq!(w.told("usage.recorded").len(), 0, "nobody is told of old entries");
+    // one that is wrong stops its whole call
+    let bad = json!({"entries": [old("4", NOW, "ada", usd(1.0)), old("5", NOW + 1, "ada", usd(1.0))]});
+    assert_eq!(w.clerk("root", "usage.import", bad).unwrap_err().category, Category::Invalid);
+    assert_eq!(w.list("root").len(), 3);
+    // only the mover, and never a person
+    let i = json!({"entries": [old("9", NOW, "ada", usd(1.0))]});
+    assert_eq!(w.call("root", "other.do", json!({"op": "usage.import", "input": i})).unwrap_err().category, Category::Denied);
+    assert_eq!(w.call("root", "usage.import", i.clone()).unwrap_err().category, Category::Denied, "not even with the permission");
+    assert_eq!(clerks(|_| {}).clerk("root", "usage.import", i).unwrap_err().category, Category::Denied, "nobody is a mover until the operator says so");
+}
+
+#[test]
+fn a_member_reads_no_limit_of_another_and_not_what_a_shared_one_is_for() {
+    let w = clerks(|_| {});
+    let till = |id: &str| json!({"type": "shop.till", "id": id});
+    w.limit(json!({"person": "ada", "source": "printer", "item": till("of-ada")}));
+    w.limit(json!({"source": "printer", "what": "A4", "item": till("of-all")}));
+    w.clerk("ada", "usage.record", json!({"source": "printer", "what": "A4", "units": {}, "cost": usd(3.0), "item": till("of-all")})).unwrap();
+    let seen = w.ok("sam", "budgets.status", json!({}));
+    assert_eq!(seen["budgets"].as_array().unwrap().len(), 1);
+    assert_eq!((&seen["budgets"][0]["item"], &seen["budgets"][0]["what"]), (&json!({"type": "shop.till"}), &json!("A4")));
+    assert!(seen["budgets"][0].get("spent").is_none() && !seen.to_string().contains("of-a"), "{seen}");
+    assert!(w.ok("ada", "budgets.status", json!({})).to_string().contains("of-ada"));
+    assert_eq!(w.call("sam", "budgets.list", json!({})).unwrap_err().category, Category::Denied);
+    let e = w.call("root", "budgets.set", json!({"what": "A4", "period": "day", "amount": 1, "currency": "USD"})).unwrap_err();
+    assert_eq!(e.category, Category::Invalid, "a part of nothing in particular");
+}
+
+#[test]
+fn a_plugin_settles_only_its_own_and_may_come_late() {
+    let w = clerks(|_| {});
+    w.limit(json!({"amount": 10}));
+    let keep = || w.clerk("ada", "budgets.reserve", json!({"source": "printer", "what": "A4", "cost": usd(4.0)})).unwrap()["id"].clone();
+    let id = keep();
+    let done = json!({"id": id, "use": {"units": {"pages": 1}, "cost": usd(3.0)}});
+    assert_eq!(w.call("ada", "other.do", json!({"op": "budgets.settle", "input": done})).unwrap(), json!({"settled": false}));
+    assert_eq!(w.clerk("sam", "budgets.settle", done.clone()).unwrap_err().category, Category::Invalid, "not in the name of another");
+    // its time is over, and others have reserved since: what it cost takes the place of the estimate, on the day it was spent, once
+    w.clock.advance(DAY);
+    let other = keep();
+    let held = || w.ok("root", "budgets.list", json!({}))["budgets"][0]["held"].clone();
+    assert_eq!(held(), 8.0);
+    let end = w.clerk("ada", "budgets.settle", done.clone()).unwrap();
+    assert_eq!((&end["settled"], &end["written"], &end["entry"]), (&json!(true), &json!(true), &w.list("ada")[0]["id"]));
+    assert_eq!(w.clerk("ada", "budgets.settle", done).unwrap(), json!({"settled": false}));
+    assert_eq!((w.spent(), held(), w.list("ada").len(), &w.list("ada")[0]["at"]), (3.0, json!(4.0), 1, &json!(NOW)));
+    assert_eq!(w.clerk("ada", "budgets.settle", json!({"id": other})).unwrap(), json!({"settled": true}));
+}
+
+/// The guard sees an Operation and no part of it, so it leaves a limit on a part to who reserves. One on all of the source it knows.
+#[test]
+fn the_guard_does_not_stop_a_whole_source_for_a_part_of_it() {
+    let w = whole();
+    w.limit(json!({"source": "printer", "what": "A4", "amount": 1}));
+    w.used("ada", pages(1, 1.0));
+    w.ok("ada", "printer.forgets", json!({}));
+    w.limit(json!({"source": "printer", "amount": 1}));
+    assert_eq!(w.call("ada", "printer.forgets", json!({})).unwrap_err().reason.as_deref(), Some("budgets.used_up"));
+}
+
+#[test]
+fn only_a_plugin_may_say_that_a_use_was_earlier() {
+    let w = clerks(|_| {});
+    let use_at = |at: i64| json!({"source": "printer", "what": "A4", "units": {}, "at": at});
+    for n in ["ada", "root"] {
+        assert_eq!(w.call(n, "usage.record", use_at(NOW - DAY)).unwrap_err().category, Category::Invalid, "{n}");
+    }
+    assert_eq!(w.clerk("ada", "usage.record", use_at(NOW + 1)).unwrap_err().category, Category::Invalid);
+    w.clerk("ada", "usage.record", use_at(NOW - DAY)).unwrap();
+    let e = w.list("ada")[0].clone();
+    assert_eq!((&e["at"], &e["written"]), (&json!(NOW - DAY), &json!(NOW)));
 }

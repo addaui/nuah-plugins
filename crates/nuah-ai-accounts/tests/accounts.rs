@@ -137,33 +137,38 @@ struct Usage(Arc<Mutex<Vec<Value>>>);
 impl Plugin for Usage {
     fn manifest(&self) -> Manifest {
         let units = json!({"type": "object", "additionalProperties": {"type": "number"}});
-        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "operations": {"usage.record": {"kind": "command", "public": true, "output": {"type": "object"},
+        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "operations": {"usage.correct": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object"}}, "usage.record": {"kind": "command", "signed_in": true, "output": {"type": "object"},
             "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": units,
-                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}}})).unwrap()
+                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "estimated": {"type": "boolean"}}}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let kept = self.0.clone();
         b.op("usage.record", move |tx, i| {
-            if tx.who().subject == "unlucky" {
+            let person = tx.who().acting_for.clone().unwrap_or_else(|| tx.who().subject.clone());
+            if person == "unlucky" {
                 return Err(Error::internal("the book is full"));
             }
-            kept.lock().push(json!({"by": tx.who().subject, "said": i}));
+            kept.lock().push(json!({"by": person, "said": i}));
             Ok(json!({"id": "u1"}))
         });
+        b.op("usage.correct", |_, _| Ok(json!({"corrected": true})));
     }
 }
 struct Budgets;
 impl Plugin for Budgets {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query", "public": true, "output": {"type": "object"},
-            "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "cost": {"type": "object"}}}}}})).unwrap()
+        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query"},
+            "budgets.reserve": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object", "required": ["source", "what", "item"]}},
+            "budgets.settle": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object", "required": ["id"]}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
-        b.op("budgets.check", |tx, _| match tx.who().subject.as_str() {
+        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        b.op("budgets.reserve", |tx, _| match tx.who().acting_for.as_deref().unwrap_or("") {
             "broke" => Ok(json!({"allowed": false, "reason": "This month's money is spent"})),
             "lost" => Err(Error::internal("the budget cannot be read")),
-            _ => Ok(json!({"allowed": true})),
+            _ => Ok(json!({"allowed": true, "id": "h1"})),
         });
+        b.op("budgets.settle", |_, _| Ok(json!({"settled": true})));
     }
 }
 /// A database that outlives one start of the instance.
@@ -207,7 +212,8 @@ fn key_file() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("nuah-ai-accounts-{}-{}.key", std::process::id(), N.fetch_add(1, Ordering::SeqCst)))
 }
 
-const PARTNERS: [&str; 5] = ["@nuah/ai-vendor-anthropic", "@nuah/usage", "@nuah/budgets", "@test/notes", "@test/ear"];
+const PARTNERS: [&str; 4] = ["@nuah/ai-vendor-anthropic", "@nuah/usage", "@test/notes", "@test/ear"];
+const LIMITED: [&str; 5] = ["@nuah/ai-vendor-anthropic", "@nuah/usage", "@nuah/budgets", "@test/notes", "@test/ear"];
 struct World {
     core: Core,
     sent: Seen,
@@ -237,10 +243,10 @@ impl World {
         let mut p = Profile { name: "t".into(), enabled: on.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let mut mine: Vec<String> = ["net", "secrets", "emit"].map(String::from).to_vec();
         if beside.contains(&"@nuah/usage") {
-            mine.push("call:@nuah/usage:usage.record".into());
+            mine.extend(["call:@nuah/usage:usage.record".into(), "call:@nuah/usage:usage.correct".into()]);
         }
         if beside.contains(&"@nuah/budgets") {
-            mine.push("call:@nuah/budgets:budgets.check".into());
+            mine.extend(["check", "reserve", "settle"].map(|o| format!("call:@nuah/budgets:budgets.{o}")));
         }
         p.grants.insert("@nuah/ai-accounts".into(), mine);
         p.grants.insert("@test/notes".into(), vec!["call:@nuah/ai-accounts:aiaccounts.ask".into()]);
@@ -326,9 +332,9 @@ fn a_private_account_is_seen_used_and_counted_by_nobody_else() {
     }
     assert!(w.left().is_empty(), "nothing was sent for them");
     w.settle();
-    // no event tells of it, or whoever listens to everything would know. Her use is hers: not marked shared, and without the account's id
+    // no event tells of it, or whoever listens to everything would know. Her use is hers: not marked shared, and only she is shown the account in it
     assert!(!w.heard.lock().iter().any(|h| h.contains("aiaccounts.changed")));
-    assert_eq!(*w.used.lock(), [json!({"by": "ada", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1, "input_tokens": 1000, "output_tokens": 100}, "cost": {"amount": 0.003, "currency": "USD"}, "ok": true}})]);
+    assert_eq!(*w.used.lock(), [json!({"by": "ada", "said": {"source": "aiaccounts", "what": "small", "units": {"calls": 1, "input_tokens": 1000, "output_tokens": 100}, "cost": {"amount": 0.003, "currency": "USD"}, "item": {"type": "aiaccounts.account", "id": id}, "shared": false, "ok": true}})]);
     assert_eq!(w.mine("ada").len(), 1);
 }
 
@@ -384,7 +390,7 @@ fn a_model_that_is_not_switched_on_is_refused_before_anything_is_sent() {
 
 #[test]
 fn a_budget_that_says_no_or_cannot_say_stops_the_call_before_it_leaves() {
-    let w = World::new();
+    let w = World::with(&LIMITED, Arc::new(PretendPlugin(Default::default())), None);
     let shared = w.account("boss", true, "good-shared-key-9876");
     let own = w.account("broke", false, "good-own-key-1234");
     w.left();
@@ -398,7 +404,7 @@ fn a_budget_that_says_no_or_cannot_say_stops_the_call_before_it_leaves() {
 
 #[test]
 fn a_budgets_plugin_that_was_not_granted_is_no_open_door() {
-    let w = World::tuned(&PARTNERS, Arc::new(PretendPlugin(Default::default())), None, |p| p.grants.get_mut("@nuah/ai-accounts").unwrap().retain(|g| !g.contains("budgets")));
+    let w = World::tuned(&LIMITED, Arc::new(PretendPlugin(Default::default())), None, |p| p.grants.get_mut("@nuah/ai-accounts").unwrap().retain(|g| !g.contains("budgets")));
     let id = w.account("ada", false, "good-ada-key-1234");
     w.left();
     assert_eq!(w.why_ask("ada", &id, "small"), "aiaccounts.budget_unknown");

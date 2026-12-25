@@ -142,7 +142,7 @@ fn the_administrator_chooses_for_whoever_did_not() {
 #[test]
 fn it_is_counted_for_the_person_without_a_word_of_the_text() {
     let (v, usage) = (sound(), Usage::default());
-    let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(usage.clone()), Arc::new(Budgets("allowed", "0.1.0"))], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))]);
+    let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(usage.clone())], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))]);
     call(&c, "ada", "speak.read", json!({"text": "secret"})).unwrap();
     assert_eq!(*usage.0.lock().unwrap(), [("ada".to_string(), json!({"source": "speak", "what": ALLOY, "units": {"letters": 6}, "ok": true, "shared": true}))]);
 }
@@ -160,7 +160,7 @@ fn a_used_up_or_unreadable_budget_stops_it_before_the_vendor() {
 #[test]
 fn budgets_that_were_not_granted_stop_it_too() {
     let v = sound();
-    let c = start_without(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(Budgets("allowed", "0.1.0"))], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))], &["call:@nuah/budgets:budgets.check"]);
+    let c = start_without(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(Budgets("allowed", "0.1.0"))], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))], &["call:@nuah/budgets:budgets.reserve"]);
     assert_eq!(reason(call(&c, "ada", "speak.read", json!({"text": "Hi"}))), "speak.budget_unknown");
 }
 

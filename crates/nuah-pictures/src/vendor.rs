@@ -33,6 +33,22 @@ fn service(settings: &Value, http: bool) -> Option<Url> {
     origin(&u).map(|_| u)
 }
 
+/// The host an administrator wrote, with its port when it is an unusual one.
+fn named(host: &str) -> Option<Origin> {
+    Url::parse(&format!("https://{host}")).ok().as_ref().and_then(origin)
+}
+
+/// The key, empty when there is none. It stands behind the host it was given for and goes to no other: whoever changes the address cannot
+/// read the key, and must not be able to have it sent to himself. None when it is for another host, or for none that is named.
+fn key_for<'a>(settings: &'a Value, base: &Url) -> Option<&'a str> {
+    let said = text(settings, "key").trim();
+    if said.is_empty() {
+        return Some("");
+    }
+    let (host, key) = said.split_once(char::is_whitespace)?;
+    (named(host)? == origin(base)?).then_some(key.trim())
+}
+
 fn fail(category: Category, reason: &str, message: &str, was: Value) -> Error {
     charged(Error::reason(category, &format!("pictures-vendor.{reason}"), message), was)
 }
@@ -81,6 +97,7 @@ fn fetch(cx: &Outbound, link: &str, hosts: &[Origin], http: bool) -> std::result
 fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
     let s = cx.settings();
     let base = service(&s, http).ok_or_else(|| fail(Category::Invalid, "not_set_up", "an administrator has not set this up yet", json!(false)))?;
+    let key = key_for(&s, &base).ok_or_else(|| fail(Category::Invalid, "key_elsewhere", "the key was not given for this address; an administrator gives it again", json!(false)))?;
     let (size, count) = (i["size"].as_str(), i["count"].as_u64().unwrap_or(1));
     let chosen: Vec<(&str, &Value)> = OPTIONS.iter().filter(|(name, _)| !i["options"][*name].is_null()).map(|(name, field)| (*field, &i["options"][*name])).collect();
     let editing = i["from"].as_array().is_some_and(|f| !f.is_empty());
@@ -104,10 +121,11 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
         req.body = Some(body.to_string().into_bytes());
         req = req.header("content-type", "application/json");
     }
-    let key = text(&s, "key").trim();
     if !key.is_empty() {
         req = req.header("authorization", &format!("Bearer {key}"));
     }
+    // neither the words nor the key go on to wherever it points
+    req.follow = false;
     req.timeout_ms = MAKE_MS;
     req.max_bytes = 64 << 20;
     let unknown = || fail(Category::Internal, "unknown", "the service did not say what became of it, so it may have been paid for", json!("unknown"));
@@ -124,9 +142,8 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
     }
     let bad = || fail(Category::Internal, "bad_answer", "the service answered something that cannot be read", json!(true));
     let answer: Value = serde_json::from_slice(&r.body).ok().filter(|_| !r.truncated).ok_or_else(bad)?;
-    let own = |h: &str| Url::parse(&format!("https://{h}")).ok().as_ref().and_then(origin);
     let mut hosts: Vec<Origin> = origin(&base).into_iter().collect();
-    hosts.extend(s["picture_hosts"].as_array().into_iter().flatten().filter_map(|h| own(h.as_str()?)));
+    hosts.extend(s["picture_hosts"].as_array().into_iter().flatten().filter_map(|h| named(h.as_str()?)));
     let (mut pictures, mut left, mut total) = (vec![], vec![], 0);
     // a service may send more than asked; what is paid for is handed on
     for one in answer["data"].as_array().ok_or_else(bad)?.iter().take(8) {
@@ -166,7 +183,7 @@ impl Plugin for PicturesVendor {
             "permissions": {"pictures-vendor.make": {"description": "Spend the administrator's key: only for the plugin that asks makers, which checks the budget first", "default": ["plugin:@nuah/pictures"]}},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "address": {"type": "string", "maxLength": 300, "title": "Address", "description": "Where the service is, up to /v1. Only https", "x-tier": "owner", "x-apply": "live"},
-                "key": {"type": "string", "maxLength": 500, "title": "Key", "x-secret": true, "x-tier": "owner", "x-apply": "live"},
+                "key": {"type": "string", "maxLength": 500, "title": "Key", "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again", "x-secret": true, "x-tier": "owner", "x-apply": "live"},
                 "models": {"type": "array", "maxItems": 50, "title": "Models", "description": "The common format has no list of picture models, so name them here", "x-tier": "owner", "x-apply": "live",
                     "items": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 200}, "name": {"type": "string", "maxLength": 100},
                         "sizes": {"type": "array", "maxItems": 30, "items": {"type": "string", "maxLength": 40}}, "max_count": {"type": "integer", "minimum": 1, "maximum": 8}, "max_from": {"type": "integer", "minimum": 0, "maximum": 16},
@@ -181,7 +198,7 @@ impl Plugin for PicturesVendor {
                         "from": {"type": "array", "items": {"type": "object", "required": ["mime", "data"], "properties": {"mime": {"type": "string"}, "data": {"type": "string"}}}}}},
                     "output": {"type": "object", "required": ["pictures"], "properties": {"pictures": {"type": "array"}, "left_out": {"type": "array"}, "cost": {"type": "object"}}},
                     "effects": {"changes": "Makes pictures and hands them over", "external": "Sends the words and pictures to the service", "cost": "What the service charges for a picture", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes", "unknown_outcome": "pictures-vendor.unknown"},
-                    "reasons": {"pictures-vendor.not_set_up": "An administrator has not set this up yet", "pictures-vendor.key_refused": "The service does not accept the key", "pictures-vendor.refused": "The service refused this",
+                    "reasons": {"pictures-vendor.not_set_up": "An administrator has not set this up yet", "pictures-vendor.key_elsewhere": "The key was not given for this address", "pictures-vendor.key_refused": "The service does not accept the key", "pictures-vendor.refused": "The service refused this",
                         "pictures-vendor.unknown": "The service did not say what became of it, so it may have been paid for", "pictures-vendor.bad_answer": "The service answered something that cannot be read",
                         "pictures-vendor.other_host": "The picture is not at the service itself", "pictures-vendor.not_fetched": "The picture could not be fetched"}}
             }
@@ -194,7 +211,11 @@ impl Plugin for PicturesVendor {
         b.provide("pictures.maker", |_, _| Ok(json!({})));
         b.outbound("pictures-vendor.models", move |cx, _| {
             let s = cx.settings();
-            let ready = service(&s, http).is_some();
+            let base = service(&s, http);
+            let ready = base.as_ref().is_some_and(|b| key_for(&s, b).is_some());
+            if base.is_some() && !ready {
+                cx.log(Level::Warn, "pictures-vendor.key_elsewhere", json!({"message": "The key was not given for this address. Give it again, with the host before it"}));
+            }
             Ok(json!({"models": if ready { s["models"].as_array().cloned().unwrap_or_default() } else { vec![] }}))
         });
         b.outbound("pictures-vendor.make", move |cx, i| make(cx, &i, http));

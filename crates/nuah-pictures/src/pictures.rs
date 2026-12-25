@@ -6,7 +6,7 @@
 //! this plugin. One that spends a person's own key must run as that person, or it could not open the key; it lets in only who brings a
 //! pass, and gives passes only to this plugin. A maker that is open to the person is not used at all.
 use super::*;
-use nuah_spending::Limits;
+use nuah_spending::{Most, Spend, Stopped, Used};
 
 /// The contract of the point, in the words whoever writes a maker reads.
 const MAKER: &str = "Something that makes pictures. Its operations are its own and stand under `operations` of the entry too. \
@@ -165,23 +165,6 @@ fn choose<'a>(cx: &Outbound, models: &'a [Value], named: &str) -> Result<&'a Val
     Ok(first)
 }
 
-/// Counting never costs the person the picture: a failure is only logged.
-fn count(cx: &Outbound, shared: bool, pictures: usize, cost: &Value, ok: bool) {
-    if cx.provider("usage").is_none() {
-        return;
-    }
-    let mut entry = json!({"source": "pictures", "what": "picture", "units": {"pictures": pictures}, "ok": ok});
-    if cost.is_object() {
-        entry["cost"] = cost.clone();
-    }
-    if shared {
-        entry["shared"] = json!(true);
-    }
-    if let Err(e) = cx.import("usage", "usage.record", entry) {
-        cx.log(Level::Error, "pictures.not_counted", json!({"error": e.message}));
-    }
-}
-
 /// Ask a maker that works with the person's own key to let this one picture through. It hears who it is for from the platform, and what it
 /// will cost money for from here; not the words, which it does not need yet.
 fn pass(cx: &Outbound, maker: &Value, order: &Value) -> Result<Value> {
@@ -216,16 +199,31 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         }
         order[k] = p;
     }
-    // before the makers are asked for their models, which may already leave the house
-    match nuah_spending::ask(cx, "pictures", None) {
-        Limits::Allow => {}
-        Limits::Refuse(why) => {
+    if !from.is_empty() {
+        order["from"] = json!(from);
+    }
+    // before the makers are asked for their models, which may already leave the house; so it is not known yet which one it will be
+    let times = order["count"].as_u64().unwrap_or(1) as u32;
+    let kept = match nuah_spending::reserve(cx, Spend { source: "pictures", what: "picture", times, item: None, most: Most::Unknown }) {
+        Ok(kept) => kept,
+        Err(Stopped::Refused { reason, .. }) => {
             let mut e = free("pictures.over_budget", "the budget does not allow this now");
-            e.params["why"] = why;
+            e.params["why"] = reason;
             return Err(e);
         }
-        Limits::Unknown => return Err(charged(nuah_spending::unknown("pictures"), json!(false))),
+        Err(Stopped::Unknown) => return Err(charged(nuah_spending::unknown("pictures"), json!(false))),
+    };
+    let mut used = None;
+    let made = paid(cx, i, order, &mut used);
+    match used {
+        Some(used) => drop(kept.spent(cx, used)),
+        None => kept.nothing_spent(cx),
     }
+    made
+}
+
+/// The part of [`make`] with money kept aside. `used` stays empty while nothing can have been spent.
+fn paid(cx: &Outbound, i: &Value, mut order: Value, used: &mut Option<Used>) -> Result<Value> {
     let (makers, models, _) = models(cx).map_err(|e| charged(e, json!(false)))?;
     let model = choose(cx, &models, text(i, "model"))?;
     if let Some(what) = not_offered(model, i) {
@@ -244,9 +242,6 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
     if i["options"].as_object().is_some_and(|o| !o.is_empty()) {
         order["options"] = i["options"].clone();
     }
-    if !from.is_empty() {
-        order["from"] = json!(from);
-    }
     if maker["runs_as"] != "plugin" {
         order["pass"] = pass(cx, maker, &order).map_err(|e| charged(e, json!(false)))?;
     }
@@ -254,14 +249,14 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         Ok(a) => a,
         Err(e) if e.params["charged"] == false => return Err(e),
         Err(e) => {
-            count(cx, shared, 0, &e.params["cost"], false);
+            *used = Some(Used { units: json!({"pictures": 0}), cost: e.params.get("cost").cloned(), ok: false, shared });
             let known = e.params["charged"] == true;
             return Err(charged(e, if known { json!(true) } else { json!("unknown") }));
         }
     };
     let cost = &answer["cost"];
     let (good, left) = received(&answer);
-    count(cx, shared, good.len(), cost, !good.is_empty());
+    *used = Some(Used { units: json!({"pictures": good.len()}), cost: answer.get("cost").cloned(), ok: !good.is_empty(), shared });
     if good.is_empty() {
         let first = left.first().cloned().unwrap_or_else(|| json!({"reason": "pictures.nothing_came", "message": "the answer held no picture"}));
         let mut e = charged(Error::reason(Category::Internal, text(&first, "reason"), text(&first, "message")), json!(true));
@@ -282,14 +277,13 @@ impl Plugin for Pictures {
         let picture = json!({"type": "object", "required": ["mime", "data"], "additionalProperties": false, "properties": {"mime": {"type": "string", "maxLength": 100}, "data": {"type": "string", "description": "base64"}}});
         let title = json!({"type": "object", "required": ["en"], "properties": {"en": {"type": "string"}, "ar": {"type": "string"}}});
         let cost = json!({"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}});
+        let mut imports = nuah_spending::imports();
+        imports["prefs"] = json!({"plugin": "@nuah/prefs", "version": ">=0.5, <1", "operations": ["prefs.get"], "optional": true});
         serde_json::from_value(json!({
             "id": "@nuah/pictures", "version": "0.1.0", "name": "Pictures", "namespaces": ["pictures"],
             "description": "Make or edit a picture with whichever maker is installed. Keeps nothing",
             "requires": {"extension_points": ["pictures.maker@^1"], "capabilities": ["call:pictures.maker"]},
-            "imports": {
-                "usage": {"plugin": "@nuah/usage", "version": ">=0.1", "operations": ["usage.record"], "optional": true},
-                "prefs": {"plugin": "@nuah/prefs", "version": ">=0.5, <1", "operations": ["prefs.get"], "optional": true},
-                "budgets": nuah_spending::import()},
+            "imports": imports,
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "model": {"type": "string", "maxLength": 300, "title": "Model for whoever chose none", "description": "The id of a model, as pictures.models lists it. Needed when several plugins make pictures", "x-tier": "owner", "x-apply": "live"}}},
             "person_settings": {"type": "object", "properties": {CHOICE: {"type": "string", "maxLength": 300, "default": "", "x-group": "behaviour",

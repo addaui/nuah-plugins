@@ -347,6 +347,38 @@ fn guess_input(q: &Value) -> u64 {
     (letters(&q["messages"]) + letters(&q["tools"])).div_ceil(4)
 }
 
+/// The most tokens a question and its answer can come to: `(read, written)`. A token is at least one byte, so the bytes are more than enough;
+/// a service adds a little around each message and more for tools. None where nobody can tell: a picture, or an answer without an end, of a
+/// model whose size is not known.
+pub fn most_tokens(wire: Wire, q: &Value, context: Option<u64>) -> Option<(u64, u64)> {
+    fn bytes(v: &Value, pictures: &mut u64) -> u64 {
+        match v {
+            Value::String(s) => s.len() as u64,
+            Value::Array(a) => a.iter().map(|v| bytes(v, pictures) + 8).sum(),
+            Value::Object(o) if o.get("type").is_some_and(|t| t == "image") && o.contains_key("data") => {
+                *pictures += 1;
+                0
+            }
+            Value::Object(o) => o.iter().map(|(k, v)| k.len() as u64 + 8 + bytes(v, pictures)).sum(),
+            other => other.to_string().len() as u64,
+        }
+    }
+    let mut pictures = 0;
+    let sent = bytes(&q["messages"], &mut pictures) + bytes(&q["tools"], &mut pictures) + 64 * list(q, "messages").len() as u64 + 1000;
+    let read = match context {
+        Some(c) if pictures > 0 => c,
+        Some(c) => sent.min(c),
+        None if pictures > 0 => return None,
+        None => sent,
+    };
+    let asked = q["max"].as_u64().or((wire == Wire::Anthropic).then(|| anthropic::most(q)));
+    let written = match (asked, context) {
+        (Some(n), Some(c)) => n.min(c),
+        (n, c) => n.or(c)?,
+    };
+    Some((read, written))
+}
+
 /// The events of a stream as they come, one JSON for each; a line that has not ended waits.
 #[derive(Default)]
 struct Lines(Vec<u8>);
@@ -436,7 +468,7 @@ impl Line<'_> {
         };
         let more = v.as_ref().and_then(|v| [&v["error"]["message"], &v["error"], &v["message"], &v["detail"]].into_iter().find_map(|m| m.as_str()));
         // a service that fails may have worked first
-        let outcome = if req.body.is_some() && r.status >= 500 { "unknown" } else { "no" };
+        let outcome = if req.body.is_some() && (r.status >= 500 || r.status == 408) { "unknown" } else { "no" };
         Err(refusal(category, reason, self.said(what, more), outcome).with_params(json!({"status": r.status, "outcome": outcome})))
     }
 
@@ -445,7 +477,11 @@ impl Line<'_> {
     }
 
     fn get(&self, path: &str) -> Result<Value> {
-        let req = self.request(path, None);
+        self.get_within(path, 30_000)
+    }
+    fn get_within(&self, path: &str, ms: u64) -> Result<Value> {
+        let mut req = self.request(path, None);
+        req.timeout_ms = ms;
         let r = self.net.fetch(&req).map_err(|_| no_answer(false))?;
         self.accept(&req, &r)?;
         self.hush(&r.body).filter(|_| !r.truncated).ok_or_else(unreadable)
@@ -552,24 +588,31 @@ impl Line<'_> {
     /// What was charged for work that was left before the service said so, where it can be asked afterwards. It needs a moment to know.
     fn charge(&self, out: &mut Value) {
         let id = text(out, "request").to_string();
-        let Some(path) = self.ways["charge_path"].as_str() else { return };
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+        if self.ways["charge_path"].is_null() || id.is_empty() {
             return;
         }
         for wait in [0, 350, 350] {
             std::thread::sleep(Duration::from_millis(wait));
-            let Ok(v) = self.get(&format!("{path}{id}")) else { continue };
-            let d = &v["data"];
-            if let Some(c) = d["total_cost"].as_f64().filter(|c| *c >= 0.0) {
-                out["charged"] = json!(c);
-                for (k, of) in [("input", "tokens_prompt"), ("output", "tokens_completion")] {
-                    if d[of].is_u64() {
-                        out["usage"][k] = d[of].clone();
-                    }
+            let Some(d) = self.charged(&id) else { continue };
+            out["charged"] = d["total_cost"].clone();
+            for (k, of) in [("input", "tokens_prompt"), ("output", "tokens_completion")] {
+                if d[of].is_u64() {
+                    out["usage"][k] = d[of].clone();
                 }
-                return;
             }
+            return;
         }
+    }
+
+    /// What the service says now of one piece of work, once it knows its `total_cost`.
+    pub fn charged(&self, id: &str) -> Option<Value> {
+        let path = self.ways["charge_path"].as_str()?;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+            return None;
+        }
+        // somebody waits for an answer that is there already
+        let d = self.get_within(&format!("{path}{id}"), 5_000).ok()?["data"].take();
+        d["total_cost"].as_f64().is_some_and(|c| c >= 0.0).then_some(d)
     }
 
     /// The answer while it is written. Also what came whole, from a service that does not stream; why it is not all; and its name in the header.

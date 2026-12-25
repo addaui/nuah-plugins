@@ -119,6 +119,11 @@ pub fn listed(m: &Value) -> Option<Value> {
     let price = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).or(m["pricing"][k].as_f64()).map(|p| (p * 1e10).round() / 1e4).filter(|p| (0.0..=1e6).contains(p));
     if let (Some(i), Some(o)) = (price("prompt"), price("completion")) {
         out["price"] = json!({"input": i, "output": o, "currency": "USD"});
+        // it names a price for everything it takes money for, and each is nothing
+        let nothing = |v: &Value| v.as_f64().or(v.as_str().and_then(|p| p.parse().ok())) == Some(0.0);
+        if m["pricing"].as_object().is_some_and(|all| all.values().all(nothing)) {
+            out["free"] = json!(true);
+        }
         for (k, of) in [("cached", "input_cache_read"), ("cache_write", "input_cache_write")] {
             // nothing for the cache of a model that costs something is a price nobody filled in
             if let Some(p) = price(of).filter(|p| *p > 0.0 || i == 0.0) {

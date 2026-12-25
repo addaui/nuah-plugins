@@ -10,9 +10,12 @@ use states::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+/// What the provider says one search costs.
+const COST: f64 = 0.008;
+
 /// Answers every search with one page.
-#[derive(Clone, Default)]
-struct Web(Arc<AtomicUsize>);
+#[derive(Clone)]
+struct Web(Arc<AtomicUsize>, u16);
 impl Net for Web {
     fn name(&self) -> &str {
         "stand-in"
@@ -20,7 +23,7 @@ impl Net for Web {
     fn fetch(&self, r: &NetRequest) -> Result<NetResponse> {
         self.0.fetch_add(1, Ordering::SeqCst);
         let body = json!({"results": [{"title": "A", "url": "https://a.example/", "content": ""}]}).to_string().into_bytes();
-        Ok(NetResponse { status: 200, url: r.url.clone(), headers: vec![], body, truncated: false })
+        Ok(NetResponse { status: self.1, url: r.url.clone(), headers: vec![], body, truncated: false })
     }
 }
 impl Plugin for Web {
@@ -33,9 +36,12 @@ impl Plugin for Web {
 }
 
 fn product() -> Product {
+    answers(200)
+}
+fn answers(status: u16) -> Product {
     static N: AtomicUsize = AtomicUsize::new(0);
     let file = std::env::temp_dir().join(format!("websearch-limits-{}-{}.key", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
-    let web = Web::default();
+    let web = Web(Default::default(), status);
     let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(web.clone()), Arc::new(SecretsFile), Arc::new(WebSearch)];
     plugins.extend(provider_plugins());
     Product {
@@ -57,4 +63,13 @@ fn a_limit_holds_beside_the_real_budgets() {
 #[test]
 fn only_limits_somebody_wants_stop_a_search() {
     only_wanted_limits_stop_the_work("websearch", product);
+}
+#[test]
+fn of_two_searches_at_once_with_money_for_one_one_is_sent() {
+    two_at_once_with_money_for_one("websearch", COST, product, |e| assert_eq!(e.params["tried"][0]["reason"], "budget"));
+}
+#[test]
+fn a_search_nobody_knows_the_end_of_counts_in_full_and_a_refused_one_not_at_all() {
+    an_unknown_end_counts_in_full("websearch", COST, || answers(504));
+    a_clear_refusal_costs_nothing("websearch", COST, || answers(429));
 }

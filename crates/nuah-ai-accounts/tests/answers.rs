@@ -110,15 +110,21 @@ impl Plugin for LogPlugin {
 struct Usage(Arc<Mutex<Vec<Value>>>);
 impl Plugin for Usage {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "operations": {"usage.record": {"kind": "command", "public": true, "output": {"type": "object"},
+        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "operations": {"usage.correct": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object"}}, "usage.record": {"kind": "command", "signed_in": true, "output": {"type": "object"},
             "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": {"type": "object", "additionalProperties": {"type": "number"}},
-                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}}})).unwrap()
+                "cost": {"type": "object"}, "item": {"type": "object"}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "estimated": {"type": "boolean"}}}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let kept = self.0.clone();
         b.op("usage.record", move |_, i| {
-            kept.lock().push(i);
-            Ok(json!({"id": "u1"}))
+            let mut kept = kept.lock();
+            kept.push(i);
+            Ok(json!({"id": format!("u{}", kept.len())}))
+        });
+        let kept = self.0.clone();
+        b.op("usage.correct", move |_, i| {
+            kept.lock().push(json!({"correct": i}));
+            Ok(json!({"corrected": true}))
         });
     }
 }
@@ -126,11 +132,14 @@ impl Plugin for Usage {
 struct Budgets;
 impl Plugin for Budgets {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query", "public": true, "output": {"type": "object"},
-            "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "cost": {"type": "object"}}}}}})).unwrap()
+        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query"},
+            "budgets.reserve": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object", "required": ["source", "what", "item"]}},
+            "budgets.settle": {"kind": "command", "signed_in": true, "output": {"type": "object"}, "input": {"type": "object", "required": ["id"]}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
-        b.op("budgets.check", |tx, _| if tx.who().subject == "lost" { Err(Error::internal("the budget cannot be read")) } else { Ok(json!({"allowed": true})) });
+        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        b.op("budgets.reserve", |tx, _| if tx.who().acting_for.as_deref() == Some("lost") { Err(Error::internal("the budget cannot be read")) } else { Ok(json!({"allowed": true, "id": "h1"})) });
+        b.op("budgets.settle", |_, _| Ok(json!({"settled": true})));
     }
 }
 
@@ -172,7 +181,7 @@ struct World {
     heard: Heard,
     told: Mutex<Vec<String>>,
 }
-const ALL: [&str; 9] = ["@nuah/usage", "@nuah/budgets", "@test/sheets", "@test/mover", "@nuah/ai-vendor-anthropic", "@nuah/ai-vendor-anthropic-compatible", "@nuah/ai-vendor-gemini", "@nuah/ai-vendor-openrouter", "@nuah/ai-vendor-opencode-go"];
+const ALL: [&str; 8] = ["@nuah/usage", "@test/sheets", "@test/mover", "@nuah/ai-vendor-anthropic", "@nuah/ai-vendor-anthropic-compatible", "@nuah/ai-vendor-gemini", "@nuah/ai-vendor-openrouter", "@nuah/ai-vendor-opencode-go"];
 
 /// A vendor of the test's own that speaks Gemini at an address of this machine, with the ways of the real ones.
 struct Here(String);
@@ -208,7 +217,7 @@ impl World {
             Arc::new(Usage(used.clone())), Arc::new(Budgets), Arc::new(sheets.clone()), Arc::new(Mover)]);
         let mut p = Profile { name: "t".into(), enabled: on.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let mut mine: Vec<String> = ["net", "secrets", "emit"].map(String::from).to_vec();
-        for (plugin, op) in [("@nuah/usage", "usage.record"), ("@nuah/budgets", "budgets.check"), ("@test/sheets", "sheets.hear")] {
+        for (plugin, op) in [("@nuah/usage", "usage.record"), ("@nuah/usage", "usage.correct"), ("@nuah/budgets", "budgets.check"), ("@nuah/budgets", "budgets.reserve"), ("@nuah/budgets", "budgets.settle"), ("@test/sheets", "sheets.hear")] {
             if beside.contains(&plugin) {
                 mine.push(format!("call:{plugin}:{op}"));
             }
@@ -425,10 +434,9 @@ fn a_private_account_is_followed_too_and_a_follower_that_fails_stops_the_spendin
     let q = json!({"model": "m-1:small", "messages": [{"role": "user", "content": "Hi"}], "item": {"type": "sheets.sheet", "id": "one"}});
     assert_eq!(w.ok("boss", "aiaccounts.ask", q.clone())["text"], "w0 w1 w2 ");
     assert_eq!((w.shown().as_str(), &w.sheets.heard.lock()[0]["for"]), ("w0 w1 w2 ", &json!("boss")));
-    // the record is hers, names what it was for, and not the account
+    // the record is hers and names the account it was paid with, as only she is shown
     let used = w.used.lock()[0].clone();
-    assert_eq!((&used["item"], used.get("shared")), (&json!({"type": "sheets.sheet", "id": "one"}), None));
-    assert!(!used.to_string().contains("m-1"));
+    assert_eq!((&used["item"], used.get("shared")), (&json!({"type": "aiaccounts.account", "id": "m-1"}), Some(&json!(false))));
     *w.sheets.enough.lock() = Some("broken".into());
     assert_eq!(w.ok("boss", "aiaccounts.ask", q)["cut_by"], "stop");
     s.end();
@@ -465,7 +473,9 @@ fn an_answer_that_is_not_whole_says_so_and_its_calls_are_not_to_be_run() {
 
 #[test]
 fn a_limit_that_cannot_be_read_sends_nothing_for_a_stream_either() {
-    let w = World::new();
+    let mut on = ALL.to_vec();
+    on.push("@nuah/budgets");
+    let w = World::with(&on);
     let s = server(vec![Do::Write(events(&openai_call()))]);
     let id = w.account("compatible", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
     let mut q = hi("small");
@@ -606,6 +616,29 @@ fn a_service_that_can_be_asked_afterwards_tells_what_a_stopped_answer_cost() {
     assert!(session.len() > 60 && !session.contains("one"));
 }
 
+/// The service did not know yet when the line broke. The next question on the account asks again, and the entry is corrected.
+#[test]
+fn a_cost_the_service_tells_later_corrects_what_was_written_down() {
+    let w = World::new();
+    let half = || Do::Break(events(&[delta(json!({"content": "Half"}))]));
+    let not_yet = || Do::Say(json!({"error": "not found"}));
+    let whole = || Do::Say(json!({"id": "gen-2", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.5}}));
+    let s = server(vec![half(), not_yet(), not_yet(), not_yet(), whole(), Do::Say(json!({"data": {"total_cost": 0.25}})), whole()]);
+    let id = w.account("router", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
+    let a = w.follow(&id, hi("small")).unwrap();
+    assert!(a.get("cost").is_none());
+    let ask = || w.ok("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}]}));
+    ask();
+    assert_eq!(w.used.lock().last().unwrap(), &json!({"correct": {"id": "u1", "cost": {"amount": 0.25, "currency": "USD"}}}));
+    ask();
+    s.end();
+    let got = s.got.lock().clone();
+    assert!(got[5].starts_with("GET /v1/generation?id=gen-1 ") && got[6].starts_with("POST "), "asked again once, and then no more");
+    for (op, i) in [("owed.list", json!({"account": id})), ("owed.keep", json!({"account": id, "entry": "x", "request": "x"})), ("owed.done", json!({"id": "x"}))] {
+        assert_eq!(w.why("boss", &format!("aiaccounts.{op}"), i), "Denied", "{op}");
+    }
+}
+
 #[test]
 fn an_answer_without_a_word_is_no_answer_and_was_paid_for() {
     let w = World::new();
@@ -675,7 +708,7 @@ fn only_the_mover_brings_accounts_and_bringing_them_again_changes_nothing() {
 
 #[test]
 fn each_vendor_starts_with_nothing_but_the_accounts() {
-    for (plugin, id) in ALL[4..].iter().zip(["anthropic", "anthropic-compatible", "gemini", "openrouter", "opencode-go"]) {
+    for (plugin, id) in ALL[3..].iter().zip(["anthropic", "anthropic-compatible", "gemini", "openrouter", "opencode-go"]) {
         let w = World::with(&[plugin]);
         let kinds = w.ok("ada", "aiaccounts.kinds", json!({}))["kinds"].as_array().unwrap().clone();
         let mine = kinds.iter().find(|k| k["id"] == id).unwrap_or_else(|| panic!("{plugin}"));
@@ -720,11 +753,11 @@ fn the_models_a_service_lists_keep_what_it_did_not_say_open() {
     let w = World::new();
     let s = server(vec![Do::Say(json!({"data": [
         {"id": "auto", "pricing": {"prompt": "-1", "completion": "-1"}}, {"id": "free", "pricing": {"prompt": "0", "completion": "0"}, "architecture": {"input_modalities": ["text", "image"]}, "expiration_date": "2027-01-31"},
-        {"id": "plain"}, {"id": "priced", "pricing": {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000002"}}]})),
+        {"id": "plain"}, {"id": "per-call", "pricing": {"prompt": "0", "completion": "0", "request": "0.01"}}, {"id": "priced", "pricing": {"prompt": "0.000002", "completion": "0.00001", "input_cache_read": "0.0000002"}}]})),
         Do::Say(json!({"models": [{"name": "models/pro", "displayName": "Pro", "inputTokenLimit": 1000, "supportedGenerationMethods": ["generateContent"]}, {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]}]}))]);
     let id = w.account("compatible", &s.at, json!([]));
     let m = w.ok("boss", "aiaccounts.models", json!({"id": id}))["models"].clone();
-    assert_eq!(m, json!([{"model": "auto"}, {"model": "free", "price": {"input": 0.0, "output": 0.0, "currency": "USD"}, "vision": true, "expires": "2027-01-31"}, {"model": "plain"},
+    assert_eq!(m, json!([{"model": "auto"}, {"model": "free", "price": {"input": 0.0, "output": 0.0, "currency": "USD"}, "free": true, "vision": true, "expires": "2027-01-31"}, {"model": "per-call", "price": {"input": 0.0, "output": 0.0, "currency": "USD"}}, {"model": "plain"},
         {"model": "priced", "price": {"input": 2.0, "output": 10.0, "currency": "USD", "cached": 0.2}}]));
     let id = w.account("google", &s.at, json!([]));
     assert_eq!(w.ok("boss", "aiaccounts.models", json!({"id": id}))["models"], json!([{"model": "pro", "name": "Pro", "context": 1000}]));

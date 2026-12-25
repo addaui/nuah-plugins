@@ -10,12 +10,15 @@
         "order": {"type": "string", "index": true, "description": "The time and the id, so that no two are equal"},
         "at": {"type": "integer", "index": true},
         "person": {"type": "string", "index": true, "description": "Whose use it is, as the Core knows them"},
-        "by": {"type": "string", "description": "The plugin that wrote it as itself; without it the person's own call did"},
+        "by": {"type": "string", "description": "The plugin that wrote it as itself, or who corrected; without it the person's own call did"},
         "source": {"type": "string", "index": true},
         "what": {"type": "string"},
         "units": {"type": "object", "additionalProperties": {"type": "number"}},
         "cost": {"type": "integer", "description": "In billionths, so sums are exact"},
         "currency": {"type": "string"},
+        "estimated": {"type": "boolean", "description": "The cost was worked out beforehand; the service did not say it"},
+        "corrects": {"type": "string", "index": true, "description": "The entry this one corrects. Its cost is what comes on top, or below zero what goes off"},
+        "written": {"type": "integer", "description": "When a correction was written; its `at` is that of the entry it corrects"},
         "item": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}},
         "ok": {"type": "boolean"},
         "shared": {"type": "boolean", "index": true}
@@ -31,6 +34,21 @@
         "person": {"type": "string", "index": true},
         "source": {"type": "string", "index": true},
         "currency": {"type": "string"},
+        "cost": {"type": "integer"}
+      }
+    },
+    "usage.parts": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "The same sums for one kind of use, and for one kind of use of one item, so that a limit on a part need not read every record",
+      "required": ["day", "person", "source", "currency", "what", "item", "cost"],
+      "properties": {
+        "day": {"type": "integer", "index": true, "description": "Days since 1970, UTC"},
+        "person": {"type": "string"},
+        "source": {"type": "string"},
+        "currency": {"type": "string"},
+        "what": {"type": "string", "index": true},
+        "item": {"type": "string", "index": true, "description": "Worked out from the item's type and id; empty in the sum of all items"},
         "cost": {"type": "integer"}
       }
     }

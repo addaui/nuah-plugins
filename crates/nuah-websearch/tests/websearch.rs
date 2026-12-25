@@ -94,7 +94,7 @@ impl Plugin for Usage {
     fn bind(&self, b: &mut Bindings) {
         let p = self.0.clone();
         b.op("usage.record", move |tx, mut i| {
-            i["who"] = json!(tx.who().subject);
+            i["who"] = json!(tx.who().acting_for.clone().unwrap_or_else(|| tx.who().subject.clone()));
             p.noted.lock().unwrap().push(i);
             Ok(json!({"id": "1"}))
         });
@@ -103,13 +103,21 @@ impl Plugin for Usage {
 struct Budgets(Purse);
 impl Plugin for Budgets {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query", "signed_in": true}}})).unwrap()
+        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "operations": {"budgets.check": {"kind": "query"}, "budgets.reserve": {"kind": "command", "signed_in": true}, "budgets.settle": {"kind": "command", "signed_in": true}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let p = self.0.clone();
-        b.op("budgets.check", move |_, i| {
-            assert_eq!(i["source"], "websearch");
-            p.allows.map(|a| json!({"allowed": a})).ok_or_else(|| Error::internal("the budgets are broken"))
+        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        let noted = p.noted.clone();
+        b.op("budgets.settle", move |tx, i| {
+            let mut n = i["use"].clone();
+            (n["source"], n["what"], n["who"]) = (json!("websearch"), i["id"].clone(), json!(tx.who().acting_for));
+            noted.lock().unwrap().push(n);
+            Ok(json!({"settled": true}))
+        });
+        b.op("budgets.reserve", move |_, i| {
+            assert_eq!((&i["source"], &i["cost"]["amount"]), (&json!("websearch"), &json!(0.008)), "only the paid one needs the limits");
+            p.allows.map(|a| json!({"allowed": a, "id": i["what"]})).ok_or_else(|| Error::internal("the budgets are broken"))
         });
     }
 }
@@ -624,7 +632,7 @@ fn a_budget_stops_the_paid_ones_only() {
     assert_eq!(e.params["tried"], json!([{"id": "tavily", "title": "Tavily", "reason": "budget"}, {"id": "exa", "title": "Exa (free server)", "reason": "unreachable"}]));
     assert!(r.web.sent.lock().unwrap().iter().all(|s| s.url.contains("exa")), "the paid one was sent nothing");
     let noted = p.noted.lock().unwrap();
-    assert_eq!((noted.len(), &noted[0]["ok"], &noted[0]["shared"]), (1, &json!(false), &Value::Null));
+    assert_eq!((noted.len(), &noted[0]["ok"], &noted[0]["shared"]), (1, &json!(false), &json!(false)));
 }
 
 #[test]

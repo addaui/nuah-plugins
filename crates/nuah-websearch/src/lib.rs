@@ -9,7 +9,7 @@
 #![recursion_limit = "256"]
 
 use nuah_kernel::*;
-use nuah_spending::Limits;
+use nuah_spending::{Most, Spend, Stopped, Used};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -99,7 +99,7 @@ fn why(e: &Error) -> &'static str {
     WHY.iter().map(|w| w.0).find(|w| *w == last).unwrap_or("failed")
 }
 
-/// Ask one provider. What it cost is told to the usage log when there is one; a paid one is asked only within the budget.
+/// Ask one provider. What it can cost is kept aside first, and what it did cost is written down; a free one needs no budget.
 fn ask(cx: &Outbound, p: &Value, op: &str, q: &str, limit: u64) -> std::result::Result<Vec<Value>, &'static str> {
     if p["gone"] == true {
         return Err("gone");
@@ -107,26 +107,26 @@ fn ask(cx: &Outbound, p: &Value, op: &str, q: &str, limit: u64) -> std::result::
     if p["ready"] != true {
         return Err("no_key");
     }
-    // a provider that names no price may cost something
-    if p["price"]["amount"].as_f64() != Some(0.0) {
-        match nuah_spending::ask(cx, "websearch", p.get("price").filter(|c| c.is_object())) {
-            Limits::Allow => {}
-            Limits::Refuse(_) => return Err("budget"),
-            Limits::Unknown => return Err("budget_unknown"),
-        }
-    }
+    let currency = p["price"]["currency"].as_str().unwrap_or("");
+    let most = match p["price"]["amount"].as_f64() {
+        Some(0.0) => Most::Free { currency },
+        Some(amount) => Most::UpTo { amount, currency },
+        // one that names no price may cost something
+        None => Most::Unknown,
+    };
+    let kept = match nuah_spending::reserve(cx, Spend { source: "websearch", what: p["id"].as_str().unwrap_or(""), times: 1, item: None, most }) {
+        Ok(kept) => kept,
+        Err(Stopped::Refused { .. }) => return Err("budget"),
+        Err(Stopped::Unknown) => return Err("budget_unknown"),
+    };
     let answer = cx.call_as_self(op, json!({"q": q, "limit": limit}));
-    if cx.provider("usage").is_some() {
-        let mut used = json!({"source": "websearch", "what": p["id"], "units": {"searches": 1}, "ok": answer.is_ok()});
-        if let Some(cost) = answer.as_ref().ok().map(|a| if a["cost"].is_object() { &a["cost"] } else { &p["price"] }).filter(|c| c.is_object()) {
-            used["cost"] = cost.clone();
-        }
-        // on the key an administrator set for everyone, so it belongs in everyone's totals
-        if p["needs_key"] == true {
-            used["shared"] = json!(true);
-        }
-        if let Err(e) = cx.import("usage", "usage.record", used) {
-            cx.log(Level::Warn, "websearch.not_recorded", json!({"provider": p["id"], "reason": e.reason}));
+    match &answer {
+        Err(e) if ["key_refused", "rate_limited", "moved"].contains(&why(e)) => kept.nothing_spent(cx),
+        // no answer, or one nobody can read, may have been paid for
+        _ => {
+            let cost = answer.as_ref().ok().map(|a| if a["cost"].is_object() { a["cost"].clone() } else { p["price"].clone() });
+            // on the key an administrator set for everyone, so it belongs in everyone's totals
+            kept.spent(cx, Used { units: json!({"searches": 1}), cost, ok: answer.is_ok(), shared: p["needs_key"] == true });
         }
     }
     let answer = answer.map_err(|e| {
@@ -205,9 +205,7 @@ impl Plugin for WebSearch {
             "manifest": 2, "id": "@nuah/websearch", "publisher": "nuah", "version": "0.1.0", "name": "Web search", "namespaces": ["websearch"],
             "description": "Ask the web and get links. An administrator chooses which providers are asked, and in what order",
             "requires": {"capabilities": ["call:websearch.provider"], "extension_points": ["websearch.provider@^1"]},
-            "imports": {
-                "usage": {"plugin": "@nuah/usage", "version": ">=0.1.0, <2.0.0", "operations": ["usage.record"], "optional": true},
-                "budgets": nuah_spending::import()},
+            "imports": nuah_spending::imports(),
             "defines": {"extension_points": {"websearch.provider": {"policy": "many", "version": "1.0.0", "input": obj(json!({}), &[]),
                 "description": "A company or server that can search the web; one for each plugin, declared without code. `op` (outbound) takes {q, limit} and answers {items: [{title, url, snippet}], cost?}; `test_op` does the same and is asked instead when an administrator tests it. `key_op` (command) takes {key}: text to keep, null to forget. All stand under `operations` of the entry and need the permission `websearch.provide`, which only the search itself holds. `items: []` means nothing was found and ends the search, so what cannot be read must fail instead. When `op` fails, the last word of its reason says why: no_key, key_refused, rate_limited, unreachable, moved or bad_answer. `price` is what one search usually costs; left out it is unknown. Asked, the plugin answers {ready}: whether it has the key it needs",
                 "data": obj(data, &["id", "title", "needs_key", "op"]),
