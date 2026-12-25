@@ -27,11 +27,12 @@ const USED: &str = "used";
 const MOST_PROVIDERS: usize = 10;
 
 /// Why a provider gave nothing. The words are ours: what a provider says itself could hold a key or somebody's page.
-const WHY: [(&str, &str); 11] = [
+const WHY: [(&str, &str); 12] = [
     ("no_key", "it has no key yet"),
     ("key_refused", "it refused the key"),
     ("rate_limited", "it is busy or over its limit"),
     ("unreachable", "it cannot be reached"),
+    ("moved", "it sent us on to another address, which was not followed up"),
     ("bad_answer", "its answer was not understood"),
     ("no_results", "it found no pages"),
     ("budget", "a spending limit stopped it"),
@@ -205,7 +206,7 @@ impl Plugin for WebSearch {
                 "usage": {"plugin": "@nuah/usage", "version": ">=0.1.0, <2.0.0", "operations": ["usage.record"], "optional": true},
                 "budgets": {"plugin": "@nuah/budgets", "version": ">=0.1.0, <2.0.0", "operations": ["budgets.check"], "optional": true}},
             "defines": {"extension_points": {"websearch.provider": {"policy": "many", "version": "1.0.0", "input": obj(json!({}), &[]),
-                "description": "A company or server that can search the web; one for each plugin, declared without code. `op` (outbound) takes {q, limit} and answers {items: [{title, url, snippet}], cost?}; `test_op` does the same and is asked instead when an administrator tests it. `key_op` (command) takes {key}: text to keep, null to forget. All stand under `operations` of the entry and need the permission `websearch.provide`, which only the search itself holds. When `op` fails, the last word of its reason says why: no_key, key_refused, rate_limited, unreachable or bad_answer. `price` is what one search usually costs; left out it is unknown. Asked, the plugin answers {ready}: whether it has the key it needs",
+                "description": "A company or server that can search the web; one for each plugin, declared without code. `op` (outbound) takes {q, limit} and answers {items: [{title, url, snippet}], cost?}; `test_op` does the same and is asked instead when an administrator tests it. `key_op` (command) takes {key}: text to keep, null to forget. All stand under `operations` of the entry and need the permission `websearch.provide`, which only the search itself holds. When `op` fails, the last word of its reason says why: no_key, key_refused, rate_limited, unreachable, moved or bad_answer. `price` is what one search usually costs; left out it is unknown. Asked, the plugin answers {ready}: whether it has the key it needs",
                 "data": obj(data, &["id", "title", "needs_key", "op"]),
                 "output": obj(json!({"ready": {"type": "boolean"}}), &[])}}},
             "settings_schema": obj(json!({"seconds": {"type": "integer", "minimum": 1, "maximum": 300, "default": 45, "title": "Patience", "description": "After this many seconds no further provider is asked", "x-tier": "owner", "x-apply": "live"}}), &[]),

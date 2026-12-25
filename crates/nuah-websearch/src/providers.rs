@@ -50,7 +50,7 @@ impl Plugin for Provider {
         let price = json!({"amount": s.price, "currency": "USD"});
         let any = json!({"type": "array", "items": {"type": "object", "additionalProperties": true}});
         let cost = obj(json!({"amount": {"type": "number"}, "currency": {"type": "string"}}), &["amount", "currency"]);
-        let mut reasons = json!({format!("{ns}.key_refused"): "The provider refused the request", format!("{ns}.rate_limited"): "The provider is busy or over its limit", format!("{ns}.unreachable"): "The provider cannot be reached", format!("{ns}.bad_answer"): "The provider's answer was not understood"});
+        let mut reasons = json!({format!("{ns}.key_refused"): "The provider refused the request", format!("{ns}.rate_limited"): "The provider is busy or over its limit", format!("{ns}.unreachable"): "The provider cannot be reached", format!("{ns}.moved"): "The provider sent us on to another address", format!("{ns}.bad_answer"): "The provider's answer was not understood"});
         if s.key {
             reasons[format!("{ns}.no_key")] = json!("There is no key yet");
         }
@@ -119,6 +119,7 @@ fn send(cx: &Outbound, fail: &Fail, mut req: NetRequest, body: Option<Value>) ->
     req.max_bytes = 2 << 20;
     req.timeout_ms = 30_000;
     let r = cx.net()?.fetch(&req).map_err(|_| fail.with("unreachable"))?;
+    stayed(fail, &req.url, &r)?;
     match r.status {
         200..=299 => Ok(r),
         401 | 403 => Err(fail.with("key_refused")),
@@ -126,6 +127,12 @@ fn send(cx: &Outbound, fail: &Fail, mut req: NetRequest, body: Option<Value>) ->
         400..=499 => Err(fail.with("bad_answer")),
         _ => Err(fail.with("unreachable")),
     }
+}
+
+/// The network follows redirects by itself. What comes from another place is not the provider's answer.
+fn stayed(fail: &Fail, asked: &str, r: &NetResponse) -> Result<()> {
+    let home = |u: &str| url::Url::parse(u).map(|u| u.origin()).ok();
+    if home(asked) == home(&r.url) { Ok(()) } else { Err(fail.with("moved")) }
 }
 
 fn read(fail: &Fail, r: NetResponse) -> Result<Value> {
@@ -146,7 +153,12 @@ fn tavily(cx: &Outbound, fail: &Fail, key: &str, q: &str, limit: u64) -> Result<
 }
 
 fn brave(cx: &Outbound, fail: &Fail, key: &str, q: &str, limit: u64) -> Result<Vec<Value>> {
-    let u = url::Url::parse_with_params("https://api.search.brave.com/res/v1/web/search", [("q", q), ("count", &limit.to_string())]).map_err(|_| fail.with("bad_answer"))?;
+    const AT: &str = "https://api.search.brave.com/res/v1/web/search";
+    // Brave takes its key only in a header of its own, and the network carries such a header along to wherever it is sent on. So look
+    // first, without the key and the question, whether this address still answers itself. Goes when `NetRequest` can refuse redirects.
+    let look = NetRequest { max_bytes: 1 << 10, timeout_ms: 10_000, ..NetRequest::get(AT) };
+    stayed(fail, AT, &cx.net()?.fetch(&look).map_err(|_| fail.with("unreachable"))?)?;
+    let u = url::Url::parse_with_params(AT, [("q", q), ("count", &limit.to_string())]).map_err(|_| fail.with("bad_answer"))?;
     let req = NetRequest::get(u.as_str()).header("accept", "application/json").header("x-subscription-token", key);
     let v = read(fail, send(cx, fail, req, None)?)?;
     // Brave leaves `web` out when it found nothing

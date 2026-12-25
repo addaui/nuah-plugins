@@ -120,7 +120,10 @@ struct Rig {
 }
 fn rig(more: Vec<Arc<dyn Plugin>>, settings: Value) -> Rig {
     let web = Web::default();
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(PolicyRoles), Arc::new(AuthLocal), Arc::new(StdClock), Arc::new(StdIds), Arc::new(SecretsFile), Arc::new(web.clone()), Arc::new(WebSearch)];
+    Rig { web: web.clone(), ..rig_on(Arc::new(web), more, settings) }
+}
+fn rig_on(net: Arc<dyn Plugin>, more: Vec<Arc<dyn Plugin>>, settings: Value) -> Rig {
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(PolicyRoles), Arc::new(AuthLocal), Arc::new(StdClock), Arc::new(StdIds), Arc::new(SecretsFile), net, Arc::new(WebSearch)];
     plugins.extend(more);
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let mut p = Profile { name: "test".into(), enabled: manifests.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
@@ -133,7 +136,7 @@ fn rig(more: Vec<Arc<dyn Plugin>>, settings: Value) -> Rig {
     p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": file}));
     p.settings.insert("@nuah/websearch".into(), settings);
     let core = Core::start(&Distribution { name: "test".into(), catalog: Catalog(plugins), profile: p }).unwrap_or_else(|e| panic!("{e:#?}"));
-    Rig { core, web }
+    Rig { core, web: Web::default() }
 }
 fn with(more: &[&Made]) -> Rig {
     rig(more.iter().map(|m| Arc::new((*m).clone()) as Arc<dyn Plugin>).collect(), json!({}))
@@ -384,9 +387,11 @@ fn each_provider_is_asked_as_its_documentation_says_and_read_right() {
     assert_eq!(ask("exa"), json!([{"title": "Rust 1.100 | Blog", "url": "https://blog.example/a", "snippet": "A point release. URL: in the text"}, {"title": "Releases", "url": "https://git.example/r", "snippet": "Rust"}]));
     assert_eq!(ask("parallel"), json!([{"title": "P", "url": "https://p.example/", "snippet": "first second"}]));
     let sent = r.web.sent.lock().unwrap();
-    assert_eq!(sent[0].url, "https://api.search.brave.com/res/v1/web/search?q=tea+%26+milk&count=5");
-    assert!(sent[0].headers.contains(&("x-subscription-token".into(), "made-up-brave".into())));
-    assert!(sent[3].headers.contains(&("mcp-session-id".into(), "s-1".into())), "the session goes on");
+    // looked at first without the key and without the question
+    assert_eq!((sent[0].url.as_str(), sent[0].headers.len()), ("https://api.search.brave.com/res/v1/web/search", 0));
+    assert_eq!(sent[1].url, "https://api.search.brave.com/res/v1/web/search?q=tea+%26+milk&count=5");
+    assert!(sent[1].headers.contains(&("x-subscription-token".into(), "made-up-brave".into())));
+    assert!(sent[4].headers.contains(&("mcp-session-id".into(), "s-1".into())), "the session goes on");
 }
 
 #[test]
@@ -400,6 +405,73 @@ fn what_a_service_refuses_is_told_in_our_words() {
         assert_eq!(r.call("root", "websearch.test", json!({"id": "tavily"})).unwrap(), json!({"ok": false, "count": 0, "reason": reason}), "{status} {body}");
         r.order(&["tavily"]);
         assert!(!serde_json::to_string(&r.find("tea").unwrap_err()).unwrap().contains(KEY));
+    }
+}
+
+/// A server on this machine that keeps what it is sent. `answer` is given the request and says the whole reply.
+fn server(answer: impl Fn(&str) -> String + Send + 'static) -> (String, Log<String>) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let got: Log<String> = Default::default();
+    let log = got.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let (mut s, mut asked, mut buf) = (s.unwrap(), String::new(), [0u8; 4096]);
+            while !asked.contains("\r\n\r\n") {
+                match s.read(&mut buf) {
+                    Ok(n) if n > 0 => asked.push_str(&String::from_utf8_lossy(&buf[..n])),
+                    _ => break,
+                }
+            }
+            let _ = s.write_all(answer(&asked).as_bytes());
+            log.lock().unwrap().push(asked);
+        }
+    });
+    (at, got)
+}
+/// The real network Adapter, with one company's address standing for a server on this machine.
+struct Detour {
+    company: &'static str,
+    server: String,
+}
+struct DetourNet(Arc<dyn Net>, &'static str, String);
+impl Net for DetourNet {
+    fn name(&self) -> &str {
+        "detour"
+    }
+    fn fetch(&self, r: &NetRequest) -> Result<NetResponse> {
+        let mut to = r.clone();
+        to.url = r.url.replace(self.1, &self.2);
+        let mut a = self.0.fetch(&to)?;
+        a.url = a.url.replace(&self.2, self.1);
+        Ok(a)
+    }
+}
+impl Plugin for Detour {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/web", "version": "1", "fills": "net"})).unwrap()
+    }
+    fn fill(&self, s: &Value) -> Result<Option<PortImpl>> {
+        let Some(PortImpl::Net(real)) = (NetPublic { allow_private: true }).fill(s)? else { panic!("no net") };
+        Ok(Some(PortImpl::Net(Arc::new(DetourNet(real, self.company, self.server.clone())))))
+    }
+}
+
+#[test]
+fn a_key_does_not_follow_a_redirect_to_a_second_server() {
+    for (id, company) in [("brave", "https://api.search.brave.com"), ("tavily", "https://api.tavily.com")] {
+        let found = json!({"web": {"results": []}, "results": []}).to_string();
+        let (second, got) = server(move |_| format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{found}", found.len()));
+        let (first, asked) = server(move |_| format!("HTTP/1.1 302 Found\r\nlocation: {second}/elsewhere\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"));
+        let r = rig_on(Arc::new(Detour { company, server: first }), provider_plugins(), json!({}));
+        r.call("root", "websearch.key", json!({"id": id, "key": KEY})).unwrap();
+        r.order(&[id]);
+        assert_eq!(r.find("tea").unwrap_err().params["tried"][0]["reason"], "moved", "{id}");
+        assert!(!asked.lock().unwrap().is_empty());
+        let got = got.lock().unwrap();
+        assert!(!got.is_empty(), "the Adapter does follow");
+        assert!(got.iter().all(|g| !g.contains(KEY) && !g.contains("tea")), "{id}: {got:?}");
     }
 }
 
