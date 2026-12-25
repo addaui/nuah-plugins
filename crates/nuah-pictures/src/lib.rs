@@ -62,3 +62,8 @@ pub(crate) fn charged(mut e: Error, was: Value) -> Error {
 pub(crate) fn free(reason: &str, message: &str) -> Error {
     charged(Error::reason(Category::Invalid, reason, message), json!(false))
 }
+
+/// What can be chosen beside the size: a name, and a word or a whole number.
+pub(crate) fn options() -> Value {
+    json!({"type": "object", "maxProperties": 20, "additionalProperties": {"type": ["string", "integer"], "maxLength": 100}, "description": "What the model offers under `options`, by name"})
+}
