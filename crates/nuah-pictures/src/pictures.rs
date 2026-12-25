@@ -2,6 +2,7 @@
 //! `@nuah/pictures`: make or edit a picture with whichever maker is there. It keeps nothing. What every maker owes is checked here once:
 //! the budget before the call, the pictures after it, and what it cost.
 use super::*;
+use nuah_spending::Limits;
 
 const POINT: &str = "pictures.maker";
 /// The most one picture may weigh.
@@ -100,6 +101,16 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         return Err(free("pictures.no_words", "say what the picture shows"));
     }
     let from = given(&i["from"])?;
+    // before the makers are asked for their models, which may already leave the house
+    match nuah_spending::ask(cx, "pictures", None) {
+        Limits::Allow => {}
+        Limits::Refuse(why) => {
+            let mut e = free("pictures.over_budget", "the budget does not allow this now");
+            e.params["why"] = why;
+            return Err(e);
+        }
+        Limits::Unknown => return Err(charged(nuah_spending::unknown("pictures"), json!(false))),
+    }
     let (makers, models, _) = models(cx).map_err(|e| charged(e, json!(false)))?;
     let wanted = text(i, "model");
     let model = models.iter().find(|m| wanted.is_empty() || m["id"] == wanted).ok_or_else(|| free("pictures.no_model", "there is nothing here that makes such pictures"))?;
@@ -109,15 +120,6 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         && from.len() as u64 <= model["max_from"].as_u64().unwrap_or(0);
     if !fits {
         return Err(free("pictures.not_offered", "this model does not make that size, that many, or start from that many pictures"));
-    }
-    // a budget that cannot answer has not agreed
-    if cx.provider("budgets").is_some() {
-        let said = cx.import("budgets", "budgets.check", json!({"source": "pictures"})).map_err(|e| charged(e, json!(false)))?;
-        if said["allowed"] != true {
-            let mut e = free("pictures.over_budget", "the budget does not allow this now");
-            e.params["why"] = said["reason"].clone();
-            return Err(e);
-        }
     }
     let (maker_id, model_id) = text(model, "id").split_once('/').unwrap_or_default();
     let maker = makers.iter().find(|m| m["id"] == maker_id).ok_or_else(|| Error::internal("a model without its maker"))?;
@@ -168,7 +170,7 @@ impl Plugin for Pictures {
             "requires": {"extension_points": ["pictures.maker@^1"], "capabilities": ["call:pictures.maker"]},
             "imports": {
                 "usage": {"plugin": "@nuah/usage", "version": ">=0.1", "operations": ["usage.record"], "optional": true},
-                "budgets": {"plugin": "@nuah/budgets", "version": ">=0.1", "operations": ["budgets.check"], "optional": true}},
+                "budgets": nuah_spending::import()},
             "defines": {"extension_points": {"pictures.maker": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                 "description": "Something that makes pictures. Both operations are the maker's own, outbound, and stand under `operations` of the entry too. `models_op` takes {} and answers {models: [{id, name, sizes?, max_count?, max_from?}]}; what a model does not list it does not do (one picture, from words only). `make_op` takes {model, prompt, count, size?, from?: [{mime, data}]} and answers {pictures: [{mime, data}], cost?: {amount, currency}, left_out?: [{reason, message}]}. A maker that is sure nothing was charged fails with `charged: false` in the error's params; `true` (with `cost` when known) when it was; anything else counts as unknown and is not repeated. An answer over 64 MB of JSON is stopped by the platform after it was paid for, so a maker leaves out what does not fit. `runs_as: plugin` is for a maker that spends the administrator's key: it lets in only the role `plugin:<id of who defines this point>`, so that nobody goes round the budget",
                 "data": {"type": "object", "required": ["id", "title", "models_op", "make_op"], "additionalProperties": false, "properties": {
@@ -185,7 +187,7 @@ impl Plugin for Pictures {
                         "count": {"type": "integer", "minimum": 1, "maximum": 8}, "from": {"type": "array", "maxItems": 16, "items": picture}}},
                     "output": {"type": "object", "required": ["pictures", "model"], "properties": {"pictures": {"type": "array", "items": picture}, "model": {"type": "string"}, "cost": cost, "left_out": {"type": "array", "items": {"type": "object", "required": ["reason", "message"]}}}},
                     "effects": {"changes": "Makes pictures and hands them over", "external": "Sends your words and pictures to the service that makes them", "cost": "What the service charges for a picture", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes"},
-                    "reasons": {"pictures.no_words": "Say what the picture shows", "pictures.no_model": "Nothing here makes such pictures", "pictures.not_offered": "This model does not offer that", "pictures.over_budget": "The budget does not allow this now",
+                    "reasons": {"pictures.no_words": "Say what the picture shows", "pictures.no_model": "Nothing here makes such pictures", "pictures.not_offered": "This model does not offer that", "pictures.over_budget": "The budget does not allow this now", "pictures.budget_unknown": "The spending limits could not be checked",
                         "pictures.not_a_picture": "That is not a picture this can use", "pictures.too_big": "The picture is too large", "pictures.nothing_came": "The answer held no picture"}}
             }
         }))

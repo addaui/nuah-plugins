@@ -11,6 +11,7 @@
 #![recursion_limit = "256"]
 
 use nuah_kernel::*;
+use nuah_spending::Limits;
 use serde_json::{json, Value};
 
 pub mod wires;
@@ -267,17 +268,13 @@ fn reach(cx: &Outbound, shared: bool, i: Value) -> Result<Value> {
     }
 }
 
-/// Before anything leaves. No Budgets plugin means no limit; one that is there and cannot answer means no call.
+/// Before anything leaves.
 fn afford(cx: &Outbound) -> Result<()> {
-    if cx.provider("budgets").is_none() {
-        return Ok(());
+    match nuah_spending::ask(cx, "aiaccounts", None) {
+        Limits::Allow => Ok(()),
+        Limits::Refuse(why) => Err(Error::reason(Category::Denied, "aiaccounts.budget", "A budget stops this").with_params(json!({"reason": why}))),
+        Limits::Unknown => Err(nuah_spending::unknown("aiaccounts")),
     }
-    let b = cx.import("budgets", "budgets.check", json!({"source": "aiaccounts"}))
-        .map_err(|_| Error::reason(Category::Internal, "aiaccounts.budget_unknown", "The budget could not be asked, so nothing was sent"))?;
-    if b["allowed"] == true {
-        return Ok(());
-    }
-    Err(Error::reason(Category::Denied, "aiaccounts.budget", "A budget stops this").with_params(json!({"reason": b["reason"]})))
 }
 
 /// Tell Usage. A record is the person's alone unless it says `shared`. That of a private account does not name the account either, so
@@ -323,7 +320,7 @@ fn reasons() -> Value {
     json!({
         "aiaccounts.not_found": "There is no such account", "aiaccounts.not_offered": "This model is not one you can use", "aiaccounts.unknown_vendor": "That vendor is not installed here",
         "aiaccounts.two_vendors": "Two plugins describe a vendor of this name", "aiaccounts.bad_address": "The address is not a safe one to send a key to", "aiaccounts.key_needed": "A new address needs the key again",
-        "aiaccounts.too_many": "There are too many accounts already", "aiaccounts.changed": "The account was changed just now", "aiaccounts.budget": "A budget stops this", "aiaccounts.budget_unknown": "The budget could not be asked",
+        "aiaccounts.too_many": "There are too many accounts already", "aiaccounts.changed": "The account was changed just now", "aiaccounts.budget": "A budget stops this", "aiaccounts.budget_unknown": "The spending limits could not be checked",
         "aiaccounts.no_answer": "The service did not answer; after a question the outcome is unknown", "aiaccounts.moved": "The service sent the request on to another address", "aiaccounts.bad_answer": "The service answered in another format",
         "aiaccounts.key_refused": "The service did not accept the key", "aiaccounts.not_covered": "The key does not cover this use", "aiaccounts.not_there": "The service has no such address or model",
         "aiaccounts.busy": "The service takes no more for now", "aiaccounts.refused": "The service refused the request", "aiaccounts.failed": "The service failed"})
@@ -369,7 +366,7 @@ impl Plugin for AiAccounts {
             "requires": {"capabilities": ["net", "secrets", "emit"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1"]},
             "imports": {
                 "usage": {"plugin": "@nuah/usage", "version": "^0", "operations": ["usage.record"], "optional": true},
-                "budgets": {"plugin": "@nuah/budgets", "version": "^0", "operations": ["budgets.check"], "optional": true}},
+                "budgets": nuah_spending::import()},
             "defines": {"extension_points": {"aiaccounts.vendor": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                 "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {

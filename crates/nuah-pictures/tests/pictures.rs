@@ -69,7 +69,7 @@ fn a_budget_that_says_no_or_cannot_tell_stops_the_call() {
     assert_eq!((e.reason.as_deref(), &e.params["why"]), (Some("pictures.over_budget"), &json!("this month is spent")));
     *b.0.lock().unwrap() = None;
     let e = w.call("ada", "pictures.make", json!({"prompt": "x"})).unwrap_err();
-    assert_eq!((e.category, &e.params["charged"]), (Category::Internal, &json!(false)), "its own failure, not a no");
+    assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some("pictures.budget_unknown"), &json!(false)), "not a no");
     assert_eq!((m.calls(), u.0.lock().unwrap().len()), (0, 0));
     *b.0.lock().unwrap() = Some(true);
     w.ok("ada", "pictures.make", json!({"prompt": "x"}));

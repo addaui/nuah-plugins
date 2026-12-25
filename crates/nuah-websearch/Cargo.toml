@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 nuah-kernel = { workspace = true }
+nuah-spending = { path = "../nuah-spending" }
 serde_json = { workspace = true }
 url = "2"
 
 [dev-dependencies]
 nuah-adapters = { workspace = true }
+nuah-usage = { path = "../nuah-usage" }
