@@ -260,7 +260,7 @@ fn ada_connects_a_service_and_it_is_in_her_list() {
     let w = World::new();
     let made = w.ok("ada", "connections.connect", json!({"kind": "notes", "fields": {"token": KEY}}))["connection"].clone();
     let list = w.list("ada");
-    assert_eq!(list, [made.clone()]);
+    assert_eq!(list, std::slice::from_ref(&made));
     assert_eq!((&made["kind"], &made["title"]["ar"], &made["account"], &made["status"]), (&json!("notes"), &json!("ملاحظات"), &json!("ada@example.com"), &json!("active")));
     assert_eq!(made["abilities"], json!(["read", "write"]));
     assert!(made["expires"].as_i64().unwrap() > NOW);
