@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 const API: &str = "https://api.github.com";
 /// A list with long texts in it is large; what is cut off cannot be read, so it is refused and said.
 const MAX_ANSWER: usize = 4 << 20;
+/// GitHub cuts the list of a commit's files itself, at about this size.
+pub const MAX_TREE: usize = 8 << 20;
 
 pub struct Answer {
     pub status: u16,
@@ -73,6 +75,14 @@ pub fn repo_path(repo: &str) -> Result<String> {
     }
 }
 
+/// The whole name of a commit: a branch or a short name can come to mean another one.
+pub fn commit_name(commit: &str) -> Result<&str> {
+    match [40, 64].contains(&commit.len()) && commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+        true => Ok(commit),
+        false => Err(refused("That is not a commit: its whole name")),
+    }
+}
+
 /// A file's place inside a repository: plain names, and no step up or sideways.
 pub fn file_path(path: &str) -> Result<String> {
     let path = path.trim_matches('/');
@@ -87,9 +97,13 @@ pub fn file_path(path: &str) -> Result<String> {
 
 /// Ask GitHub for `path` with this token. An error of the network Adapter is not passed on: it could name the address.
 pub fn ask(cx: &Outbound, token: &str, path: &str) -> Result<Answer> {
+    ask_up_to(cx, token, path, MAX_ANSWER)
+}
+
+pub fn ask_up_to(cx: &Outbound, token: &str, path: &str, max_bytes: usize) -> Result<Answer> {
     let seconds = cx.settings()["wait_seconds"].as_u64().unwrap_or(20).max(1);
     // a renamed repository is found by a redirect: the token goes along at GitHub itself, and nowhere else
-    let req = NetRequest { max_bytes: MAX_ANSWER, timeout_ms: seconds * 1000, ..NetRequest::get(&format!("{API}{path}")) }
+    let req = NetRequest { max_bytes, timeout_ms: seconds * 1000, ..NetRequest::get(&format!("{API}{path}")) }
         .header("Authorization", &format!("Bearer {token}"))
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")

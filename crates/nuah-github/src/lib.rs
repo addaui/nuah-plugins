@@ -7,7 +7,7 @@
 
 mod api;
 
-use api::{ask, enc, file_path, moment, repo_path, too_large, unreachable, Answer};
+use api::{ask, ask_up_to, commit_name, enc, file_path, moment, repo_path, too_large, unreachable, Answer, MAX_TREE};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use nuah_kernel::*;
 use serde_json::{json, Value};
@@ -36,9 +36,9 @@ fn token_of(cx: &Outbound, id: &str) -> Result<String> {
     cx.secret(&secret(id))?.filter(|t| !t.is_empty()).ok_or_else(not_connected)
 }
 
-/// Read `path` with the token of the connection named, or else of the person's own.
-fn read(cx: &Outbound, i: &Value, path: &str) -> Result<Answer> {
-    let id = match i["connection"].as_str() {
+/// The connection to read with: the one named, or else the person's own.
+fn chosen(cx: &Outbound, i: &Value) -> Result<String> {
+    Ok(match i["connection"].as_str() {
         Some(id) => id.to_string(),
         // a list that shows no connection means there is none: what is not shown there is not used unasked
         None if cx.provider("connections").is_some() => {
@@ -46,8 +46,17 @@ fn read(cx: &Outbound, i: &Value, path: &str) -> Result<Answer> {
             found["connection"]["id"].as_str().ok_or_else(not_connected)?.to_string()
         }
         None => MAIN.to_string(),
-    };
+    })
+}
+
+fn read(cx: &Outbound, i: &Value, path: &str) -> Result<Answer> {
+    let id = chosen(cx, i)?;
     let got = ask(cx, &token_of(cx, &id)?, path)?;
+    heard(cx, &id, got)
+}
+
+/// What an answer means for the reader and for the list.
+fn heard(cx: &Outbound, id: &str, got: Answer) -> Result<Answer> {
     // the list hears that a connection was used, or that its token has ended; it may be absent, and the read does not wait on it
     let tell = |what: &str| {
         if cx.provider("connection_news").is_some() {
@@ -142,7 +151,7 @@ impl Plugin for Github {
         };
         let by_id = object(json!([]), json!({"id": id}));
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/github", "version": "0.1.0", "name": "GitHub", "publisher": "nuah", "namespaces": ["github"],
+            "manifest": 2, "id": "@nuah/github", "version": "0.2.0", "name": "GitHub", "publisher": "nuah", "namespaces": ["github"],
             "description": "Read your repositories, files, issues and pull requests at GitHub, with a token of your own",
             "requires": {"capabilities": ["net", "secrets"]},
             "imports": {
@@ -182,6 +191,14 @@ impl Plugin for Github {
                         "from": {"type": "integer", "minimum": 0, "maximum": 100_000_000, "description": "The character to begin at"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100_000, "default": 20_000}})),
                     object(json!(["kind", "next"]), json!({"kind": {"type": "string", "enum": ["file", "folder"]}, "next": next, "text": string, "size": whole, "sha": string, "url": string,
                         "entries": list(&object(json!(["name", "path", "kind", "size"]), json!({"name": string, "path": string, "kind": string, "size": whole})))}))),
+                "github.repo": reads("What a repository is, and the latest commit of its main branch",
+                    object(json!(["repo"]), json!({"connection": id, "repo": s(140)})),
+                    object(json!(["repo", "description", "private", "stars", "license", "branch", "commit", "url"]), json!({"repo": string, "description": string, "private": {"type": "boolean"}, "stars": whole,
+                        "license": {"type": ["string", "null"], "description": "The licence GitHub found, by its SPDX name; NOASSERTION when it could not name it"},
+                        "branch": string, "commit": {"type": ["string", "null"], "description": "Null while the repository has no commit"}, "url": string}))),
+                "github.tree": reads("The files of a repository at one commit, all folders together. `cut` means GitHub left some out: a file that is not listed may still be there",
+                    object(json!(["repo", "commit"]), json!({"connection": id, "repo": s(140), "commit": {"type": "string", "maxLength": 64, "description": "The whole name of the commit, as github.repo gives it"}})),
+                    object(json!(["commit", "files", "cut"]), json!({"commit": string, "cut": {"type": "boolean"}, "files": list(&object(json!(["path", "size", "sha"]), json!({"path": string, "size": whole, "sha": string})))}))),
                 "github.issues": reads("The issues of a repository, the newest first. GitHub counts pull requests among them, so a page may hold fewer than `limit`", input(json!(["repo"]), json!({"repo": s(140), "state": state})),
                     object(json!(["issues", "next"]), json!({"next": next, "issues": list(&post(json!({"labels": list(&string), "comments": whole})))}))),
                 "github.pulls": reads("The pull requests of a repository, the newest first", input(json!(["repo"]), json!({"repo": s(140), "state": state})),
@@ -270,6 +287,34 @@ impl Plugin for Github {
             let piece: String = rest.by_ref().take(limit).collect();
             let next = rest.next().map(|_| from + limit);
             Ok(json!({"kind": "file", "text": piece, "next": next, "size": bytes.len(), "sha": text(&got, "sha"), "url": text(&got, "html_url")}))
+        });
+        b.outbound("github.repo", |cx, i| {
+            let path = repo_path(text(&i, "repo"))?;
+            let id = chosen(cx, &i)?;
+            let token = token_of(cx, &id)?;
+            let about = heard(cx, &id, ask(cx, &token, &path)?)?.read()?;
+            let head = ask(cx, &token, &format!("{path}/commits/HEAD"))?;
+            // 409 is how GitHub says that there is no commit yet
+            let commit = match head.status {
+                409 => Value::Null,
+                _ => json!(commit_name(text(&heard(cx, &id, head)?.read()?, "sha")).map_err(|_| unreachable())?),
+            };
+            let name = Some(text(&about, "full_name")).filter(|n| repo_path(n).is_ok()).unwrap_or(text(&i, "repo"));
+            Ok(json!({"repo": name, "description": line(&about["description"]), "private": about["private"] == true, "stars": about["stargazers_count"].as_u64().unwrap_or(0),
+                "license": about["license"]["spdx_id"].as_str(), "branch": text(&about, "default_branch"), "commit": commit, "url": text(&about, "html_url")}))
+        });
+        b.outbound("github.tree", |cx, i| {
+            let path = repo_path(text(&i, "repo"))?;
+            let commit = commit_name(text(&i, "commit"))?;
+            let id = chosen(cx, &i)?;
+            let got = ask_up_to(cx, &token_of(cx, &id)?, &format!("{path}/git/trees/{commit}?recursive=1"), MAX_TREE)?;
+            let got = heard(cx, &id, got)?.read()?;
+            // folders, links (mode 120000) and other repositories are not files
+            let files: Vec<Value> = got["tree"].as_array().ok_or_else(unreachable)?.iter()
+                .filter(|f| f["type"] == "blob" && text(f, "mode").starts_with("100"))
+                .map(|f| json!({"path": text(f, "path"), "size": f["size"].as_u64().unwrap_or(0), "sha": text(f, "sha")}))
+                .collect();
+            Ok(json!({"commit": commit, "files": files, "cut": got["truncated"] != false}))
         });
         b.outbound("github.issues", |cx, i| {
             let (got, next) = posts(cx, &i, "issues")?;

@@ -115,6 +115,21 @@ fn ask(cx: &Outbound, token: &str, method: &str, query: &str, body: Option<Value
     })
 }
 
+/// A list of connections, when there is one, asks how this bot is now and writes it down. It may be absent or not know this bot.
+fn tell_list(cx: &Outbound, id: &str) -> bool {
+    cx.provider("connection_news").is_some() && cx.import("connection_news", "connections.check", json!({"id": id})).is_ok()
+}
+
+/// Telegram refused the token. The list asks first: keeping the trouble ends the person's yes, and with it what may run under it.
+fn dead_token(cx: &Outbound, id: &str) -> Result<()> {
+    let told = tell_list(cx, id);
+    let kept = cx.call("telegram.trouble", json!({"id": id, "problem": "needs_key"}));
+    if !told {
+        kept?;
+    }
+    Ok(())
+}
+
 fn connection(tx: &Tx, id: &str) -> Result<Doc> {
     tx.get(CONNECTIONS, id)?.ok_or_else(|| Error::not_found("Telegram connection"))
 }
@@ -203,7 +218,12 @@ fn start_reading(tx: &mut Tx, d: &Doc) -> Result<()> {
 
 /// Keep a bot Telegram knows. Another bot under the same id starts afresh; the same one with a new token stays as it was.
 fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
-    let (id, bot_id) = (text(&i, "id"), text(&i, "bot_id"));
+    let (id, bot_id, chat) = (text(&i, "id"), text(&i, "bot_id"), text(&i, "chat_id"));
+    // Telegram takes a public @name where a number is asked, and that is someone else's chat
+    let digits = chat.strip_prefix('-').unwrap_or(chat);
+    if !chat.is_empty() && (digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(Error::invalid("chat_id", "give your chat's number, or leave it empty and press Start").with_reason("telegram.bad_chat"));
+    }
     let old = tx.get(CONNECTIONS, id)?;
     let now = tx.now();
     let same = old.as_ref().is_some_and(|d| ["", bot_id].contains(&text(&d.body, "bot_id")));
@@ -234,7 +254,9 @@ fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
         open = new_code(tx, &mut body)["url"].clone();
     }
     let d = tx.put(CONNECTIONS, id, body, Expect::Any)?;
-    if d.body["enabled"] != false {
+    // what runs under the person's yes (the clock) cannot give a new one for them; the one that stands stays
+    let clock = tx.who().via.as_deref().is_some_and(|v| v.starts_with("delegation:"));
+    if d.body["enabled"] != false && !(clock && yes_until(tx, &d)?.is_some()) {
         start_reading(tx, &d)?;
     }
     let (status, say) = state(tx, &d)?;
@@ -273,7 +295,8 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
     let code = text(&d.body, "code").to_string();
     if starts && !code.is_empty() && words.next() == Some(&code) && now < number(&d.body, "code_until") {
         d.body["code"] = json!("");
-        if text(&i, "kind") == "private" {
+        let own = text(&i, "kind") == "private";
+        if own {
             d.body["fields"] = json!({"chat_id": chat});
             d.body["chat_title"] = i["title"].clone();
         } else {
@@ -282,7 +305,7 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
         tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
         let me = Audience::subject(&tx.who().subject);
         tx.emit("telegram.linked", me, json!({"connection": d.id, "chat": chat}))?;
-        return dropped;
+        return Ok(json!({"received": false, "own_chat": own}));
     }
 
     let own = text(&i, "kind") == "private" && chat == home(&d);
@@ -336,7 +359,12 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
         Err(e) => {
             for (reason, problem) in [("telegram.needs_key", "needs_key"), ("telegram.webhook", "webhook")] {
                 if is(&e, reason) {
-                    cx.call("telegram.trouble", json!({"id": id, "problem": problem}))?;
+                    match problem {
+                        "needs_key" => dead_token(cx, id)?,
+                        _ => {
+                            cx.call("telegram.trouble", json!({"id": id, "problem": problem}))?;
+                        }
+                    }
                     return Ok(0);
                 }
             }
@@ -348,9 +376,14 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
     }
     let mut updates: Vec<&Value> = found.as_array().into_iter().flatten().filter(|u| u["update_id"].is_i64()).collect();
     updates.sort_by_key(|u| u["update_id"].as_i64());
-    let mut received = 0;
+    let (mut received, mut linked) = (0, false);
     for u in updates {
-        received += u64::from(cx.call("telegram.take", read(id, u))?["received"] == true);
+        let took = cx.call("telegram.take", read(id, u))?;
+        received += u64::from(took["received"] == true);
+        linked |= took["own_chat"] == true;
+    }
+    if linked {
+        tell_list(cx, id);
     }
     Ok(received)
 }
@@ -408,7 +441,7 @@ fn send(cx: &Outbound, i: Value) -> Result<Value> {
         Ok(Some(m)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
         Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
         Err(e) if is(&e, "telegram.needs_key") => {
-            let _ = cx.call("telegram.trouble", json!({"id": to["id"], "problem": "needs_key"}));
+            let _ = dead_token(cx, text(&to, "id"));
             Err(e)
         }
         Err(e) => Err(fail(Category::Invalid, "telegram.send_failed", &e.message)),
