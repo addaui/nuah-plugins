@@ -116,7 +116,7 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
     let own = |h: &str| Url::parse(&format!("https://{h}")).ok().as_ref().and_then(origin);
     let mut hosts: Vec<Origin> = origin(&base).into_iter().collect();
     hosts.extend(s["picture_hosts"].as_array().into_iter().flatten().filter_map(|h| own(h.as_str()?)));
-    let (mut pictures, mut left) = (vec![], vec![]);
+    let (mut pictures, mut left, mut total) = (vec![], vec![], 0);
     // a service may send more than asked; what is paid for is handed on
     for one in answer["data"].as_array().ok_or_else(bad)?.iter().take(8) {
         let got = match (one["b64_json"].as_str(), one["url"].as_str()) {
@@ -125,8 +125,13 @@ fn make(cx: &Outbound, i: &Value, http: bool) -> Result<Value> {
             _ => Err(("pictures.nothing_came", "the answer held no picture")),
         };
         match got {
+            // the platform stops a larger answer whole, after it was paid for
+            Ok(bytes) if total + bytes.len() > MAX_TOTAL => left.push(json!({"reason": "pictures.too_big", "message": "the pictures together are larger than can be handed on"})),
             // whether it is a picture is checked by whoever asked, for every maker
-            Ok(bytes) => pictures.push(json!({"mime": picture_type(&bytes).unwrap_or(""), "data": encode(&bytes)})),
+            Ok(bytes) => {
+                total += bytes.len();
+                pictures.push(json!({"mime": picture_type(&bytes).unwrap_or(""), "data": encode(&bytes)}));
+            }
             Err((reason, message)) => left.push(json!({"reason": reason, "message": message})),
         }
     }

@@ -78,13 +78,16 @@ fn models(cx: &Outbound) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>)> {
 }
 
 /// Counting never costs the person the picture: a failure is only logged.
-fn count(cx: &Outbound, pictures: usize, cost: &Value, ok: bool) {
+fn count(cx: &Outbound, shared: bool, pictures: usize, cost: &Value, ok: bool) {
     if cx.provider("usage").is_none() {
         return;
     }
     let mut entry = json!({"source": "pictures", "what": "picture", "units": {"pictures": pictures}, "ok": ok});
     if cost.is_object() {
         entry["cost"] = cost.clone();
+    }
+    if shared {
+        entry["shared"] = json!(true);
     }
     if let Err(e) = cx.import("usage", "usage.record", entry) {
         cx.log(Level::Error, "pictures.not_counted", json!({"error": e.message}));
@@ -109,7 +112,7 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
     }
     // a budget that cannot answer has not agreed
     if cx.provider("budgets").is_some() {
-        let said = cx.import("budgets", "budgets.check", json!({"source": "pictures"})).unwrap_or_default();
+        let said = cx.import("budgets", "budgets.check", json!({"source": "pictures"})).map_err(|e| charged(e, json!(false)))?;
         if said["allowed"] != true {
             let mut e = free("pictures.over_budget", "the budget does not allow this now");
             e.params["why"] = said["reason"].clone();
@@ -118,6 +121,8 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
     }
     let (maker_id, model_id) = text(model, "id").split_once('/').unwrap_or_default();
     let maker = makers.iter().find(|m| m["id"] == maker_id).ok_or_else(|| Error::internal("a model without its maker"))?;
+    // such a maker spends the administrator's key, so its use counts for everybody
+    let shared = maker["runs_as"] == "plugin";
     let mut order = json!({"model": model_id, "prompt": prompt, "count": count_asked});
     if let Some(s) = i["size"].as_str() {
         order["size"] = json!(s);
@@ -129,14 +134,14 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         Ok(a) => a,
         Err(e) if e.params["charged"] == false => return Err(e),
         Err(e) => {
-            count(cx, 0, &e.params["cost"], false);
+            count(cx, shared, 0, &e.params["cost"], false);
             let known = e.params["charged"] == true;
             return Err(charged(e, if known { json!(true) } else { json!("unknown") }));
         }
     };
     let cost = &answer["cost"];
     let (good, left) = received(&answer);
-    count(cx, good.len(), cost, !good.is_empty());
+    count(cx, shared, good.len(), cost, !good.is_empty());
     if good.is_empty() {
         let first = left.first().cloned().unwrap_or_else(|| json!({"reason": "pictures.nothing_came", "message": "the answer held no picture"}));
         let mut e = charged(Error::reason(Category::Internal, text(&first, "reason"), text(&first, "message")), json!(true));
@@ -165,7 +170,7 @@ impl Plugin for Pictures {
                 "usage": {"plugin": "@nuah/usage", "version": ">=0.1", "operations": ["usage.record"], "optional": true},
                 "budgets": {"plugin": "@nuah/budgets", "version": ">=0.1", "operations": ["budgets.check"], "optional": true}},
             "defines": {"extension_points": {"pictures.maker": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                "description": "Something that makes pictures. Both operations are the maker's own, outbound, and stand under `operations` of the entry too. `models_op` takes {} and answers {models: [{id, name, sizes?, max_count?, max_from?}]}; what a model does not list it does not do (one picture, from words only). `make_op` takes {model, prompt, count, size?, from?: [{mime, data}]} and answers {pictures: [{mime, data}], cost?: {amount, currency}, left_out?: [{reason, message}]}. A maker that is sure nothing was charged fails with `charged: false` in the error's params; `true` (with `cost` when known) when it was; anything else counts as unknown and is not repeated. `runs_as: plugin` is for a maker that spends the administrator's key: it lets in only the role `plugin:<id of who defines this point>`, so that nobody goes round the budget",
+                "description": "Something that makes pictures. Both operations are the maker's own, outbound, and stand under `operations` of the entry too. `models_op` takes {} and answers {models: [{id, name, sizes?, max_count?, max_from?}]}; what a model does not list it does not do (one picture, from words only). `make_op` takes {model, prompt, count, size?, from?: [{mime, data}]} and answers {pictures: [{mime, data}], cost?: {amount, currency}, left_out?: [{reason, message}]}. A maker that is sure nothing was charged fails with `charged: false` in the error's params; `true` (with `cost` when known) when it was; anything else counts as unknown and is not repeated. An answer over 64 MB of JSON is stopped by the platform after it was paid for, so a maker leaves out what does not fit. `runs_as: plugin` is for a maker that spends the administrator's key: it lets in only the role `plugin:<id of who defines this point>`, so that nobody goes round the budget",
                 "data": {"type": "object", "required": ["id", "title", "models_op", "make_op"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": title, "models_op": {"type": "string"}, "make_op": {"type": "string"}, "runs_as": {"type": "string", "enum": ["person", "plugin"]}}}}}},
             "permissions": {"pictures.use": {"description": "Make pictures", "default": ["admin", "member"]}},

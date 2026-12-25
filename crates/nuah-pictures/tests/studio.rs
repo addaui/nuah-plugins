@@ -229,3 +229,15 @@ fn a_picture_from_elsewhere_stays_when_its_source_is_cleared() {
     assert_eq!(why(w.call("ada", "files.delete_source", json!({"source": {"kind": "chat", "id": "c1"}}))), "kernel.still_used");
     assert_eq!(w.files("ada"), 2);
 }
+
+#[test]
+fn asked_twice_at_the_same_moment_it_is_made_once() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    let answers: Vec<Result<Value>> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..8).map(|_| s.spawn(|| w.call("ada", "studio.make", json!({"key": "k", "prompt": "x"})))).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(m.calls(), 1);
+    assert!(answers.into_iter().all(|a| a.is_ok() || why(a) == "studio.running"));
+}

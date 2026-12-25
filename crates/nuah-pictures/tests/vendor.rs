@@ -161,3 +161,37 @@ fn its_settings_are_ones_an_administrator_can_be_shown() {
     assert!(nuah_kernel::setup::settings_annotation_problems(&s).is_empty());
     assert!(!nuah_kernel::setup::redact(&vendor_settings("https://vendor.test"), &s).to_string().contains("a-pretend-key"));
 }
+
+/// The platform hands over at most 64 MB, and stops an answer that is larger after it was paid for.
+#[test]
+fn more_than_can_be_handed_over_is_left_out_not_lost_altogether() {
+    let web = Web::default();
+    let w = World::vendor(&web, vec![]);
+    let mut large = png(1);
+    large.resize(20 * 1024 * 1024, 0);
+    let links: Vec<Value> = (0..4).map(|n| format!("https://vendor.test/p/{n}")).map(|u| { web.put(&u, 200, large.clone()); json!({"url": u}) }).collect();
+    answers(&web, json!(links));
+    let r = make(&w).unwrap();
+    assert_eq!((r["pictures"].as_array().unwrap().len(), r["left_out"].as_array().unwrap().len()), (2, 2));
+    assert_eq!(r["left_out"][0]["reason"], "pictures.too_big");
+}
+
+#[test]
+fn what_the_administrators_key_spends_counts_as_shared() {
+    let (web, u) = (Web::default(), Usage::default());
+    let w = World::vendor(&web, vec![Arc::new(u.clone())]);
+    answers(&web, json!([{"b64_json": b64(&png(1))}]));
+    make(&w).unwrap();
+    web.put(MAKE, 502, vec![]);
+    make(&w).unwrap_err();
+    let kept = u.0.lock().unwrap().clone();
+    assert_eq!((&kept[0]["shared"], &kept[1]["shared"], &kept[1]["ok"], &kept[0]["by"]), (&json!(true), &json!(true), &json!(false), &json!("ada")));
+}
+
+#[test]
+fn their_class_is_told_by_what_they_ask_for() {
+    use nuah_pictures::PictureStudio;
+    let class = |p: &dyn Plugin| p.manifest().class().class;
+    assert_eq!(class(&PicturesVendor::default()), PluginClass::Platform);
+    assert_eq!((class(&Pictures), class(&PictureStudio)), (PluginClass::Feature, PluginClass::Feature));
+}
