@@ -14,7 +14,7 @@ use nuah_kernel::*;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub const LINKS: &str = "sharing.links";
@@ -76,27 +76,108 @@ fn need_exposure(tx: &Tx) -> Result<()> {
 
 // ---- PINs ----------------------------------------------------------------------------------------------
 
+/// Wrong tries on one link within the window before further ones are refused, and how many links are counted at once.
+const WRONG_TRIES: usize = 10;
+const TRY_WINDOW: Millis = 10 * 60 * 1000;
+const TRIED_LINKS: usize = 10_000;
+const PASS: &str = "pass.";
+const PASS_LEN: usize = 64;
+
+/// Wrong tries of the last window, by a digest of the link's stored PIN, so a new PIN starts clean. In memory only, because opening
+/// is a query and cannot write: a restart forgets them, and every copy of the program counts its own.
+#[derive(Default)]
+struct Tries(HashMap<[u8; 32], Vec<Millis>>);
+
+impl Tries {
+    /// Counts a try before it is checked, so tries made at once cannot all get through. Refused ones are not counted, or the wait
+    /// would never end. `Err` is the number of seconds to wait.
+    fn start(&mut self, link: [u8; 32], now: Millis) -> std::result::Result<(), i64> {
+        if !self.0.contains_key(&link) && self.0.len() >= TRIED_LINKS {
+            self.0.retain(|_, at| at.iter().any(|t| now - t < TRY_WINDOW));
+            // still full: the link that was tried longest ago is forgotten
+            if self.0.len() >= TRIED_LINKS {
+                let oldest = self.0.iter().min_by_key(|(_, at)| at.last().copied()).map(|(k, _)| *k);
+                if let Some(k) = oldest {
+                    self.0.remove(&k);
+                }
+            }
+        }
+        let at = self.0.entry(link).or_default();
+        at.retain(|t| now - t < TRY_WINDOW);
+        if at.len() >= WRONG_TRIES {
+            return Err((at[0] + TRY_WINDOW - now + 999) / 1000);
+        }
+        at.push(now);
+        Ok(())
+    }
+
+    /// The try turned out right, and is not held against the link.
+    fn was_right(&mut self, link: &[u8; 32], at: Millis) {
+        if let Some(tries) = self.0.get_mut(link) {
+            if let Some(i) = tries.iter().rposition(|t| *t == at) {
+                tries.remove(i);
+            }
+            if tries.is_empty() {
+                self.0.remove(link);
+            }
+        }
+    }
+}
+
 /// Checking a PIN is made slow on purpose, and a page asks for each of its pictures with it: one that was right is remembered while the
 /// program runs, as a hash together with the stored one, so a changed PIN is not.
+#[derive(Default)]
+struct Checked {
+    right: HashSet<[u8; 32]>,
+    tries: Tries,
+}
+
 #[derive(Clone, Default)]
-struct Pins(Arc<Mutex<HashSet<[u8; 32]>>>);
+struct Pins(Arc<Mutex<Checked>>);
+
+enum Try {
+    Right,
+    Wrong,
+    Wait(i64),
+}
 
 impl Pins {
-    fn right(&self, stored: &str, pin: &str) -> bool {
+    fn check(&self, stored: &str, pin: &str, now: Millis) -> Try {
+        let link: [u8; 32] = Sha256::digest(stored).into();
         let known: [u8; 32] = Sha256::digest(format!("{stored}\n{pin}")).into();
-        if self.0.lock().contains(&known) {
-            return true;
-        }
-        let ok = PasswordHash::new(stored).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok());
-        if ok {
-            let mut seen = self.0.lock();
-            if seen.len() >= 1000 {
-                seen.clear();
+        {
+            // the count first: the memory of right PINs must not answer a guess that is not allowed
+            let mut c = self.0.lock();
+            if let Err(wait) = c.tries.start(link, now) {
+                return Try::Wait(wait);
             }
-            seen.insert(known);
+            if c.right.contains(&known) {
+                c.tries.was_right(&link, now);
+                return Try::Right;
+            }
         }
-        ok
+        if !PasswordHash::new(stored).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok()) {
+            return Try::Wrong;
+        }
+        let mut c = self.0.lock();
+        c.tries.was_right(&link, now);
+        if c.right.len() >= 1000 {
+            c.right.clear();
+        }
+        c.right.insert(known);
+        Try::Right
     }
+}
+
+/// What a reader who had the right PIN asks with from then on. It is how they are told from someone guessing while a link waits. It
+/// comes from the stored hash, so it ends with the PIN, and it says nothing about it.
+fn pass_of(stored: &str) -> String {
+    let hex: String = Sha256::digest(format!("pass\n{stored}")).iter().map(|b| format!("{b:02x}")).collect();
+    format!("{PASS}{}", &hex[..PASS_LEN - PASS.len()])
+}
+
+fn is_pass(s: &str) -> bool {
+    s.len() == PASS_LEN && s.strip_prefix(PASS).is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn hashed(pin: &str) -> Result<String> {
@@ -209,17 +290,24 @@ fn with_pin(d: &Doc, pin: Option<String>) -> Value {
     v
 }
 
-/// May this reader see what the link shows? Nothing about it is told to one who may not.
-fn admit(tx: &mut Tx, pins: &Pins, link: &Doc, signed: bool, pin: Option<&str>) -> Result<()> {
+/// May this reader see what the link shows? Nothing about it is told to one who may not. One who was let in by a PIN gets a pass.
+fn admit(tx: &mut Tx, pins: &Pins, link: &Doc, signed: bool, pin: Option<&str>) -> Result<Option<String>> {
     let b = &link.body;
     let refuse = |reason, message| Err(Error::reason(Category::Denied, reason, message));
     let me = signed.then(|| tx.who().subject.clone());
+    let now = tx.now();
     let said = match (text(b, "audience"), &me) {
         ("anyone", _) => Ok(()),
         ("pin", _) => match pin {
             None | Some("") => refuse("sharing.pin_required", "This needs a PIN"),
-            Some(p) if pins.right(text(b, "pin"), p) => Ok(()),
-            Some(_) => refuse("sharing.bad_pin", "That PIN is not right"),
+            Some(p) if is_pass(p) && p == pass_of(text(b, "pin")) => return Ok(Some(p.to_string())),
+            // a pass of an earlier PIN: ask for the PIN, and do not count it as a guess
+            Some(p) if is_pass(p) => refuse("sharing.pin_required", "This needs a PIN"),
+            Some(p) => match pins.check(text(b, "pin"), p, now) {
+                Try::Right => return Ok(Some(pass_of(text(b, "pin")))),
+                Try::Wrong => refuse("sharing.bad_pin", "That PIN is not right"),
+                Try::Wait(s) => Err(Error::reason(Category::Denied, "sharing.too_many_tries", "Too many wrong tries. Wait and try again.").with_params(json!({"retry_after": s}))),
+            },
         },
         (_, None) => refuse("sharing.sign_in", "Sign in to read this"),
         ("accounts", _) => Ok(()),
@@ -228,9 +316,9 @@ fn admit(tx: &mut Tx, pins: &Pins, link: &Doc, signed: bool, pin: Option<&str>) 
     };
     // whoever looks after a link sees what it shows
     if said.is_err() && signed && (is_mine(tx, link) || may(tx, &item_of(link), &b["options"])?.manage) {
-        return Ok(());
+        return Ok(None);
     }
-    said
+    said.map(|()| None)
 }
 
 /// The audience a request asks for, checked against what this instance can do: the audience, a new PIN if there is one, and the people.
@@ -243,6 +331,7 @@ fn audience(tx: &Tx, i: &Value, keep: Option<&Value>) -> Result<(String, Option<
     let pin = match i["pin"].as_str() {
         _ if audience != "pin" => None,
         Some(p) if !(8..=64).contains(&p.chars().count()) => return Err(Error::invalid("pin", "a PIN has at least 8 characters")),
+        Some(p) if is_pass(p) => return Err(Error::invalid("pin", "choose a different PIN")),
         Some(p) => Some(p.to_string()),
         None if has_one => None,
         None => Some(fresh_pin()),
@@ -346,13 +435,13 @@ fn finish(tx: &mut Tx, mut d: Doc) -> Result<Doc> {
 // ---- reading -------------------------------------------------------------------------------------------
 
 /// The link a reader asks for, when they may read it. An instance that went back to no sign-in does not go on serving what was shared.
-fn asked(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<Doc> {
+fn asked(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<(Doc, Option<String>)> {
     if !exposure_ok(tx)? {
         return Err(no_link());
     }
     let link = find(tx, i)?;
-    admit(tx, pins, &link, signed, i["pin"].as_str())?;
-    Ok(link)
+    let pass = admit(tx, pins, &link, signed, i["pin"].as_str())?;
+    Ok((link, pass))
 }
 
 fn is_pinned(link: &Doc) -> bool {
@@ -360,7 +449,7 @@ fn is_pinned(link: &Doc) -> bool {
 }
 
 fn open(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<Value> {
-    let link = asked(tx, pins, i, signed)?;
+    let (link, pass) = asked(tx, pins, i, signed)?;
     let (parts, home) = if is_pinned(&link) {
         if !stands(tx, &link)? {
             return Err(no_link());
@@ -376,12 +465,16 @@ fn open(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<Value> {
     let part = part.map(|p| json!({"id": p["id"], "about": p["about"], "data": p["data"]}));
     let listed: Vec<Value> = parts.iter().map(|p| json!({"id": p["id"], "about": p["about"]})).collect();
     let b = &link.body;
-    Ok(json!({"link": {"id": link.id, "type": item_of(&link)["type"], "title": b["title"], "audience": b["audience"], "mode": b["mode"]}, "parts": listed, "part": part}))
+    let mut shown = json!({"id": link.id, "type": item_of(&link)["type"], "title": b["title"], "audience": b["audience"], "mode": b["mode"]});
+    if let Some(p) = pass {
+        shown["pass"] = json!(p);
+    }
+    Ok(json!({"link": shown, "parts": listed, "part": part}))
 }
 
 /// The bytes of an item the link shows, from whoever keeps that item.
 fn file(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<Value> {
-    let link = asked(tx, pins, i, signed)?;
+    let (link, _) = asked(tx, pins, i, signed)?;
     let shows = if is_pinned(&link) {
         if !stands(tx, &link)? {
             return Err(no_link());
@@ -463,6 +556,7 @@ impl Plugin for Sharing {
         let (audience, mode) = (json!({"type": "string", "enum": AUDIENCES}), json!({"type": "string", "enum": ["pinned", "live"]}));
         let people = json!({"type": "array", "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200}, "description": "The usernames people sign in with"});
         let pin = json!({"type": "string", "minLength": 8, "maxLength": 64, "x-secret": true, "description": "Left out, one is made"});
+        let tried = json!({"type": "string", "maxLength": 64, "x-secret": true, "description": "The PIN, or the `pass` an earlier opening answered with"});
         let name = json!({"type": "string", "maxLength": 40, "description": "A readable address, one link's own"});
         let options = json!({"type": "object", "description": "What to show of the item, in the words of whoever keeps it"});
         let person = json!({"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string"}, "display": maybe("string")}});
@@ -475,9 +569,9 @@ impl Plugin for Sharing {
         part_or_none["type"] = json!(["object", "null"]);
         let by_id = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id}});
         let done = json!({"type": "object"});
-        let open_in = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "name": name, "part": id, "pin": {"type": "string", "maxLength": 64, "x-secret": true}}});
-        let file_in = json!({"type": "object", "required": ["item"], "additionalProperties": false, "properties": {"id": id, "name": name, "item": item, "pin": {"type": "string", "maxLength": 64, "x-secret": true}}});
-        let opened = json!({"type": "object", "required": ["link", "parts", "part"], "properties": {"link": {"type": "object", "required": ["id", "type", "title", "audience", "mode"]}, "parts": {"type": "array", "items": part}, "part": part_or_none}});
+        let open_in = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "name": name, "part": id, "pin": tried}});
+        let file_in = json!({"type": "object", "required": ["item"], "additionalProperties": false, "properties": {"id": id, "name": name, "item": item, "pin": tried}});
+        let opened = json!({"type": "object", "required": ["link", "parts", "part"], "properties": {"link": {"type": "object", "required": ["id", "type", "title", "audience", "mode"], "properties": {"pass": {"type": "string", "x-secret": true, "description": "For a reader let in by a PIN: ask with it in place of the PIN"}}}, "parts": {"type": "array", "items": part}, "part": part_or_none}});
         let file = json!({"type": "object", "required": ["name", "type", "data"], "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "data": {"type": "string", "description": "base64"}}});
         let reasons = json!({
             "sharing.no_accounts": "This instance has no accounts to sign in to; use a PIN instead",
@@ -487,7 +581,7 @@ impl Plugin for Sharing {
             "sharing.name_taken": "Another site already uses that name",
             "sharing.exists": "This item has a link, and may have only one",
             "sharing.too_big": "A link shows at most 2,000 parts"});
-        let read_reasons = json!({"sharing.pin_required": "This needs a PIN", "sharing.bad_pin": "That PIN is not right", "sharing.sign_in": "Sign in to read this",
+        let read_reasons = json!({"sharing.pin_required": "This needs a PIN", "sharing.bad_pin": "That PIN is not right", "sharing.too_many_tries": "Too many wrong tries on this link; `retry_after` says how many seconds to wait", "sharing.sign_in": "Sign in to read this",
             "sharing.not_for_you": "This was not shared with you", "sharing.too_big": "A link shows at most 2,000 parts"});
         serde_json::from_value(json!({
             "id": "@nuah/sharing", "version": "0.1.0", "name": "Sharing", "namespaces": ["sharing"],
@@ -669,5 +763,35 @@ impl Plugin for Sharing {
             }
             Ok(())
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(n: usize) -> [u8; 32] {
+        Sha256::digest(n.to_string()).into()
+    }
+
+    #[test]
+    fn the_table_of_tries_does_not_grow_without_end() {
+        let mut t = Tries::default();
+        for n in 0..TRIED_LINKS + 50 {
+            t.start(link(n), n as Millis).unwrap();
+        }
+        assert_eq!(t.0.len(), TRIED_LINKS);
+        assert!(!t.0.contains_key(&link(0)) && t.0.contains_key(&link(TRIED_LINKS + 49)), "the longest ago goes first");
+        t.start(link(0), TRY_WINDOW * 3).unwrap();
+        assert_eq!(t.0.len(), 1, "what is past the window goes all at once");
+    }
+
+    #[test]
+    fn tries_made_at_once_are_counted_before_any_of_them_is_checked() {
+        let mut t = Tries::default();
+        for _ in 0..WRONG_TRIES {
+            t.start(link(1), 5).unwrap();
+        }
+        assert_eq!(t.start(link(1), 5), Err(600));
     }
 }
