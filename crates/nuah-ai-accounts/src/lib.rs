@@ -7,6 +7,9 @@
 //! work this plugin does as itself (`aiaccounts.shared.run`) can open it. No Operation gives a key back.
 //!
 //! A vendor is a plugin that describes itself at the point `aiaccounts.vendor` and names one of the formats in [`wires`].
+//!
+//! An answer can be followed while it is written: a product names what it is for (`item`), and the plugin that follows things of that type
+//! at `aiaccounts.follower` hears each piece and says whether to go on.
 
 #![recursion_limit = "256"]
 
@@ -14,15 +17,23 @@ use nuah_kernel::*;
 use nuah_spending::Limits;
 use serde_json::{json, Value};
 
+pub mod vendors;
 pub mod wires;
+pub use vendors::*;
 use wires::{Line, Wire};
 
 const ID: &str = "@nuah/ai-accounts";
 const POINT: &str = "aiaccounts.vendor";
+const FOLLOWER: &str = "aiaccounts.follower";
 const MINE: &str = "aiaccounts.mine";
 const SHARED: &str = "aiaccounts.shared";
+const PERMITS: &str = "aiaccounts.permits";
 const MANAGE: &str = "aiaccounts.manage";
 const MOST_ACCOUNTS: u64 = 20;
+/// How long a mover has to use a permit.
+const PERMIT: i64 = 5 * 60_000;
+/// Of a vendor's description, what a call needs to know.
+const WAYS: [&str; 5] = ["key_in", "cache_marks", "charges", "charge_path", "session_header"];
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim()
@@ -40,12 +51,16 @@ fn not_offered() -> Error {
     Error::reason(Category::NotFound, "aiaccounts.not_offered", "This model is not one you can use")
 }
 
+fn not_confirmed() -> Error {
+    Error::reason(Category::Invalid, "aiaccounts.confirm", "This vendor asks you to confirm something first, and nothing is sent before you did")
+}
+
 fn no_vendor() -> Error {
     Error::reason(Category::Invalid, "aiaccounts.unknown_vendor", "That vendor is not installed here")
 }
 
 /// Every vendor that is installed, each with the plugin that described it.
-fn vendors(tx: &mut Tx) -> Result<Vec<Value>> {
+fn installed(tx: &mut Tx) -> Result<Vec<Value>> {
     let mut out: Vec<Value> = tx.provided(POINT)?.into_iter().map(|p| {
         let mut v = p["data"].clone();
         v["by"] = p["plugin"].clone();
@@ -57,7 +72,7 @@ fn vendors(tx: &mut Tx) -> Result<Vec<Value>> {
 
 /// The vendor for a new account. The order of installation never picks between two of one name.
 fn vendor(tx: &mut Tx, id: &str) -> Result<Value> {
-    let mut all = vendors(tx)?;
+    let mut all = installed(tx)?;
     all.retain(|v| text(v, "id") == id);
     match all.len() {
         0 => Err(no_vendor()),
@@ -68,7 +83,7 @@ fn vendor(tx: &mut Tx, id: &str) -> Result<Value> {
 
 /// The vendor an account was made with.
 fn vendor_of(tx: &mut Tx, body: &Value) -> Result<Option<Value>> {
-    Ok(vendors(tx)?.into_iter().find(|v| v["id"] == body["vendor"] && v["by"] == body["by"]))
+    Ok(installed(tx)?.into_iter().find(|v| v["id"] == body["vendor"] && v["by"] == body["by"]))
 }
 
 fn asks_for<'a>(vendor: &'a Value, field: &str) -> Option<&'a Value> {
@@ -77,7 +92,7 @@ fn asks_for<'a>(vendor: &'a Value, field: &str) -> Option<&'a Value> {
 
 /// A key goes to this address, so it is a secure one with nothing hidden in it; plain http only to this very machine, and only when `local`.
 fn address_ok(address: &str, local: bool) -> bool {
-    if address.len() > 300 || address.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#\\".contains(c)) {
+    if address.len() > 300 || address.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#%\\".contains(c)) || address.split('/').any(|s| s == "." || s == "..") {
         return false;
     }
     let host = |rest: &str| rest.split('/').next().unwrap_or("").to_string();
@@ -129,6 +144,11 @@ fn settle(tx: &mut Tx, shared: bool, old: Option<&Value>, i: &Value, has_key: bo
     if !address_ok(&address, shared || tx.holds(MANAGE)?) {
         return Err(bad());
     }
+    // a vendor with something to confirm is not reached around it, under another vendor's name
+    let places = |o: &Value| std::iter::once(&o["address"]).chain(o["also"].as_array().into_iter().flatten()).filter_map(Value::as_str).any(|p| wires::within(&address, p));
+    if let Some(o) = installed(tx)?.iter().find(|o| asks_for(o, "confirmed").is_some() && (&o["id"], &o["by"]) != (&v["id"], &v["by"]) && places(o)) {
+        return Err(Error::reason(Category::Invalid, "aiaccounts.other_vendor", &format!("This address belongs to {}. Choose that vendor", text(o, "title"))));
+    }
     let needed = asks_for(&v, "key").is_some_and(|f| f["required"] == true);
     if old.is_none() && needed && !has_key {
         return Err(Error::invalid("key", "is needed"));
@@ -139,6 +159,24 @@ fn settle(tx: &mut Tx, shared: bool, old: Option<&Value>, i: &Value, has_key: bo
     Ok((v, address))
 }
 
+/// Seal a key and write its name in the account, in place of the one before.
+fn seal(tx: &mut Tx, id: &str, body: &mut Value, k: &str) -> Result<()> {
+    if let Some(before) = body["secret"].as_str() {
+        tx.delete_secret(before)?;
+    }
+    let name = format!("{id}/{}", tx.new_id());
+    tx.set_secret(&name, k)?;
+    body["secret"] = json!(name);
+    // the last four of a short key would tell too much of it
+    let n = k.chars().count();
+    body["hint"] = json!(if n >= 12 { k.chars().skip(n - 4).collect() } else { String::new() });
+    Ok(())
+}
+
+fn too_many() -> Error {
+    Error::reason(Category::Invalid, "aiaccounts.too_many", "There are too many accounts already")
+}
+
 /// Write an account down, its key sealed in the name of whoever this work is done as.
 fn keep(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     let coll = if shared { SHARED } else { MINE };
@@ -146,7 +184,7 @@ fn keep(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     let key = given(i, "key");
     let id = match &old {
         Some(d) => d.id.clone(),
-        None if tx.count(coll, &[])? >= MOST_ACCOUNTS => return Err(Error::reason(Category::Invalid, "aiaccounts.too_many", "There are too many accounts already")),
+        None if tx.count(coll, &[])? >= MOST_ACCOUNTS => return Err(too_many()),
         None => format!("{}-{}", if shared { "s" } else { "m" }, tx.new_id()),
     };
     let mut body = match &old {
@@ -160,6 +198,10 @@ fn keep(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
         body["by"] = v["by"].clone();
         body["address"] = json!(address);
         body["checked"] = json!(tx.now());
+        // another key is another account at the vendor
+        if key.is_some() && asks_for(&v, "confirmed").is_some() && i["confirmed"] != true {
+            return Err(not_confirmed());
+        }
         if old.is_none() {
             body["title"] = v["title"].clone();
         }
@@ -167,20 +209,93 @@ fn keep(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     if let Some(t) = given(i, "title") {
         body["title"] = json!(t);
     }
+    if i["confirmed"] == true {
+        body["confirmed"] = json!(tx.now());
+    }
     if let Some(k) = key {
-        if let Some(before) = body["secret"].as_str() {
-            tx.delete_secret(before)?;
-        }
-        let name = format!("{id}/{}", tx.new_id());
-        tx.set_secret(&name, k)?;
-        body["secret"] = json!(name);
-        // the last four of a short key would tell too much of it
-        let n = k.chars().count();
-        body["hint"] = json!(if n >= 12 { k.chars().skip(n - 4).collect() } else { String::new() });
+        seal(tx, &id, &mut body, k)?;
     }
     tx.put(coll, &id, body.clone(), old.as_ref().map_or(Expect::Absent, |d| Expect::Rev(d.rev)))?;
     tell(tx, shared, if old.is_some() { "updated" } else { "connected" }, &id, &body)?;
     Ok(json!({"id": id}))
+}
+
+/// Write down an account that was kept elsewhere, under the id it had there. The service is not asked. One that is here already stays as it
+/// is, so a move that stopped half way can start again.
+fn bring(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
+    let (coll, id) = (if shared { SHARED } else { MINE }, text(i, "id"));
+    let start = if shared { "s-" } else { "m-" };
+    if !id.starts_with(start) || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+        return Err(Error::invalid("id", &format!("must start with {start} and hold only letters, digits, - and _")));
+    }
+    if tx.get(coll, id)?.is_some() {
+        return Ok(json!({"id": id, "new": false}));
+    }
+    if tx.count(coll, &[])? >= MOST_ACCOUNTS {
+        return Err(too_many());
+    }
+    let key = given(i, "key");
+    let (v, address) = settle(tx, shared, None, i, key.is_some())?;
+    let mut models: Vec<Value> = vec![];
+    for m in i["models"].as_array().into_iter().flatten().filter_map(Value::as_object) {
+        let mut m = m.clone();
+        let free = m.remove("free") == Some(json!(true));
+        // elsewhere nothing may have stood for "nobody knows"
+        if !free && m.get("price").is_some_and(|p| p["input"].as_f64() == Some(0.0) && p["output"].as_f64() == Some(0.0)) {
+            m.remove("price");
+        }
+        if !models.iter().any(|x| Some(&x["model"]) == m.get("model")) {
+            models.push(json!(m));
+        }
+    }
+    let title = given(i, "title").unwrap_or(text(&v, "title"));
+    let mut body = json!({"vendor": v["id"], "by": v["by"], "title": title, "address": address, "on": i["on"] != false, "models": models, "secret": null});
+    if i["confirmed"] == true {
+        body["confirmed"] = json!(tx.now());
+    }
+    if let Some(k) = key {
+        seal(tx, id, &mut body, k)?;
+    }
+    tx.put(coll, id, body.clone(), Expect::Absent)?;
+    tell(tx, shared, "connected", id, &body)?;
+    Ok(json!({"id": id, "new": true}))
+}
+
+/// Let the person a mover works for bring one account of theirs. Their key has to be sealed in their own name, which only work done as them
+/// can do; and only the mover can give them this.
+fn permit(tx: &mut Tx) -> Result<Value> {
+    let person = tx.who().acting_for.clone().filter(|p| !p.is_empty()).ok_or_else(|| Error::reason(Category::Invalid, "aiaccounts.nobody", "A private account can only be brought while its owner is there"))?;
+    let now = tx.now();
+    for d in tx.query(PERMITS, &Query::new().limit(100))?.items {
+        if d.body["until"].as_i64().is_none_or(|u| u < now) {
+            tx.delete(PERMITS, &d.id)?;
+        }
+    }
+    let id = tx.new_id();
+    tx.put(PERMITS, &id, json!({"for": person, "until": now + PERMIT}), Expect::Absent)?;
+    Ok(json!({"permit": id}))
+}
+
+/// Use a permit up.
+fn permitted(tx: &mut Tx, id: &str) -> Result<()> {
+    let ok = tx.get(PERMITS, id)?.is_some_and(|d| d.body["for"] == json!(tx.who().subject) && d.body["until"].as_i64().is_some_and(|u| u >= tx.now()));
+    if !ok {
+        return Err(Error::reason(Category::Denied, "aiaccounts.no_permit", "Only a mover an operator allowed can bring accounts here"));
+    }
+    tx.delete(PERMITS, id)?;
+    Ok(())
+}
+
+/// Who follows answers for things of this type: an operation of the very plugin that owns the type, or nobody.
+fn follower(tx: &mut Tx, kind: &str) -> Result<Value> {
+    let calls = tx.callable();
+    let space = |s: &str| s.split('.').next().unwrap_or("").to_string();
+    let mut found: Vec<Value> = tx.provided(FOLLOWER)?.into_iter().filter(|p| p["data"]["types"].as_array().into_iter().flatten().any(|t| t == kind)).filter(|p| {
+        let op = text(&p["data"], "op");
+        space(op) == space(kind) && calls.iter().any(|c| c["operation"] == op && c["plugin"] == p["plugin"])
+    }).map(|p| p["data"]["op"].clone()).collect();
+    found.dedup();
+    Ok(json!({"op": found.first()}))
 }
 
 fn forget(tx: &mut Tx, shared: bool, id: &str) -> Result<Value> {
@@ -208,8 +323,16 @@ fn tell(tx: &mut Tx, shared: bool, what: &str, id: &str, body: &Value) -> Result
 fn target(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     let d = tx.get(if shared { SHARED } else { MINE }, text(i, "id"))?.ok_or_else(gone)?;
     let v = vendor_of(tx, &d.body)?.ok_or_else(no_vendor)?;
-    let mut out = json!({"address": d.body["address"], "wire": v["wire"], "secret": d.body["secret"], "price": null});
+    let mut out = json!({"address": d.body["address"], "wire": v["wire"], "secret": d.body["secret"], "price": null, "ways": {}});
+    for k in WAYS {
+        if !v[k].is_null() {
+            out["ways"][k] = v[k].clone();
+        }
+    }
     if let Some(m) = given(i, "model") {
+        if asks_for(&v, "confirmed").is_some() && !d.body["confirmed"].is_i64() {
+            return Err(not_confirmed());
+        }
         out["price"] = switched_on(&d.body, m).ok_or_else(not_offered)?["price"].clone();
     }
     Ok(out)
@@ -221,7 +344,7 @@ fn switched_on<'a>(body: &'a Value, model: &str) -> Option<&'a Value> {
 
 fn view(tx: &mut Tx, d: &Doc, shared: bool, full: bool) -> Result<Value> {
     let b = &d.body;
-    let models: Vec<Value> = b["models"].as_array().into_iter().flatten().map(|m| {
+    let models: Vec<Value> = b["models"].as_array().into_iter().flatten().filter(|m| full || m["audience"] != "managers").map(|m| {
         let mut v = m.clone();
         v["key"] = json!(format!("{}:{}", d.id, text(m, "model")));
         if !full {
@@ -235,6 +358,7 @@ fn view(tx: &mut Tx, d: &Doc, shared: bool, full: bool) -> Result<Value> {
             out[k] = b[k].clone();
         }
         out["has_key"] = json!(b["secret"].is_string());
+        out["confirmed"] = json!(b["confirmed"].is_i64());
     }
     Ok(out)
 }
@@ -245,19 +369,54 @@ fn work(cx: &Outbound, shared: bool, i: &Value) -> Result<Value> {
     let t = cx.call(if shared { "aiaccounts.shared.target" } else { "aiaccounts.mine.target" }, json!({"id": i["id"], "model": model.unwrap_or("")}))?;
     let changed = || Error::reason(Category::Conflict, "aiaccounts.changed", "The account was changed just now. Try again");
     let key = t["secret"].as_str().map(|s| cx.secret(s)?.ok_or_else(changed)).transpose()?;
-    let line = Line { net: cx.net()?, wire: Wire::named(text(&t, "wire")).ok_or_else(no_vendor)?, address: text(&t, "address"), key: key.as_deref(), tell: !shared };
-    let Some(model) = model else { return Ok(json!({"models": line.models()?})) };
-    let mut a = line.ask(model, i["messages"].as_array().map_or(&[], |m| m.as_slice()), i["max"].as_u64())?;
-    // what the service says it charged, else what its tokens cost, else nothing: a cost is never made up
-    let p = &t["price"];
-    let charged = a.as_object_mut().and_then(|o| o.remove("charged")).and_then(|c| c.as_f64());
-    let of = |tokens: &str, price: &str| Some(a["usage"][tokens].as_f64()? * p[price].as_f64()? / 1e6);
-    if let Some(c) = charged {
-        a["cost"] = json!({"amount": c, "currency": "USD"});
-    } else if let (Some(x), Some(y)) = (of("input", "input"), of("output", "output")) {
-        a["cost"] = json!({"amount": ((x + y) * 1e9).round() / 1e9, "currency": p["currency"]});
+    let line = Line { net: cx.net()?, wire: Wire::named(text(&t, "wire")).ok_or_else(no_vendor)?, address: text(&t, "address"), key: key.as_deref(), tell: !shared, ways: &t["ways"] };
+    if model.is_none() {
+        return Ok(json!({"models": line.models()?}));
     }
+    let item = &i["item"];
+    let op = if item.is_object() { cx.call_as_self("aiaccounts.follower.of", json!({"type": item["type"]}))?["op"].as_str().map(String::from) } else { None };
+    let mut hear = |news: Value| {
+        let mut news = news;
+        news["item"] = item.clone();
+        match cx.call_as_self(op.as_deref().unwrap_or(""), news) {
+            Ok(a) => a["go_on"] == true,
+            // nobody hears it any more, and every further word is paid for
+            Err(e) => {
+                cx.log(Level::Warn, "aiaccounts.follower_failed", json!({"reason": e.reason, "category": e.category}));
+                false
+            }
+        }
+    };
+    // the service may tell one conversation from another, and learns nothing else of it
+    let session = item.is_object().then(|| nuah_kernel::lock::digest(item).replace("sha256:", ""));
+    let priced = |a: &mut Value| cost(a, &t["price"], t["ways"]["charges"] == true);
+    let mut a = line.ask(i, session.as_deref(), if op.is_some() { Some(&mut hear) } else { None }).map_err(|mut e| {
+        if e.params["answer"].is_object() {
+            priced(&mut e.params["answer"]);
+        }
+        e
+    })?;
+    priced(&mut a);
     Ok(a)
+}
+
+/// What the service says it charged, else what its tokens cost by the prices written down, else nothing: a cost is never made up, and one
+/// that nobody knows is not zero.
+fn cost(a: &mut Value, p: &Value, charges: bool) {
+    let charged = a.as_object_mut().and_then(|o| o.remove("charged")).and_then(|c| c.as_f64());
+    // from a service that is not known to tell its charges, nothing may mean that it does not say
+    if let Some(c) = charged.filter(|c| *c > 0.0 || charges) {
+        a["cost"] = json!({"amount": c, "currency": "USD"});
+        a["cost_from"] = json!("service");
+        return;
+    }
+    let n = |k: &str| a["usage"][k].as_f64();
+    let (Some(input), Some(output), Some(per_in), Some(per_out)) = (n("input"), n("output"), p["input"].as_f64(), p["output"].as_f64()) else { return };
+    let (cached, written) = (n("cached").unwrap_or(0.0), n("cache_write").unwrap_or(0.0));
+    // a cache whose price nobody gave is reckoned at the most services take for it
+    let sum = (input - cached - written).max(0.0) * per_in + cached * p["cached"].as_f64().unwrap_or(per_in) + written * p["cache_write"].as_f64().unwrap_or(per_in * 1.25) + output * per_out;
+    a["cost"] = json!({"amount": (sum * 1e3).round() / 1e9, "currency": p["currency"]});
+    a["cost_from"] = json!("prices");
 }
 
 fn reach(cx: &Outbound, shared: bool, i: Value) -> Result<Value> {
@@ -277,33 +436,48 @@ fn afford(cx: &Outbound) -> Result<()> {
     }
 }
 
-/// Tell Usage. A record is the person's alone unless it says `shared`. That of a private account does not name the account either, so
-/// nobody who comes by it learns which one it was.
-fn note(cx: &Outbound, shared: bool, id: &str, model: &str, answer: Option<&Value>) {
-    if cx.provider("usage").is_none() {
-        return;
-    }
-    let mut r = json!({"source": "aiaccounts", "what": model, "units": {"calls": 1}, "ok": answer.is_some()});
-    if shared {
+/// Tell Usage, and answer the record's id. A record is the person's alone unless it says `shared`. That of a shared account names the
+/// account, whatever the caller said, or a limit on it could be dodged; that of a private one names only what the caller said it was for,
+/// so nobody who comes by it learns which account it was.
+fn note(cx: &Outbound, p: &Value, item: &Value, answer: &Result<Value>) -> Option<Value> {
+    cx.provider("usage")?;
+    let mut r = json!({"source": "aiaccounts", "what": p["model"], "units": {"calls": 1}, "ok": answer.is_ok()});
+    if p["shared"] == true {
         r["shared"] = json!(true);
-        r["item"] = json!({"type": "aiaccounts.account", "id": id});
+        r["item"] = json!({"type": "aiaccounts.account", "id": p["id"]});
+    } else if item.is_object() {
+        r["item"] = item.clone();
     }
-    if let Some(a) = answer {
-        r["units"]["input_tokens"] = a["usage"]["input"].clone();
-        r["units"]["output_tokens"] = a["usage"]["output"].clone();
-        if a["cost"].is_object() {
-            r["cost"] = a["cost"].clone();
+    // an answer without a word was paid for too
+    let a = match answer {
+        Ok(a) => a,
+        Err(e) => &e.params["answer"],
+    };
+    for (unit, k) in [("input_tokens", "input"), ("output_tokens", "output"), ("cached_tokens", "cached"), ("cache_write_tokens", "cache_write")] {
+        if a["usage"][k].is_u64() {
+            r["units"][unit] = a["usage"][k].clone();
         }
     }
+    // it was left before it said what it used, so what stands here is not all
+    if a["guess"].is_object() {
+        r["units"]["partial"] = json!(1);
+    }
+    if a["cost"].is_object() {
+        r["cost"] = a["cost"].clone();
+    }
     // the answer is there and paid for: it is not lost for a book that cannot be written
-    if let Err(e) = cx.import("usage", "usage.record", r) {
-        cx.log(Level::Warn, "aiaccounts.use_not_recorded", json!({"reason": e.reason, "category": e.category}));
+    match cx.import("usage", "usage.record", r) {
+        Ok(kept) => Some(kept["id"].clone()),
+        Err(e) => {
+            cx.log(Level::Warn, "aiaccounts.use_not_recorded", json!({"reason": e.reason, "category": e.category}));
+            None
+        }
     }
 }
 
 /// Ask the service for its models with this address and key, which nobody has written down yet.
 fn try_out(cx: &Outbound, p: &Value, key: Option<&str>) -> Result<Vec<Value>> {
-    Line { net: cx.net()?, wire: Wire::named(text(p, "wire")).ok_or_else(no_vendor)?, address: text(p, "address"), key, tell: true }.models()
+    Line { net: cx.net()?, wire: Wire::named(text(p, "wire")).ok_or_else(no_vendor)?, address: text(p, "address"), key, tell: true, ways: &p["ways"] }.models()
 }
 
 /// Write down what was tried out. The person's right to is looked at again: the service may have taken its time.
@@ -320,6 +494,8 @@ fn reasons() -> Value {
     json!({
         "aiaccounts.not_found": "There is no such account", "aiaccounts.not_offered": "This model is not one you can use", "aiaccounts.unknown_vendor": "That vendor is not installed here",
         "aiaccounts.two_vendors": "Two plugins describe a vendor of this name", "aiaccounts.bad_address": "The address is not a safe one to send a key to", "aiaccounts.key_needed": "A new address needs the key again",
+        "aiaccounts.confirm": "The vendor asks for something to be confirmed first", "aiaccounts.other_vendor": "The address belongs to another vendor", "aiaccounts.too_large": "The question is too large to send",
+        "aiaccounts.nobody": "A private account can only be brought while its owner is there", "aiaccounts.no_permit": "Only a mover an operator allowed can bring accounts here",
         "aiaccounts.too_many": "There are too many accounts already", "aiaccounts.changed": "The account was changed just now", "aiaccounts.budget": "A budget stops this", "aiaccounts.budget_unknown": "The spending limits could not be checked",
         "aiaccounts.no_answer": "The service did not answer; after a question the outcome is unknown", "aiaccounts.moved": "The service sent the request on to another address", "aiaccounts.bad_answer": "The service answered in another format",
         "aiaccounts.key_refused": "The service did not accept the key", "aiaccounts.not_covered": "The key does not cover this use", "aiaccounts.not_there": "The service has no such address or model",
@@ -333,20 +509,52 @@ impl Plugin for AiAccounts {
         let id = json!({"type": "string", "minLength": 1, "maxLength": 80});
         let word = |n: u32| json!({"type": "string", "maxLength": n});
         let price = json!({"type": "object", "required": ["input", "output", "currency"], "additionalProperties": false, "description": "For a million tokens",
-            "properties": {"input": {"type": "number", "minimum": 0}, "output": {"type": "number", "minimum": 0}, "currency": {"type": "string", "minLength": 3, "maxLength": 3}}});
-        let model = json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"model": {"type": "string", "minLength": 1, "maxLength": 200}, "name": word(200),
+            "properties": {"input": {"type": "number", "minimum": 0}, "output": {"type": "number", "minimum": 0},
+                "cached": {"type": "number", "minimum": 0, "description": "What was read from the cache"}, "cache_write": {"type": "number", "minimum": 0, "description": "What was put in the cache"}, "currency": {"type": "string", "minLength": 3, "maxLength": 3}}});
+        let mut model = json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"vision": {"type": "boolean", "description": "It reads pictures"},
+            "expires": {"type": "string", "maxLength": 10, "description": "The day the service takes it away"}, "audience": {"type": "string", "enum": ["everyone", "managers"], "description": "On a shared account: who may use it. Left out, everyone"},
+            "model": {"type": "string", "minLength": 1, "maxLength": 200}, "name": word(200),
             "context": {"type": "integer", "minimum": 1, "maximum": 100_000_000}, "price": price}});
         let models = json!({"type": "array", "maxItems": 2000, "items": model});
         let chosen = json!({"type": "array", "maxItems": 100, "items": model});
+        model["properties"]["free"] = json!({"type": "boolean", "description": "Its price of nothing is meant; without this it is taken as not known"});
+        let brought = json!({"type": "array", "maxItems": 100, "items": model});
+        let item = json!({"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 1, "maxLength": 100}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}});
+        let called = |more: Value| {
+            let mut c = json!({"type": "object", "required": ["id", "name", "arguments"], "additionalProperties": false, "properties": {"id": {"type": "string", "maxLength": 200}, "name": {"type": "string", "maxLength": 200}, "arguments": {"type": "object"}}});
+            for (k, v) in more.as_object().into_iter().flatten() {
+                c["properties"][k] = v.clone();
+            }
+            c
+        };
+        let state = json!({"type": "object", "description": "What the model thought, in its service's own form. Give it back unchanged with the message it came with; nobody else can read it"});
+        let piece = json!({"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": {"type": "string", "enum": ["text", "image"]}, "text": word(2_000_000),
+            "mime": {"type": "string", "enum": ["image/png", "image/jpeg", "image/gif", "image/webp"]}, "data": {"type": "string", "maxLength": 14_000_000, "description": "The picture in base64"}}});
         let messages = json!({"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "object", "required": ["role", "content"], "additionalProperties": false,
-            "properties": {"role": {"type": "string", "enum": ["system", "user", "assistant"]}, "content": {"type": "string", "minLength": 1, "maxLength": 2_000_000}}}});
+            "properties": {"role": {"type": "string", "enum": ["system", "user", "assistant", "tool"]},
+                "content": {"type": ["string", "array"], "maxLength": 2_000_000, "maxItems": 100, "items": piece, "description": "Words, or for a user pieces: {type: text, text} and {type: image, mime, data}"},
+                "tool_calls": {"type": "array", "maxItems": 200, "items": called(json!({"invalid": {"type": "boolean"}}))}, "tool_call_id": {"type": "string", "maxLength": 200, "description": "The call a `tool` message answers"}, "state": state}}});
+        let tools = json!({"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["name", "description", "schema"], "additionalProperties": false,
+            "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "description": word(20_000), "schema": {"type": "object"}}}});
         let max = json!({"type": "integer", "minimum": 1, "maximum": 1_000_000, "description": "The most tokens the answer may have"});
+        let thinking = json!({"type": "string", "maxLength": 40, "description": "How hard to think, as way:level: effort:high, adaptive:medium, level:low or budget:4096. A way the vendor does not have is left out"});
+        let cache = json!({"type": "boolean", "description": "Have the service keep what was said until now, so the next question costs less"});
+        let mut item = item;
+        item["description"] = json!("What this is for, a thing of the caller's own. Its follower, if there is one, hears the answer while it is written");
+        let confirmed = json!({"type": "boolean", "description": "The person confirmed what the vendor asks for"});
         let mut secret = word(500);
         secret["x-secret"] = json!(true);
-        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": secret}});
-        let answer = json!({"type": "object", "required": ["text", "usage"], "properties": {"text": {"type": "string"}, "cut": {"type": "boolean", "description": "The answer stopped at the limit"},
-            "usage": {"type": "object", "required": ["input", "output"], "properties": {"input": {"type": "integer"}, "output": {"type": "integer"}}},
-            "cost": {"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}}}});
+        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": secret, "confirmed": confirmed}});
+        let tokens = json!({"type": "integer"});
+        let answer = json!({"type": "object", "required": ["text", "usage"], "properties": {"text": {"type": "string"},
+            "tool_calls": {"type": "array", "description": "Never run one marked `invalid`: it did not come whole", "items": called(json!({"invalid": {"type": "boolean"}}))},
+            "thoughts": {"type": "string", "description": "What the model tells of its thinking"}, "state": state,
+            "cut": {"type": "boolean", "description": "The answer is not whole"}, "cut_by": {"type": "string", "enum": ["stop", "lost", "size", "filter"], "description": "Why: who followed it stopped it, the line broke, it grew too large, or the service held the rest back. Left out, it stopped at its limit"},
+            "usage": {"type": "object", "description": "In tokens; what the service did not say is left out. `input` holds what came from the cache and went into it", "properties": {"input": tokens, "output": tokens, "cached": tokens, "cache_write": tokens}},
+            "guess": {"type": "object", "description": "About how many tokens it was, when the service was left before it said", "properties": {"input": tokens, "output": tokens}},
+            "cost": {"type": "object", "required": ["amount", "currency"], "description": "Left out when nobody knows it", "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}},
+            "cost_from": {"type": "string", "enum": ["service", "prices"], "description": "The service's own word, or reckoned from the prices written down"},
+            "request": {"type": "string", "description": "The service's own name for this work"}, "used": {"type": "string", "description": "The record in Usage, when `item` was given"}}});
         let only_id = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id}});
         let listed = json!({"type": "object", "required": ["models"], "properties": {"models": models}});
         let connected = json!({"type": "object", "required": ["id"], "properties": {"id": id, "models": models}});
@@ -355,30 +563,48 @@ impl Plugin for AiAccounts {
         let op = |kind: &str, permission: &str, description: &str, input: &Value, output: &Value| json!({"kind": kind, "permission": permission, "description": description, "input": input, "output": output, "reasons": why});
         // a guard may look at which model is asked and refuse; the words are not its business
         let mut ask = op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
-            "properties": {"model": word(300), "messages": messages, "max": max}}), &answer);
+            "properties": {"model": word(300), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item}}), &answer);
         ask["hooks"] = json!({"before": {"reads": ["model", "max"], "veto": true}});
-        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret}});
+        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "confirmed": confirmed}});
+        let bring = |more: Value| {
+            let mut b = json!({"type": "object", "required": ["id", "vendor", "models"], "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "on": {"type": "boolean"}, "confirmed": confirmed, "models": brought}});
+            if let Some(permit) = more.as_str() {
+                b["properties"][permit] = id.clone();
+                b["required"] = json!(["id", "vendor", "models", permit]);
+            }
+            b
+        };
+        let brought = json!({"type": "object", "required": ["id", "new"], "properties": {"id": id, "new": {"type": "boolean", "description": "False when it was here already and stayed as it was"}}});
         let aim = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id, "model": word(200)}});
         let aimed = json!({"type": "object", "required": ["address", "wire"]});
         serde_json::from_value(json!({
             "id": ID, "version": "0.1.0", "name": "AI accounts", "namespaces": ["aiaccounts"],
             "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
-            "requires": {"capabilities": ["net", "secrets", "emit"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1"]},
+            "requires": {"capabilities": ["net", "secrets", "emit", "call:aiaccounts.follower"], "optional": ["call:aiaccounts.follower"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1", "aiaccounts.follower@^1"]},
             "imports": {
                 "usage": {"plugin": "@nuah/usage", "version": "^0", "operations": ["usage.record"], "optional": true},
                 "budgets": nuah_spending::import()},
-            "defines": {"extension_points": {"aiaccounts.vendor": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret",
+            "defines": {"extension_points": {
+                "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
+                    "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked at least every second while the service writes, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
+                    "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
+                "aiaccounts.vendor": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
-                    "fields": {"type": "array", "maxItems": 2, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
-                        "key": {"type": "string", "enum": ["address", "key"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret"]}, "required": {"type": "boolean"}, "hint": word(300)}}}}}}}},
+                    "also": {"type": "array", "maxItems": 10, "items": word(300), "description": "Other addresses of the same service"},
+                    "key_in": {"type": "string", "enum": ["authorization", "x-api-key", "x-goog-api-key"], "description": "The header the key goes in, when it is not the usual one of the format"},
+                    "charges": {"type": "boolean", "description": "It says in dollars what an answer cost, also when that is nothing"}, "charge_path": {"type": "string", "maxLength": 100, "description": "Where to ask what one answer cost; its name is put behind"},
+                    "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
+                    "fields": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
+                        "key": {"type": "string", "enum": ["address", "key", "confirmed"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret", "confirm"]}, "required": {"type": "boolean"}, "hint": word(300)}}}}}}}},
             "provides": [{"extension_point": POINT, "data": {"id": "compatible", "title": "Any compatible service", "wire": "openai", "description": "Any service or model server that speaks the common chat format",
                 "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true, "hint": "For example https://api.example.com/v1"},
                     {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"}]}}],
             "permissions": {
                 "aiaccounts.use": {"description": "Ask the models you are offered, and keep accounts of your own", "default": ["admin", "member"]},
                 "aiaccounts.manage": {"description": "Look after the accounts everyone shares, and point an account at a server on this machine", "default": ["admin"]},
+                "aiaccounts.import": {"description": "Bring accounts that were kept elsewhere (give it only to the plugin that moves them, and only while it does)", "default": []},
                 "aiaccounts.self": {"description": "Open a shared key and write shared accounts down (only this plugin itself, after it has checked who asks)", "default": [format!("plugin:{ID}")]}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/aiaccounts.json")).expect("the schema file is JSON")},
             "events": {"aiaccounts.changed": {"description": "A shared account was connected, updated, switched on or off, given other models, or removed. Of a private account nothing is told",
@@ -395,16 +621,21 @@ impl Plugin for AiAccounts {
                 "aiaccounts.choose": op("command", "aiaccounts.use", "Choose the models that are switched on: exactly these", &json!({"type": "object", "required": ["id", "models"], "additionalProperties": false, "properties": {"id": id, "models": chosen}}), &done),
                 "aiaccounts.remove": op("outbound", "aiaccounts.use", "Remove an account and its key", &only_id, &done),
                 "aiaccounts.ask": ask,
+                "aiaccounts.import": op("outbound", "aiaccounts.import", "Bring a shared account that was kept elsewhere, under its own id. The service is not asked. One that is here already stays as it is", &bring(Value::Null), &brought),
+                "aiaccounts.import.permit": op("command", "aiaccounts.import", "Let the person you work for bring one private account of theirs, once and within five minutes, with `aiaccounts.mine.import`", &json!({"type": "object", "additionalProperties": false}), &json!({"type": "object", "required": ["permit"], "properties": {"permit": id}})),
+                "aiaccounts.mine.import": op("command", "aiaccounts.use", "Bring your own account that was kept elsewhere, with a permit from its mover", &bring(json!("permit")), &brought),
+                "aiaccounts.shared.import": op("command", "aiaccounts.self", "Write a shared account down that was kept elsewhere", &bring(Value::Null), &brought),
+                "aiaccounts.follower.of": op("query", "aiaccounts.self", "Who follows answers for a type of thing", &json!({"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": word(100)}}), &json!({"type": "object"})),
                 "aiaccounts.pick": op("query", "aiaccounts.use", "Whether you may use a model now, and whose account it is (used by ask)", &json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"model": word(300)}}), &json!({"type": "object", "required": ["id", "shared", "model"]})),
                 "aiaccounts.prepare": op("query", "aiaccounts.use", "Whether you may make or change an account like this, and where its key would go (used before anything is sent)", &json!({"type": "object", "additionalProperties": false,
-                    "properties": {"id": id, "vendor": word(40), "shared": {"type": "boolean"}, "address": word(300), "has_key": {"type": "boolean"}}}), &json!({"type": "object", "required": ["shared"]})),
+                    "properties": {"id": id, "vendor": word(40), "shared": {"type": "boolean"}, "address": word(300), "has_key": {"type": "boolean"}, "confirmed": confirmed}}), &json!({"type": "object", "required": ["shared"]})),
                 "aiaccounts.mine.keep": op("command", "aiaccounts.use", "Write your own account down (used once the service has accepted it)", &keep, &connected),
                 "aiaccounts.mine.forget": op("command", "aiaccounts.use", "Forget your own account and its key", &only_id, &done),
                 "aiaccounts.mine.target": op("query", "aiaccounts.use", "Where a call on your own account goes", &aim, &aimed),
                 "aiaccounts.shared.keep": op("command", "aiaccounts.self", "Write a shared account down", &keep, &connected),
                 "aiaccounts.shared.forget": op("command", "aiaccounts.self", "Forget a shared account and its key", &only_id, &done),
                 "aiaccounts.shared.target": op("query", "aiaccounts.self", "Where a call on a shared account goes", &aim, &aimed),
-                "aiaccounts.shared.run": op("outbound", "aiaccounts.self", "Make a call with a shared key", &json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id, "model": word(200), "messages": messages, "max": max}}), &done)
+                "aiaccounts.shared.run": op("outbound", "aiaccounts.self", "Make a call with a shared key", &json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": id, "model": word(200), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item}}), &done)
             }
         }))
         .expect("a valid manifest")
@@ -412,10 +643,20 @@ impl Plugin for AiAccounts {
 
     fn bind(&self, b: &mut Bindings) {
         b.provide(POINT, |_, _| Ok(json!({})));
+        b.op("aiaccounts.follower.of", |tx, i| follower(tx, text(&i, "type")));
+        b.op("aiaccounts.import.permit", |tx, _| permit(tx));
+        b.op("aiaccounts.mine.import", |tx, i| {
+            permitted(tx, text(&i, "permit"))?;
+            bring(tx, false, &i)
+        });
+        b.op("aiaccounts.shared.import", |tx, i| bring(tx, true, &i));
+        b.outbound("aiaccounts.import", |cx, i| cx.call_as_self("aiaccounts.shared.import", i));
         b.op("aiaccounts.kinds", |tx, _| {
-            let mut all = vendors(tx)?;
+            let mut all = installed(tx)?;
             for v in &mut all {
-                v.as_object_mut().map(|o| o.remove("wire"));
+                if let Some(o) = v.as_object_mut() {
+                    o.retain(|k, _| !WAYS.contains(&k.as_str()) && k != "wire" && k != "also");
+                }
             }
             Ok(json!({"kinds": all}))
         });
@@ -437,7 +678,8 @@ impl Plugin for AiAccounts {
         b.op("aiaccounts.pick", |tx, i| {
             let (id, model) = text(&i, "model").split_once(':').ok_or_else(not_offered)?;
             let (shared, d) = find(tx, id).map_err(|e| if e.category == Category::NotFound { not_offered() } else { e })?;
-            if switched_on(&d.body, model).is_none() || vendor_of(tx, &d.body)?.is_none() {
+            let managers = switched_on(&d.body, model).ok_or_else(not_offered)?["audience"] == "managers";
+            if vendor_of(tx, &d.body)?.is_none() || (shared && managers && !tx.holds(MANAGE)?) {
                 return Err(not_offered());
             }
             Ok(json!({"id": id, "shared": shared, "model": model}))
@@ -453,21 +695,24 @@ impl Plugin for AiAccounts {
                 return Ok(json!({"shared": shared}));
             }
             let (v, address) = settle(tx, shared, old.as_ref().map(|(_, d)| &d.body), &i, i["has_key"] == true)?;
-            Ok(json!({"shared": shared, "address": address, "wire": v["wire"]}))
+            if i["has_key"] == true && asks_for(&v, "confirmed").is_some() && i["confirmed"] != true {
+                return Err(not_confirmed());
+            }
+            Ok(json!({"shared": shared, "address": address, "wire": v["wire"], "ways": v}))
         });
         b.outbound("aiaccounts.connect", |cx, i| {
             let (f, key) = (&i["fields"], given(&i["fields"], "key"));
-            let asked = json!({"vendor": i["vendor"], "shared": i["shared"] == true, "address": text(f, "address"), "has_key": key.is_some()});
+            let asked = json!({"vendor": i["vendor"], "shared": i["shared"] == true, "address": text(f, "address"), "has_key": key.is_some(), "confirmed": f["confirmed"] == true});
             let p = cx.call("aiaccounts.prepare", asked.clone())?;
             let models = try_out(cx, &p, key)?;
-            let kept = save(cx, p["shared"] == true, &asked, json!({"vendor": i["vendor"], "title": text(&i, "title"), "address": p["address"], "key": key.unwrap_or("")}))?;
+            let kept = save(cx, p["shared"] == true, &asked, json!({"vendor": i["vendor"], "title": text(&i, "title"), "address": p["address"], "key": key.unwrap_or(""), "confirmed": f["confirmed"] == true}))?;
             Ok(json!({"id": kept["id"], "models": models}))
         });
         b.outbound("aiaccounts.update", |cx, i| {
             let (f, key) = (&i["fields"], given(&i["fields"], "key"));
-            let asked = json!({"id": i["id"], "address": text(f, "address"), "has_key": key.is_some()});
+            let asked = json!({"id": i["id"], "address": text(f, "address"), "has_key": key.is_some(), "confirmed": f["confirmed"] == true});
             let p = cx.call("aiaccounts.prepare", asked.clone())?;
-            let mut keep = json!({"id": i["id"], "title": text(&i, "title")});
+            let mut keep = json!({"id": i["id"], "title": text(&i, "title"), "confirmed": f["confirmed"] == true});
             let mut out = json!({"id": i["id"]});
             // the same address given again changes nothing, and has nothing to try without its key
             if let Some(k) = key {
@@ -522,14 +767,21 @@ impl Plugin for AiAccounts {
             Ok(json!({}))
         });
         b.outbound("aiaccounts.ask", |cx, i| {
+            wires::check(&i)?;
             let p = cx.call("aiaccounts.pick", json!({"model": i["model"]}))?;
             afford(cx)?;
-            let mut run = json!({"id": p["id"], "model": p["model"], "messages": i["messages"]});
-            if !i["max"].is_null() {
-                run["max"] = i["max"].clone();
+            let mut run = i.clone();
+            run["id"] = p["id"].clone();
+            run["model"] = p["model"].clone();
+            let mut a = reach(cx, p["shared"] == true, run);
+            let used = note(cx, &p, &i["item"], &a);
+            match &mut a {
+                Ok(a) if i["item"].is_object() && used.is_some() => a["used"] = json!(used),
+                Err(e) if e.params.is_object() => {
+                    e.params.as_object_mut().map(|o| o.remove("answer"));
+                }
+                _ => {}
             }
-            let a = reach(cx, p["shared"] == true, run);
-            note(cx, p["shared"] == true, text(&p, "id"), text(&p, "model"), a.as_ref().ok());
             a
         });
         b.op("aiaccounts.mine.keep", |tx, i| keep(tx, false, &i));
@@ -539,25 +791,5 @@ impl Plugin for AiAccounts {
         b.op("aiaccounts.mine.target", |tx, i| target(tx, false, &i));
         b.op("aiaccounts.shared.target", |tx, i| target(tx, true, &i));
         b.outbound("aiaccounts.shared.run", |cx, i| work(cx, true, &i));
-    }
-}
-
-/// Anthropic, at its own address: a vendor is only this description.
-pub struct VendorAnthropic;
-
-impl Plugin for VendorAnthropic {
-    fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({
-            "id": "@nuah/ai-vendor-anthropic", "version": "0.1.0", "name": "Anthropic",
-            "description": "Anthropic as a vendor for AI accounts",
-            "requires": {"extension_points": ["aiaccounts.vendor@^1"]},
-            "provides": [{"extension_point": POINT, "data": {"id": "anthropic", "title": "Anthropic", "wire": "anthropic", "address": "https://api.anthropic.com/v1",
-                "fields": [{"key": "key", "title": "Key", "kind": "secret", "required": true, "hint": "Kept sealed and never shown again"}]}}]
-        }))
-        .expect("a valid manifest")
-    }
-
-    fn bind(&self, b: &mut Bindings) {
-        b.provide(POINT, |_, _| Ok(json!({})));
     }
 }
