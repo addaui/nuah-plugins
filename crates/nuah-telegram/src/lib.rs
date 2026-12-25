@@ -18,6 +18,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use url::{Host, Url};
 
 /// The id it had when it only sent and lived in `nuah-channels`: people's tokens and data belong to this id.
 pub const ID: &str = "@nuah/channel-telegram";
@@ -25,6 +26,10 @@ pub const CONNECTIONS: &str = "telegram.connections";
 pub const WATCH: &str = "telegram.watch";
 pub const PLACES: &str = "telegram.places";
 pub const RECEIVED: &str = "telegram.received";
+/// Telegram's own service, and what a token kept without an address was given for.
+const API: &str = "https://api.telegram.org";
+const CHANGED: &str = "The address of the bot service changed. Give the bot's token again.";
+const UNUSABLE: &str = "The address of the bot service cannot be used: it needs https, and plain http only reaches this machine.";
 /// How many messages are kept for one bot.
 pub const KEEP: usize = 300;
 /// The longest message Telegram takes, in its own count (UTF-16).
@@ -78,6 +83,42 @@ fn bad_token() -> Error {
 fn is(e: &Error, reason: &str) -> bool {
     e.reason.as_deref() == Some(reason)
 }
+fn api_changed() -> Error {
+    fail(Category::Conflict, "telegram.api_changed", CHANGED)
+}
+fn bad_api() -> Error {
+    fail(Category::Invalid, "telegram.bad_api", UNUSABLE)
+}
+/// The address of the bot service and its origin. None when a token, which stands in the path, may not be sent there.
+fn service(settings: &Value) -> Option<(String, String)> {
+    let said = Some(text(settings, "api").trim()).filter(|s| !s.is_empty()).unwrap_or(API);
+    let u = Url::parse(said).ok()?;
+    let here = match u.host()? {
+        Host::Domain(d) => d == "localhost",
+        Host::Ipv4(a) => a.is_loopback(),
+        Host::Ipv6(a) => a.is_loopback(),
+    };
+    let closed = u.scheme() == "https" || u.scheme() == "http" && here;
+    let plain = u.username().is_empty() && u.password().is_none() && u.query().is_none() && u.fragment().is_none();
+    (closed && plain).then(|| (u.as_str().trim_end_matches('/').to_string(), u.origin().ascii_serialization()))
+}
+/// Why the token of this bot may not go to the address that is set now, as a connection's state.
+fn misaddressed(tx: &Tx, d: &Doc) -> Option<(&'static str, &'static str)> {
+    let given_for = d.body["origin"].as_str().unwrap_or(API);
+    match service(&tx.settings()) {
+        None => Some(("error", UNUSABLE)),
+        Some((_, now)) if now != given_for => Some(("needs_key", CHANGED)),
+        Some(_) => None,
+    }
+}
+/// The token and the origin it was given for, kept as one secret so that a change never pairs one with the other's.
+fn kept_token(cx: &Outbound, id: &str) -> Result<Option<(String, String)>> {
+    Ok(cx.secret(&secret(id))?.map(|kept| match kept.split_once(' ') {
+        Some((origin, token)) => (origin.to_string(), token.to_string()),
+        None => (API.to_string(), kept),
+    }))
+}
+
 /// As @BotFather gives it: the bot's number, a colon, letters, digits, dashes and underscores. Nothing else may reach the address.
 fn token_ok(t: &str) -> bool {
     t.split_once(':').is_some_and(|(n, rest)| {
@@ -87,8 +128,11 @@ fn token_ok(t: &str) -> bool {
 
 /// One call to Telegram; `None` when no answer came. The address holds the token, so nothing of the request or of a network error is ever
 /// told, and the token is taken out of what Telegram says.
-fn ask(cx: &Outbound, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
-    let api = text(&cx.settings(), "api").trim_end_matches('/').to_string();
+fn ask(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
+    let (api, origin) = service(&cx.settings()).ok_or_else(bad_api)?;
+    if origin != given_for {
+        return Err(api_changed());
+    }
     let mut req = NetRequest::get(&format!("{api}/bot{token}/{method}{query}"));
     if let Some(b) = body {
         req.method = "POST".into();
@@ -97,7 +141,12 @@ fn ask(cx: &Outbound, token: &str, method: &str, query: &str, body: Option<Value
     }
     req.max_bytes = 1 << 20;
     req.timeout_ms = 20_000;
+    // the token is in the path: it goes nowhere but where it was sent
+    req.follow = false;
     let Ok(r) = cx.net()?.fetch(&req) else { return Ok(None) };
+    if (300..400).contains(&r.status) {
+        return Err(fail(Category::Invalid, "telegram.refused", "Telegram refused: the bot service points to another address"));
+    }
     let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
     if v["ok"] == true {
         return Ok(Some(v["result"].clone()));
@@ -155,6 +204,8 @@ fn state(tx: &Tx, d: &Doc) -> Result<(&'static str, &'static str)> {
         ("needs_key", "Telegram no longer accepts this bot's token. Connect it again with a new one.")
     } else if d.body["enabled"] == false {
         ("off", "")
+    } else if let Some(wrong) = misaddressed(tx, d) {
+        wrong
     } else if yes_until(tx, d)?.is_none() {
         ("needs_yes", "The bot still writes to you, but is not read until you check it again.")
     } else if text(&d.body, "problem") == "webhook" {
@@ -247,7 +298,13 @@ fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
         body["fields"] = json!({"chat_id": i["chat_id"]});
     }
     if !text(&i, "token").is_empty() {
-        tx.set_secret(&secret(id), text(&i, "token"))?;
+        let origin = i["origin"].as_str().map(String::from).or_else(|| service(&tx.settings()).map(|s| s.1)).ok_or_else(bad_api)?;
+        // another server counts its updates its own way
+        if body["origin"].as_str().unwrap_or(API) != origin {
+            body.as_object_mut().map(|b| b.remove("offset"));
+        }
+        tx.set_secret(&secret(id), &format!("{origin} {}", text(&i, "token")))?;
+        body["origin"] = json!(origin);
     }
     let mut open = Value::Null;
     if text(&body["fields"], "chat_id").is_empty() {
@@ -351,9 +408,17 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
     if look["read"] != true {
         return Ok(0);
     }
-    let Some(token) = cx.secret(&secret(id))? else { return Ok(0) };
+    // nothing is sent, and no error every few seconds: the list is told once
+    if look["moved"].is_object() {
+        if look["told"] != true {
+            tell_list(cx, id);
+            cx.call("telegram.trouble", json!({"id": id, "problem": "api_changed"}))?;
+        }
+        return Ok(0);
+    }
+    let Some((origin, token)) = kept_token(cx, id)? else { return Ok(0) };
     let from = look["offset"].as_i64().map(|o| format!("&offset={o}")).unwrap_or_default();
-    let found = match ask(cx, &token, "getUpdates", &format!("?timeout=0&limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D{from}"), None) {
+    let found = match ask(cx, &origin, &token, "getUpdates", &format!("?timeout=0&limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D{from}"), None) {
         Ok(Some(v)) => v,
         Ok(None) => return Err(unreachable()),
         Err(e) => {
@@ -373,6 +438,9 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
     };
     if look["trouble"] == true {
         cx.call("telegram.trouble", json!({"id": id, "problem": ""}))?;
+    }
+    if look["told"] == true {
+        tell_list(cx, id);
     }
     let mut updates: Vec<&Value> = found.as_array().into_iter().flatten().filter(|u| u["update_id"].is_i64()).collect();
     updates.sort_by_key(|u| u["update_id"].as_i64());
@@ -412,13 +480,14 @@ fn connect(cx: &Outbound, id: &str, label: &str, fields: &Value) -> Result<Value
     if !token_ok(token) {
         return Err(bad_token());
     }
-    let me = match ask(cx, token, "getMe", "", None) {
+    let origin = service(&cx.settings()).ok_or_else(bad_api)?.1;
+    let me = match ask(cx, &origin, token, "getMe", "", None) {
         Ok(Some(me)) => me,
         Ok(None) => return Err(unreachable()),
         Err(e) if is(&e, "telegram.needs_key") => return Err(bad_token()),
         Err(e) => return Err(e),
     };
-    let mut i = json!({"id": id, "token": token, "label": label, "bot": short(text(&me, "username"), NAME_LIMIT), "bot_id": me["id"].to_string()});
+    let mut i = json!({"id": id, "token": token, "origin": origin, "label": label, "bot": short(text(&me, "username"), NAME_LIMIT), "bot_id": me["id"].to_string()});
     let chat = text(fields, "chat_id").trim();
     if !chat.is_empty() {
         i["chat_id"] = json!(chat);
@@ -434,14 +503,18 @@ fn send(cx: &Outbound, i: Value) -> Result<Value> {
         }
     }
     let to = cx.call("telegram.target", asked)?;
-    let token = cx.secret(&secret(text(&to, "id")))?.ok_or_else(needs_key)?;
+    let (origin, token) = kept_token(cx, text(&to, "id"))?.ok_or_else(needs_key)?;
     let parts: Vec<&str> = ["title", "text", "link"].iter().map(|k| text(&i, k)).filter(|s| !s.is_empty()).collect();
     let (said, cut) = fitted(&parts.join("\n"));
-    match ask(cx, &token, "sendMessage", "", Some(json!({"chat_id": to["chat"], "text": said}))) {
+    match ask(cx, &origin, &token, "sendMessage", "", Some(json!({"chat_id": to["chat"], "text": said}))) {
         Ok(Some(m)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
         Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
         Err(e) if is(&e, "telegram.needs_key") => {
             let _ = dead_token(cx, text(&to, "id"));
+            Err(e)
+        }
+        Err(e) if is(&e, "telegram.api_changed") || is(&e, "telegram.bad_api") => {
+            tell_list(cx, text(&to, "id"));
             Err(e)
         }
         Err(e) => Err(fail(Category::Invalid, "telegram.send_failed", &e.message)),
@@ -542,13 +615,16 @@ impl Plugin for Telegram {
         b.outbound("telegram.check", |cx, i| {
             let id = text(&i, "id");
             // read first: a connection of someone else is not there
-            cx.call("telegram.look", json!({"id": id}))?;
+            let look = cx.call("telegram.look", json!({"id": id}))?;
+            if look["moved"].is_object() {
+                return Ok(look["moved"].clone());
+            }
             let gone = |cx: &Outbound| -> Result<Value> {
                 cx.call("telegram.trouble", json!({"id": id, "problem": "needs_key"}))?;
                 Ok(json!({"account": "", "status": "needs_key", "message": "Telegram no longer accepts this bot's token. Connect it again with a new one."}))
             };
-            let Some(token) = cx.secret(&secret(id))? else { return gone(cx) };
-            match ask(cx, &token, "getMe", "", None) {
+            let Some((origin, token)) = kept_token(cx, id)? else { return gone(cx) };
+            match ask(cx, &origin, &token, "getMe", "", None) {
                 Ok(Some(me)) => cx.call("telegram.keep", json!({"id": id, "bot": short(text(&me, "username"), NAME_LIMIT), "bot_id": me["id"].to_string()})),
                 Ok(None) => Err(unreachable()),
                 Err(e) if is(&e, "telegram.needs_key") => gone(cx),
@@ -605,7 +681,7 @@ impl Plugin for Telegram {
             let d = match text(&i, "id") {
                 "" => {
                     let all = tx.query(CONNECTIONS, &Query::new().asc("created").limit(MAX_BOTS))?.items;
-                    let works = |d: &&Doc| d.body["enabled"] != false && text(&d.body, "problem") != "needs_key" && !home(d).is_empty();
+                    let works = |d: &&Doc| d.body["enabled"] != false && text(&d.body, "problem") != "needs_key" && misaddressed(tx, d).is_none() && !home(d).is_empty();
                     all.iter().find(works).or(all.first()).cloned().ok_or_else(|| fail(Category::NotFound, "telegram.not_connected", "You have no Telegram bot connected"))?
                 }
                 id => connection(tx, id)?,
@@ -641,7 +717,10 @@ impl Plugin for Telegram {
         b.op("telegram.look", |tx, i| {
             let d = connection(tx, text(&i, "id"))?;
             let problem = text(&d.body, "problem");
-            let mut out = json!({"read": d.body["enabled"] != false && problem != "needs_key", "trouble": !problem.is_empty()});
+            let mut out = json!({"read": d.body["enabled"] != false && problem != "needs_key", "trouble": !problem.is_empty(), "told": problem == "api_changed"});
+            if let Some((status, message)) = misaddressed(tx, &d) {
+                out["moved"] = json!({"account": account(&d), "status": status, "message": message});
+            }
             if let Some(o) = d.body["offset"].as_i64().filter(|_| tx.now() - number(&d.body, "moved") <= QUIET_MS) {
                 out["offset"] = json!(o);
             }
