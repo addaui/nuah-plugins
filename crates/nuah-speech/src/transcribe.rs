@@ -57,8 +57,8 @@ pub struct Transcribe;
 impl Plugin for Transcribe {
     fn manifest(&self) -> Manifest {
         let engine = json!({"type": "string", "maxLength": 300});
-        let mut imports: serde_json::Map<String, Value> = money_imports().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        imports.insert("files".into(), json!({"plugin": "@nuah/files", "version": ">=0.2, <1", "operations": ["files.info", "files.read"], "optional": true}));
+        let mut imports = nuah_spending::imports();
+        imports["files"] = json!({"plugin": "@nuah/files", "version": ">=0.2, <1", "operations": ["files.info", "files.read"], "optional": true});
         manifest(json!({
             "id": "@nuah/transcribe", "version": "0.1.0", "name": "Speech to text", "namespaces": ["transcribe"],
             "description": "Turns a sound into text, with whichever plugin can",

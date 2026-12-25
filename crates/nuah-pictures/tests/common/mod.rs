@@ -107,14 +107,15 @@ impl Plugin for Maker {
 pub struct Usage(pub Arc<Mutex<Vec<Value>>>);
 impl Plugin for Usage {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], "permissions": {"usage.use": {"default": ["member"]}},
-            "operations": {"usage.record": {"kind": "command", "permission": "usage.use", "input": {"type": "object", "required": ["source", "what", "units"]}, "output": {"type": "object"}}}}))
+        serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"], 
+            "operations": {"usage.record": {"kind": "command", "signed_in": true, "input": {"type": "object", "required": ["source", "what", "units"]}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let l = self.0.clone();
         b.op("usage.record", move |tx, mut i| {
-            i["by"] = json!(tx.who().subject);
+            // whose it is, also when a plugin writes it down for them
+            i["by"] = json!(tx.who().acting_for.clone().unwrap_or_else(|| tx.who().subject.clone()));
             l.lock().unwrap().push(i);
             Ok(json!({"id": "u"}))
         });
@@ -125,14 +126,18 @@ impl Plugin for Usage {
 pub struct Budgets(pub Arc<Mutex<Option<bool>>>);
 impl Plugin for Budgets {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], "permissions": {"budgets.use": {"default": ["member"]}},
-            "operations": {"budgets.check": {"kind": "query", "permission": "budgets.use", "input": {"type": "object", "required": ["source"]}, "output": {"type": "object"}}}}))
+        serde_json::from_value(json!({"id": "@nuah/budgets", "version": "0.1.0", "namespaces": ["budgets"], 
+            "operations": {"budgets.check": {"kind": "query", "signed_in": true, "output": {"type": "object"}}, "budgets.settle": {"kind": "command", "signed_in": true, "output": {"type": "object"}},
+                "budgets.reserve": {"kind": "command", "signed_in": true, "input": {"type": "object", "required": ["source", "what"]}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let s = self.0.clone();
-        b.op("budgets.check", move |_, _| match *s.lock().unwrap() {
-            Some(a) => Ok(json!({"allowed": a, "reason": "this month is spent"})),
+        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        b.op("budgets.settle", |_, _| Ok(json!({"settled": true})));
+        b.op("budgets.reserve", move |_, _| match *s.lock().unwrap() {
+            Some(true) => Ok(json!({"allowed": true, "id": "h"})),
+            Some(false) => Ok(json!({"allowed": false, "reason": "this month is spent"})),
             None => Err(Error::internal("broken")),
         });
     }
@@ -276,7 +281,8 @@ impl World {
     }
 }
 pub fn vendor_settings(address: &str) -> Value {
-    json!({"address": address, "key": "a-pretend-key", "models": [{"id": "draw-1", "name": "Draw", "sizes": ["1024x1024"], "max_count": 4, "max_from": 4}]})
+    let host = address.split('/').nth(2).unwrap();
+    json!({"address": address, "key": format!("{host} a-pretend-key"), "models": [{"id": "draw-1", "name": "Draw", "sizes": ["1024x1024"], "max_count": 4, "max_from": 4}]})
 }
 
 /// A small server on this machine: what it was asked, as head and body, and one answer for every question.

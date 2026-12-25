@@ -54,8 +54,8 @@ pub struct Speak;
 impl Plugin for Speak {
     fn manifest(&self) -> Manifest {
         let voice = json!({"type": "string", "maxLength": 300});
-        let mut imports: serde_json::Map<String, Value> = money_imports().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        imports.insert("prefs".into(), json!({"plugin": "@nuah/prefs", "version": ">=0.5, <1", "operations": ["prefs.get"], "optional": true}));
+        let mut imports = nuah_spending::imports();
+        imports["prefs"] = json!({"plugin": "@nuah/prefs", "version": ">=0.5, <1", "operations": ["prefs.get"], "optional": true});
         manifest(json!({
             "id": "@nuah/speak", "version": "0.1.0", "name": "Reading aloud", "namespaces": ["speak"],
             "description": "Reads any text aloud, with a voice of whichever plugin has one",

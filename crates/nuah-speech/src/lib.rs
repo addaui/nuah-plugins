@@ -15,7 +15,7 @@ pub use speak::{spoken, Speak, LETTERS};
 pub use transcribe::{Transcribe, MAX_BYTES, SOUNDS};
 
 use nuah_kernel::*;
-use nuah_spending::Limits;
+use nuah_spending::{Most, Spend, Stopped, Used};
 use serde_json::{json, Value};
 
 pub(crate) fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -82,34 +82,29 @@ pub(crate) fn reasons(ns: &str, more: &[(&str, &str)]) -> Value {
     Value::Object(shared.iter().chain(more).map(|(k, v)| (format!("{ns}.{k}"), json!(v))).collect())
 }
 
-/// The plugins that may be there: who keeps count, and who sets limits.
-pub(crate) fn money_imports() -> [(&'static str, Value); 2] {
-    [
-        ("usage", json!({"plugin": "@nuah/usage", "version": ">=0.1, <1", "operations": ["usage.record"], "optional": true})),
-        ("budgets", nuah_spending::import()),
-    ]
+/// One paid piece of work at a vendor's plugin: the money is kept aside, then the work, then what became of it. No vendor here says what it
+/// costs, so an administrator gives a price for one, or limits that stop say no.
+pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Value, item: Option<Value>) -> Result<Value> {
+    let item = item.as_ref().map(|i| (text(i, "type"), text(i, "id")));
+    let kept = match nuah_spending::reserve(cx, Spend { source: ns, what: text(by, "id"), times: 1, item, most: Most::Unknown }) {
+        Ok(kept) => kept,
+        Err(Stopped::Refused { reason, .. }) => return Err(refuse(Category::Denied, ns, "over_budget", "the budget for this is used up").with_params(json!({"why": reason}))),
+        Err(Stopped::Unknown) => return Err(nuah_spending::unknown(ns)),
+    };
+    // as this plugin, not as the person: the vendor's operation is for this plugin only, so nobody goes around the budget
+    let done = cx.call_as_self(text(by, "op"), input);
+    if done.as_ref().is_err_and(clearly_refused) {
+        kept.nothing_spent(cx);
+    } else {
+        // called as this plugin, a vendor can only spend what the administrator set up for everyone
+        kept.spent(cx, Used { units, cost: None, ok: done.is_ok(), shared: true });
+    }
+    done.map_err(|e| told(ns, &e))
 }
 
-/// One paid piece of work at a vendor's plugin: the budget first, then the work, then the count.
-pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Value, item: Option<Value>) -> Result<Value> {
-    match nuah_spending::ask(cx, ns, None) {
-        Limits::Allow => {}
-        Limits::Refuse(why) => return Err(refuse(Category::Denied, ns, "over_budget", "the budget for this is used up").with_params(json!({"why": why}))),
-        Limits::Unknown => return Err(nuah_spending::unknown(ns)),
-    }
-    // as this plugin, not as the person: the vendor's operation is for this plugin only, so nobody goes around the budget
-    let done = cx.call_as_self(text(by, "op"), input).map_err(|e| told(ns, &e));
-    if cx.provider("usage").is_some() {
-        // called as this plugin, a vendor can only spend what the administrator set up for everyone
-        let mut line = json!({"source": ns, "what": by["id"], "units": units, "ok": done.is_ok(), "shared": true});
-        if let Some(item) = item {
-            line["item"] = item;
-        }
-        if let Err(e) = cx.import("usage", "usage.record", line) {
-            cx.log(telemetry::Level::Warn, &format!("{ns}.not_counted"), json!({"error": e.key}));
-        }
-    }
-    done
+/// The vendor refused before it did anything. After a timeout, a failure of its own or an answer nobody can read it may have been paid.
+fn clearly_refused(e: &Error) -> bool {
+    e.reason.as_deref().is_some_and(|r| r.ends_with(".refused")) && e.params["status"].as_u64().is_some_and(|s| (400..500).contains(&s) && s != 408)
 }
 
 /// A vendor's plugin failed: said in this plugin's own words, so nothing of an address, a key or a vendor's text gets through.

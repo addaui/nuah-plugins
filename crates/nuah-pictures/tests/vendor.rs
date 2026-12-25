@@ -185,3 +185,38 @@ fn options_and_a_mask_go_to_the_service_under_its_own_names() {
         assert!(form.contains(part), "{part}");
     }
 }
+
+/// Whoever may change the address may not read the key, and does not get it sent to himself either.
+#[test]
+fn the_key_goes_only_to_the_host_it_was_given_for() {
+    let web = Web::default();
+    let with = |address: &str, key: &str| {
+        let mut s = vendor_settings("https://vendor.test/v1");
+        (s["address"], s["key"]) = (json!(address), json!(key));
+        World::of(vec![Arc::new(web.clone()), Arc::new(Pictures), Arc::new(PicturesVendor::default())], &[("@nuah/pictures-vendor", s)])
+    };
+    let ask = |w: &World| w.core.call_as(&Identity::new("@nuah/pictures", "p", &["plugin:@nuah/pictures"]), "pictures-vendor.make", json!({"model": "draw-1", "prompt": "x"}), None).map(|r| r.output);
+    let good = "vendor.test a-pretend-key";
+    for (address, key) in [
+        ("https://elsewhere.test/v1", good),
+        ("https://vendor.test:8443/v1", good),
+        ("https://vendor.test.evil.test/v1", good),
+        ("https://vendor.test/v1", "a-pretend-key"),
+        ("https://vendor.test/v1", "you@vendor.test a-pretend-key"),
+    ] {
+        let w = with(address, key);
+        assert_eq!(w.ok("ada", "pictures.models", json!({}))["models"], json!([]), "{address}: nothing can be made there");
+        let e = ask(&w).unwrap_err();
+        assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some("pictures-vendor.key_elsewhere"), &json!(false)), "{address}");
+        assert!(!format!("{e:?}").contains("a-pretend-key"));
+    }
+    assert!(web.urls().is_empty(), "nobody was asked, with the key or without it");
+    answers(&web, json!([{"b64_json": b64(&png(1))}]));
+    ask(&with("https://VENDOR.test:443/v1", " vendor.test   a-pretend-key ")).unwrap();
+    let sent = web.seen.lock().unwrap()[0].clone();
+    assert!(sent.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == "Bearer a-pretend-key"), "the host is not a part of it");
+    assert!(!sent.follow);
+    // a service on the own network may need no key
+    let _ = ask(&with("https://elsewhere.test/v1", ""));
+    assert!(web.seen.lock().unwrap()[1].headers.iter().all(|(k, _)| !k.eq_ignore_ascii_case("authorization")));
+}

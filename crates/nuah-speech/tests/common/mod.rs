@@ -76,14 +76,14 @@ pub struct Usage(pub Arc<Mutex<Vec<(String, Value)>>>);
 impl Plugin for Usage {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@nuah/usage", "version": "0.1.0", "namespaces": ["usage"],
-            "operations": {"usage.record": {"kind": "command", "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": {"type": "object"},
+            "operations": {"usage.record": {"kind": "command", "signed_in": true, "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": {"source": {"type": "string"}, "what": {"type": "string"}, "units": {"type": "object"},
                 "cost": {"type": "object"}, "item": {"type": "object", "required": ["type", "id"]}, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let kept = self.0.clone();
         b.op("usage.record", move |tx, i| {
-            kept.lock().unwrap().push((tx.who().subject.clone(), i));
+            kept.lock().unwrap().push((tx.who().acting_for.clone().unwrap_or_else(|| tx.who().subject.clone()), i));
             Ok(json!({"id": "u1"}))
         });
     }
@@ -94,14 +94,17 @@ pub struct Budgets(pub &'static str, pub &'static str);
 impl Plugin for Budgets {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@nuah/budgets", "version": self.1, "namespaces": ["budgets"],
-            "operations": {"budgets.check": {"kind": "query", "input": {"type": "object", "required": ["source"], "properties": {"source": {"type": "string"}, "cost": {"type": "object"}}}, "output": {"type": "object", "required": ["allowed"]}}}}))
+            "operations": {"budgets.check": {"kind": "query", "output": {"type": "object"}}, "budgets.settle": {"kind": "command", "signed_in": true, "output": {"type": "object"}},
+                "budgets.reserve": {"kind": "command", "signed_in": true, "input": {"type": "object", "required": ["source", "what"]}, "output": {"type": "object", "required": ["allowed"]}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let word = self.0;
-        b.op("budgets.check", move |_, _| match word {
+        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        b.op("budgets.settle", |_, _| Ok(json!({"settled": true})));
+        b.op("budgets.reserve", move |_, _| match word {
             "broken" => Err(Error::internal("no disk")),
-            "allowed" => Ok(json!({"allowed": true})),
+            "allowed" => Ok(json!({"allowed": true, "id": "h1"})),
             why => Ok(json!({"allowed": false, "reason": why})),
         });
     }

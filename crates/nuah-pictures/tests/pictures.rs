@@ -87,7 +87,7 @@ fn what_was_paid_is_counted_for_the_person_also_when_nothing_came_of_it() {
     assert_eq!(why(w.call("ada", "pictures.make", json!({"prompt": "x"}))), "fake.busy");
     let kept = u.0.lock().unwrap().clone();
     assert_eq!(kept.len(), 2, "what cost nothing is not counted");
-    assert_eq!(kept[0], json!({"source": "pictures", "what": "picture", "units": {"pictures": 1}, "cost": {"amount": 0.04, "currency": "USD"}, "ok": true, "by": "ada"}));
+    assert_eq!(kept[0], json!({"source": "pictures", "what": "picture", "units": {"pictures": 1}, "cost": {"amount": 0.04, "currency": "USD"}, "ok": true, "shared": false, "by": "ada"}));
     assert_eq!((&kept[1]["ok"], &kept[1]["cost"]["amount"]), (&json!(false), &json!(1.5)));
 }
 

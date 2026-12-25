@@ -5,7 +5,7 @@
 //! ```text
 //! "imports": nuah_spending::imports()                               // in the manifest: the aliases `usage` and `budgets`
 //!
-//! let spend = Spend { source: "pictures", what: "picture", item: Some(("aiaccounts.account", id)), most: Most::Unknown };
+//! let spend = Spend { source: "pictures", what: "picture", times: 1, item: Some(("aiaccounts.account", id)), most: Most::Unknown };
 //! let kept = match nuah_spending::reserve(cx, spend) {
 //!     Ok(kept) => kept,
 //!     Err(Stopped::Refused { reason, .. }) => return Err(/* the plugin's own "over budget", with `reason` */),
@@ -39,7 +39,8 @@ pub fn imports() -> Value {
 pub enum Most<'a> {
     /// Nobody told this plugin. The price an administrator gave counts; without one, a limit that stops says no.
     Unknown,
-    /// Somebody said that it costs nothing: the service, or an administrator. Never for a price that is only missing.
+    /// The service itself says that it costs nothing. Never for a price that is only missing. No limit is asked, so limits that cannot
+    /// answer do not stop it.
     Free { currency: &'a str },
     /// An amount of zero, or one that is no number, is taken for [`Most::Unknown`].
     UpTo { amount: f64, currency: &'a str },
@@ -51,6 +52,8 @@ pub struct Spend<'a> {
     pub source: &'a str,
     /// The kind of use, such as `picture` or the name of a model. A limit can be for one kind.
     pub what: &'a str,
+    /// How many of `what`. The price an administrator gave is for one; [`Most::UpTo`] is for all of them.
+    pub times: u32,
     /// What it is spent on or with, such as a connection, as (type, id). A limit can be for one item.
     pub item: Option<(&'a str, &'a str)>,
     pub most: Most<'a>,
@@ -80,7 +83,7 @@ pub struct Used {
 #[must_use = "say how the work ended, with `spent` or `nothing_spent`"]
 #[derive(Debug)]
 pub struct Reserved {
-    /// None when there are no limits.
+    /// None when there are no limits, or it is free.
     id: Option<String>,
     /// The use as Usage wants it, for when there are no limits and it is written there directly.
     entry: Value,
@@ -88,6 +91,7 @@ pub struct Reserved {
 }
 
 /// Keep money aside before anything is sent. Without limits installed, or with them switched off, that is always possible.
+/// After this, every way out of the work says how it ended.
 pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped> {
     let unsure = |why: Value| {
         cx.log(Level::Error, &format!("{}.budget_unknown", s.source), why);
@@ -102,12 +106,18 @@ pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped
     if let Some((kind, id)) = s.item {
         entry["item"] = json!({"type": kind, "id": id});
     }
+    if let Most::Free { .. } = s.most {
+        return Ok(Reserved { id: None, entry, most });
+    }
     match cx.partner(ALIAS) {
         Partner::Absent => return Ok(Reserved { id: None, entry, most }),
         Partner::Unfit(u) => return unsure(json!({"why": u.why, "message": u.message})),
         Partner::Ready(_) => {}
     }
     let mut question = entry.clone();
+    if s.times > 1 {
+        question["count"] = json!(s.times);
+    }
     if let Some(m) = &most {
         question["cost"] = m.clone();
     }

@@ -36,7 +36,7 @@ impl Plugin for Shop {
                 (Value::Null, _) => Most::Unknown,
                 (n, _) => Most::UpTo { amount: n.as_f64().unwrap(), currency: "USD" },
             };
-            let spend = Spend { source: "shop", what: i["what"].as_str().unwrap_or("apple"), item: i["at"].as_str().map(|id| ("shop.till", id)), most };
+            let spend = Spend { source: "shop", what: i["what"].as_str().unwrap_or("apple"), times: i["times"].as_u64().unwrap_or(1) as u32, item: i["at"].as_str().map(|id| ("shop.till", id)), most };
             let kept = nuah_spending::reserve(cx, spend);
             if let Some(g) = &me.gate {
                 g.wait();
@@ -467,4 +467,15 @@ fn what_could_not_be_settled_after_three_tries_goes_on_counting_too() {
     assert_eq!((w.state(), w.no("sam", json!({"most": 3}))), ((0.0, 8.0), "not_enough".into()), "the whole of it: what it really was is not known here");
     let open = w.ok("root", "budgets.unwritten", json!({}))["unwritten"][0].clone();
     assert_eq!((&open["why"], &open["stops"]), (&json!("never_settled"), &json!(false)));
+}
+
+#[test]
+fn a_price_for_one_counts_for_each_of_them() {
+    let dir = Dir::new();
+    let w = start(&dir, NOW, None, both(), |_| {});
+    w.limit(json!({}));
+    w.ok("root", "budgets.price.set", json!({"source": "shop", "cost": {"amount": 3, "currency": "USD"}}));
+    assert_eq!(w.no("ada", json!({"times": 4})), "not_enough");
+    w.buy("ada", json!({"times": 3, "end": "lost"}));
+    assert_eq!(w.state(), (9.0, 0.0));
 }

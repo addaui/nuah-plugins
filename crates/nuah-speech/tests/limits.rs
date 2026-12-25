@@ -22,11 +22,17 @@ fn product(v: Vendor, plugins: Vec<Arc<dyn nuah_kernel::Plugin>>, compat: &'stat
     }
 }
 fn speak() -> Product {
-    let v = Vendor::new(200, "audio/mpeg", b"ID3-sound");
+    speaks(200)
+}
+fn speaks(status: u16) -> Product {
+    let v = Vendor::new(status, "audio/mpeg", b"ID3-sound");
     product(v, vec![Arc::new(Speak), Arc::new(SpeakCompat)], "@nuah/speak-compat", "speak.read", json!({"text": "Hi"}))
 }
 fn transcribe() -> Product {
-    let v = Vendor::new(200, "application/json", br#"{"text": "Buy milk"}"#);
+    hears(200)
+}
+fn hears(status: u16) -> Product {
+    let v = Vendor::new(status, "application/json", br#"{"text": "Buy milk"}"#);
     let sound = json!({"mime": "audio/webm", "data": STANDARD.encode(b"x")});
     product(v, vec![Arc::new(Transcribe), Arc::new(TranscribeCompat)], "@nuah/transcribe-compat", "transcribe.text", sound)
 }
@@ -43,4 +49,39 @@ fn only_limits_somebody_wants_stop_a_voice() {
 #[test]
 fn only_limits_somebody_wants_stop_a_transcript() {
     only_wanted_limits_stop_the_work("transcribe", transcribe);
+}
+#[test]
+fn of_two_at_once_with_money_for_one_one_is_sent() {
+    two_at_once_with_money_for_one("speak", 2.0, speak, |e| assert_eq!(e.reason.as_deref(), Some("speak.over_budget")));
+    two_at_once_with_money_for_one("transcribe", 2.0, transcribe, |e| assert_eq!(e.reason.as_deref(), Some("transcribe.over_budget")));
+}
+#[test]
+fn an_end_nobody_knows_counts_in_full_and_a_clear_refusal_not_at_all() {
+    for status in [500, 408] {
+        an_unknown_end_counts_in_full("speak", 2.0, || speaks(status));
+        an_unknown_end_counts_in_full("transcribe", 2.0, || hears(status));
+    }
+    a_clear_refusal_costs_nothing("speak", 2.0, || speaks(401));
+    a_clear_refusal_costs_nothing("transcribe", 2.0, || hears(429));
+}
+/// It takes the words and never answers.
+#[test]
+fn a_timeout_counts_in_full() {
+    let silent = || {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (url, times) = (format!("http://{}/v1", l.local_addr().unwrap()), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let seen = times.clone();
+        std::thread::spawn(move || {
+            let mut open = vec![];
+            for s in l.incoming() {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                open.push(s);
+            }
+        });
+        let mut p = speak();
+        (p.settings[0].1["base_url"], p.settings[0].1["timeout_seconds"]) = (json!(url), json!(1));
+        p.asked = Box::new(move || times.load(std::sync::atomic::Ordering::SeqCst));
+        p
+    };
+    an_unknown_end_counts_in_full("speak", 2.0, silent);
 }
