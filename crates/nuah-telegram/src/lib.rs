@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A person's own Telegram bot. It writes to its owner and to chats they linked, and takes in what is written there. A bot sees only what
+//! is sent to it or posted in chats it was added to, never its owner's other chats.
+//!
+//! A chat is linked by a word only the owner was given, so finding the bot first gives a stranger nothing: what comes from any other chat is
+//! dropped unread. What comes from linked chats is people's words. It is kept for the owner, and only the owner's own private chat is handed
+//! to `@nuah/channels`, where a product decides what it means. Nothing here runs or follows it.
+//!
+//! One message counts once: taking it in and moving on are one commit, and it is marked before it is handed on.
+#![recursion_limit = "512"]
+
+mod manifest;
+
+use nuah_kernel::*;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+
+/// The id it had when it only sent and lived in `nuah-channels`: people's tokens and data belong to this id.
+pub const ID: &str = "@nuah/channel-telegram";
+pub const CONNECTIONS: &str = "telegram.connections";
+pub const WATCH: &str = "telegram.watch";
+pub const PLACES: &str = "telegram.places";
+pub const RECEIVED: &str = "telegram.received";
+/// How many messages are kept for one bot.
+pub const KEEP: usize = 300;
+/// The longest message Telegram takes, in its own count (UTF-16).
+pub(crate) const TEXT_LIMIT: usize = 4096;
+pub(crate) const NAME_LIMIT: usize = 100;
+/// The longest text `channels.receive` takes.
+const HAND_ON: usize = 1000;
+const MAX_BOTS: usize = 10;
+const DAY_MS: i64 = 86_400_000;
+const CODE_MS: i64 = 60 * 60 * 1000;
+/// How long a person's yes to reading their bot lasts.
+const YES_MS: i64 = 365 * DAY_MS;
+/// After a quiet week Telegram starts counting updates from any number, also a lower one.
+const QUIET_MS: i64 = 6 * DAY_MS;
+/// A message still being handed on after this long lost its end: the instance stopped in the middle.
+const LOST_MS: i64 = 60 * 60 * 1000;
+/// How many bots are read at the same time; the rest wait for the next look.
+const MAX_ACTIVE: usize = 16;
+
+fn text<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("")
+}
+fn number(v: &Value, k: &str) -> i64 {
+    v[k].as_i64().unwrap_or(0)
+}
+fn short(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+/// As much as Telegram takes in one message, and whether something was left out.
+fn fitted(s: &str) -> (String, bool) {
+    let mut left = TEXT_LIMIT;
+    let out: String = s.chars().take_while(|c| left.checked_sub(c.len_utf16()).map(|n| left = n).is_some()).collect();
+    let cut = out.len() < s.len();
+    (out, cut)
+}
+fn secret(id: &str) -> String {
+    format!("c:{id}:token")
+}
+fn fail(c: Category, reason: &str, say: &str) -> Error {
+    Error::reason(c, reason, say)
+}
+fn unreachable() -> Error {
+    fail(Category::Internal, "telegram.unreachable", "Telegram could not be reached")
+}
+fn needs_key() -> Error {
+    fail(Category::Denied, "telegram.needs_key", "Telegram no longer accepts this bot's token")
+}
+fn bad_token() -> Error {
+    fail(Category::Invalid, "telegram.bad_token", "Telegram did not accept that bot token")
+}
+fn is(e: &Error, reason: &str) -> bool {
+    e.reason.as_deref() == Some(reason)
+}
+/// As @BotFather gives it: the bot's number, a colon, letters, digits, dashes and underscores. Nothing else may reach the address.
+fn token_ok(t: &str) -> bool {
+    t.split_once(':').is_some_and(|(n, rest)| {
+        (1..=20).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) && (10..=120).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// One call to Telegram; `None` when no answer came. The address holds the token, so nothing of the request or of a network error is ever
+/// told, and the token is taken out of what Telegram says.
+fn ask(cx: &Outbound, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
+    let api = text(&cx.settings(), "api").trim_end_matches('/').to_string();
+    let mut req = NetRequest::get(&format!("{api}/bot{token}/{method}{query}"));
+    if let Some(b) = body {
+        req.method = "POST".into();
+        req = req.header("content-type", "application/json");
+        req.body = Some(serde_json::to_vec(&b).unwrap_or_default());
+    }
+    req.max_bytes = 1 << 20;
+    req.timeout_ms = 20_000;
+    let Ok(r) = cx.net()?.fetch(&req) else { return Ok(None) };
+    let v: Value = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+    if v["ok"] == true {
+        return Ok(Some(v["result"].clone()));
+    }
+    // a proxy or a failing server in between answers without Telegram's words: that says nothing about what was done
+    if r.status >= 500 || !v["ok"].is_boolean() {
+        return Ok(None);
+    }
+    let secret = token.split_once(':').map(|t| t.1).unwrap_or(token);
+    let why = short(&text(&v, "description").replace(token, "…").replace(secret, "…"), 200);
+    Err(match r.status {
+        401 => needs_key(),
+        409 => fail(Category::Conflict, "telegram.webhook", "Another program reads this bot's messages"),
+        _ => fail(Category::Invalid, "telegram.refused", &format!("Telegram refused: {why}")),
+    })
+}
+
+fn connection(tx: &Tx, id: &str) -> Result<Doc> {
+    tx.get(CONNECTIONS, id)?.ok_or_else(|| Error::not_found("Telegram connection"))
+}
+fn home(d: &Doc) -> &str {
+    text(&d.body["fields"], "chat_id")
+}
+fn places(tx: &Tx, id: &str) -> Result<Vec<Doc>> {
+    Ok(tx.query(PLACES, &Query::new().eq("connection", id).limit(200))?.items)
+}
+
+/// Until when the person's yes to reading this bot holds, if it does.
+fn yes_until(tx: &Tx, d: &Doc) -> Result<Option<i64>> {
+    let bot = text(&d.body, "bot_id");
+    if bot.is_empty() {
+        return Ok(None);
+    }
+    let Some(w) = tx.get(WATCH, bot)?.filter(|w| w.body["connection"] == d.id.as_str()) else { return Ok(None) };
+    Ok(tx.delegations()?.into_iter().find(|y| w.body["delegation"] == y.id.as_str()).map(|y| y.until))
+}
+
+fn state(tx: &Tx, d: &Doc) -> Result<(&'static str, &'static str)> {
+    Ok(if text(&d.body, "problem") == "needs_key" {
+        ("needs_key", "Telegram no longer accepts this bot's token. Connect it again with a new one.")
+    } else if d.body["enabled"] == false {
+        ("off", "")
+    } else if yes_until(tx, d)?.is_none() {
+        ("needs_yes", "The bot still writes to you, but is not read until you check it again.")
+    } else if text(&d.body, "problem") == "webhook" {
+        ("error", "Another program reads this bot's messages. Remove its webhook, or make a new bot.")
+    } else if home(d).is_empty() {
+        ("needs_chat", "Link your chat: open your bot and press Start.")
+    } else {
+        ("active", "")
+    })
+}
+
+fn account(d: &Doc) -> String {
+    match text(&d.body, "bot") {
+        "" => String::new(),
+        b => format!("@{b}"),
+    }
+}
+
+/// A new word that links a chat, and the addresses that write it for the person.
+fn new_code(tx: &Tx, body: &mut Value) -> Value {
+    let (code, until) = (tx.new_id(), tx.now() + CODE_MS);
+    body["code"] = json!(code);
+    body["code_until"] = json!(until);
+    let mut out = json!({"code": code, "until": until});
+    let bot = text(body, "bot");
+    if !bot.is_empty() {
+        out["url"] = json!(format!("https://t.me/{bot}?start={code}"));
+        out["group_url"] = json!(format!("https://t.me/{bot}?startgroup={code}"));
+    }
+    out
+}
+
+/// Stop reading the bot of this connection. A yes from before bots were counted was kept under the connection's own id.
+fn stop_reading(tx: &mut Tx, d: &Doc) -> Result<()> {
+    for key in [text(&d.body, "bot_id"), d.id.as_str()] {
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(w) = tx.get(WATCH, key)? {
+            if key == d.id || w.body["connection"] == d.id.as_str() {
+                tx.revoke_delegation(text(&w.body, "delegation"))?;
+                tx.delete(WATCH, key)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep the person's yes to reading their bot. One entry for each bot, so two connections never read the same one.
+fn start_reading(tx: &mut Tx, d: &Doc) -> Result<()> {
+    stop_reading(tx, d)?;
+    let bot = text(&d.body, "bot_id");
+    if tx.get(WATCH, bot)?.is_some() {
+        return Err(fail(Category::Conflict, "telegram.bot_taken", "This bot is already connected here"));
+    }
+    let until = tx.now() + YES_MS;
+    let yes = tx.delegate(NewDelegation { purpose: format!("Read what is written to your Telegram bot @{}", text(&d.body, "bot")), operations: vec!["telegram.poll".into()], until })?;
+    tx.put(WATCH, bot, json!({"connection": d.id, "delegation": yes}), Expect::Absent)?;
+    Ok(())
+}
+
+/// Keep a bot Telegram knows. Another bot under the same id starts afresh; the same one with a new token stays as it was.
+fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
+    let (id, bot_id) = (text(&i, "id"), text(&i, "bot_id"));
+    let old = tx.get(CONNECTIONS, id)?;
+    let now = tx.now();
+    let same = old.as_ref().is_some_and(|d| ["", bot_id].contains(&text(&d.body, "bot_id")));
+    if old.is_none() {
+        if tx.query(CONNECTIONS, &Query::new().limit(MAX_BOTS))?.items.len() >= MAX_BOTS {
+            return Err(Error::invalid("id", "you have as many bots as one person may have").with_reason("telegram.too_many"));
+        }
+    } else if !same {
+        forget(tx, id)?;
+    }
+    let mut body = match old.filter(|_| same) {
+        Some(d) => d.body,
+        None => json!({"enabled": true, "fields": {}, "created": now, "since": now}),
+    };
+    body["bot"] = i["bot"].clone();
+    body["bot_id"] = i["bot_id"].clone();
+    body["problem"] = json!("");
+    let label = Some(text(&i, "label").trim()).filter(|l| !l.is_empty()).or(body["label"].as_str()).unwrap_or(text(&i, "bot"));
+    body["label"] = json!(short(label, NAME_LIMIT));
+    if !text(&i, "chat_id").is_empty() {
+        body["fields"] = json!({"chat_id": i["chat_id"]});
+    }
+    if !text(&i, "token").is_empty() {
+        tx.set_secret(&secret(id), text(&i, "token"))?;
+    }
+    let mut open = Value::Null;
+    if text(&body["fields"], "chat_id").is_empty() {
+        open = new_code(tx, &mut body)["url"].clone();
+    }
+    let d = tx.put(CONNECTIONS, id, body, Expect::Any)?;
+    if d.body["enabled"] != false {
+        start_reading(tx, &d)?;
+    }
+    let (status, say) = state(tx, &d)?;
+    let message = match open.as_str().filter(|_| status == "needs_chat") {
+        Some(url) => format!("Open {url} and press Start."),
+        None => say.into(),
+    };
+    Ok(json!({"account": account(&d), "status": status, "message": message}))
+}
+
+fn forget(tx: &mut Tx, id: &str) -> Result<()> {
+    let d = connection(tx, id)?;
+    stop_reading(tx, &d)?;
+    tx.delete_secret(&secret(id))?;
+    // its chats and messages are part of it and go along
+    tx.delete(CONNECTIONS, id)?;
+    Ok(())
+}
+
+/// Take in one update: move on past it, and keep it when its chat is linked. One commit, so a message is neither lost nor counted twice,
+/// whoever else is reading.
+fn take(tx: &mut Tx, i: Value) -> Result<Value> {
+    let mut d = connection(tx, text(&i, "id"))?;
+    let (now, update) = (tx.now(), number(&i, "update"));
+    let dropped = Ok(json!({"received": false}));
+    let quiet = now - number(&d.body, "moved") > QUIET_MS;
+    if d.body["enabled"] == false || (!quiet && d.body["offset"].as_i64().is_some_and(|o| update < o)) {
+        return dropped;
+    }
+    d.body["offset"] = json!(update + 1);
+    d.body["moved"] = json!(now);
+
+    let (chat, said) = (text(&i, "chat"), text(&i, "text").trim());
+    let mut words = said.split_whitespace();
+    let starts = words.next().is_some_and(|w| w == "/start" || w.starts_with("/start@"));
+    let code = text(&d.body, "code").to_string();
+    if starts && !code.is_empty() && words.next() == Some(&code) && now < number(&d.body, "code_until") {
+        d.body["code"] = json!("");
+        if text(&i, "kind") == "private" {
+            d.body["fields"] = json!({"chat_id": chat});
+            d.body["chat_title"] = i["title"].clone();
+        } else {
+            tx.put(PLACES, &format!("{}:{chat}", d.id), json!({"connection": d.id, "chat": chat, "title": i["title"], "kind": i["kind"]}), Expect::Any)?;
+        }
+        tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+        let me = Audience::subject(&tx.who().subject);
+        tx.emit("telegram.linked", me, json!({"connection": d.id, "chat": chat}))?;
+        return dropped;
+    }
+
+    let own = text(&i, "kind") == "private" && chat == home(&d);
+    let linked = own || tx.get(PLACES, &format!("{}:{chat}", d.id))?.is_some();
+    // Telegram tells whole seconds
+    let late = number(&i, "at") + 999 < d.body["since"].as_i64().or(d.body["created"].as_i64()).unwrap_or(0);
+    let key = format!("{}:{chat}:{}", d.id, text(&i, "message"));
+    let id = d.id.clone();
+    tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+    if !linked || late || said.is_empty() || tx.get(RECEIVED, &key)?.is_some() {
+        return dropped;
+    }
+    let state = if own && tx.provider("channels").is_some() { "waiting" } else { "kept" };
+    tx.put(
+        RECEIVED,
+        &key,
+        json!({"connection": id, "chat": chat, "title": text(&i, "title"), "from": text(&i, "from"), "text": said, "at": number(&i, "at").max(0), "state": state, "changed": now}),
+        Expect::Absent,
+    )?;
+    for old in tx.query(RECEIVED, &Query::new().eq("connection", id.as_str()).desc("at").offset(KEEP).limit(50))?.items {
+        if old.body["state"] != "waiting" {
+            tx.delete(RECEIVED, &old.id)?;
+        }
+    }
+    let me = Audience::subject(&tx.who().subject);
+    tx.emit("telegram.received", me, json!({"item": {"type": "telegram.message", "id": key}, "connection": id, "chat": chat, "at": number(&i, "at").max(0)}))?;
+    Ok(json!({"received": true}))
+}
+
+/// What one update says, or nothing when it is not a message with words.
+fn read(id: &str, u: &Value) -> Value {
+    let m = if u["message"].is_object() { &u["message"] } else { &u["channel_post"] };
+    let chat = &m["chat"];
+    let name = |v: &Value| short(["title", "first_name", "username"].iter().map(|k| text(v, k)).find(|s| !s.is_empty()).unwrap_or(""), NAME_LIMIT);
+    let said = if text(m, "text").is_empty() { text(m, "caption") } else { text(m, "text") };
+    json!({"id": id, "update": u["update_id"], "chat": chat["id"].as_i64().unwrap_or(0).to_string(), "kind": text(chat, "type"), "title": name(chat), "from": name(&m["from"]),
+        "message": m["message_id"].as_i64().unwrap_or(0).to_string(), "at": number(m, "date") * 1000, "text": fitted(said).0})
+}
+
+/// Fetch what is new and take it in, in Telegram's order.
+fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
+    let look = cx.call("telegram.look", json!({"id": id}))?;
+    if look["read"] != true {
+        return Ok(0);
+    }
+    let Some(token) = cx.secret(&secret(id))? else { return Ok(0) };
+    let from = look["offset"].as_i64().map(|o| format!("&offset={o}")).unwrap_or_default();
+    let found = match ask(cx, &token, "getUpdates", &format!("?timeout=0&limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D{from}"), None) {
+        Ok(Some(v)) => v,
+        Ok(None) => return Err(unreachable()),
+        Err(e) => {
+            for (reason, problem) in [("telegram.needs_key", "needs_key"), ("telegram.webhook", "webhook")] {
+                if is(&e, reason) {
+                    cx.call("telegram.trouble", json!({"id": id, "problem": problem}))?;
+                    return Ok(0);
+                }
+            }
+            return Err(e);
+        }
+    };
+    if look["trouble"] == true {
+        cx.call("telegram.trouble", json!({"id": id, "problem": ""}))?;
+    }
+    let mut updates: Vec<&Value> = found.as_array().into_iter().flatten().filter(|u| u["update_id"].is_i64()).collect();
+    updates.sort_by_key(|u| u["update_id"].as_i64());
+    let mut received = 0;
+    for u in updates {
+        received += u64::from(cx.call("telegram.take", read(id, u))?["received"] == true);
+    }
+    Ok(received)
+}
+
+/// Hand on what waits, each message marked first: one whose end was lost may have been acted on, so it is shown and never handed on again.
+fn hand_on(cx: &Outbound, id: &str) -> Result<u64> {
+    let mut n = 0;
+    while cx.provider("channels").is_some() {
+        let next = cx.call("telegram.next", json!({"id": id}))?;
+        if next["message"].is_null() {
+            break;
+        }
+        let state = match cx.import("channels", "channels.receive", json!({"kind": "telegram", "id": id, "text": short(text(&next, "text"), HAND_ON)})) {
+            Ok(r) if r["handled"] == true => "handled",
+            Ok(_) => "not_handled",
+            Err(_) => "failed",
+        };
+        cx.call("telegram.settle", json!({"message": next["message"], "state": state}))?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+fn connect(cx: &Outbound, id: &str, label: &str, fields: &Value) -> Result<Value> {
+    let token = text(fields, "token").trim();
+    if !token_ok(token) {
+        return Err(bad_token());
+    }
+    let me = match ask(cx, token, "getMe", "", None) {
+        Ok(Some(me)) => me,
+        Ok(None) => return Err(unreachable()),
+        Err(e) if is(&e, "telegram.needs_key") => return Err(bad_token()),
+        Err(e) => return Err(e),
+    };
+    let mut i = json!({"id": id, "token": token, "label": label, "bot": short(text(&me, "username"), NAME_LIMIT), "bot_id": me["id"].to_string()});
+    let chat = text(fields, "chat_id").trim();
+    if !chat.is_empty() {
+        i["chat_id"] = json!(chat);
+    }
+    cx.call("telegram.keep", i)
+}
+
+fn send(cx: &Outbound, i: Value) -> Result<Value> {
+    let mut asked = json!({});
+    for k in ["id", "chat"] {
+        if i[k].is_string() {
+            asked[k] = i[k].clone();
+        }
+    }
+    let to = cx.call("telegram.target", asked)?;
+    let token = cx.secret(&secret(text(&to, "id")))?.ok_or_else(needs_key)?;
+    let parts: Vec<&str> = ["title", "text", "link"].iter().map(|k| text(&i, k)).filter(|s| !s.is_empty()).collect();
+    let (said, cut) = fitted(&parts.join("\n"));
+    match ask(cx, &token, "sendMessage", "", Some(json!({"chat_id": to["chat"], "text": said}))) {
+        Ok(Some(m)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
+        Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
+        Err(e) if is(&e, "telegram.needs_key") => {
+            let _ = cx.call("telegram.trouble", json!({"id": to["id"], "problem": "needs_key"}));
+            Err(e)
+        }
+        Err(e) => Err(fail(Category::Invalid, "telegram.send_failed", &e.message)),
+    }
+}
+
+/// Read every bot that is due, each on a thread of its own, so a slow one holds up no other.
+fn tick(core: &Core, busy: &Arc<Mutex<BTreeSet<String>>>) {
+    let Ok(list) = core.call_as_self("telegram.watching", json!({})) else { return };
+    for w in list["watch"].as_array().into_iter().flatten() {
+        let bot = text(w, "bot").to_string();
+        {
+            let mut b = busy.lock().unwrap();
+            if b.len() >= MAX_ACTIVE || !b.insert(bot.clone()) {
+                continue;
+            }
+        }
+        let (core, mine, w, key) = (core.clone(), busy.clone(), w.clone(), bot.clone());
+        let started = std::thread::Builder::new().name("nuah-telegram-bot".into()).spawn(move || {
+            if let Err(e) = core.call_delegated(text(&w, "delegation"), "telegram.poll", json!({"id": w["connection"]})) {
+                if e.key.starts_with("kernel.delegation_") || e.category == Category::Unauthenticated {
+                    let _ = core.call_as_self("telegram.drop", json!({"bot": key, "delegation": w["delegation"]}));
+                }
+            }
+            mine.lock().unwrap().remove(&key);
+        });
+        if started.is_err() {
+            busy.lock().unwrap().remove(&bot);
+        }
+    }
+}
+
+struct Reader {
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    busy: Arc<Mutex<BTreeSet<String>>>,
+}
+impl Service for Reader {
+    fn stop(mut self: Box<Self>) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        let started = std::time::Instant::now();
+        while !self.busy.lock().unwrap().is_empty() && started.elapsed() < std::time::Duration::from_secs(2) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
+pub struct Telegram;
+
+impl Plugin for Telegram {
+    fn manifest(&self) -> Manifest {
+        manifest::manifest()
+    }
+
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("channels.kind", |tx, _| {
+            let mut list = vec![];
+            for d in tx.query(CONNECTIONS, &Query::new().asc("created").limit(MAX_BOTS))?.items {
+                list.push(json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false && !home(&d).is_empty()}));
+            }
+            Ok(json!({"kind": "telegram", "title": "Telegram", "description": "Your own Telegram bot writes to you, and you can answer it", "inbound": true, "connections": list,
+                "fields": [
+                    {"name": "token", "label": "Bot token", "secret": true, "required": true, "help": "From @BotFather when you create the bot"},
+                    {"name": "chat_id", "label": "Chat id", "secret": false, "required": false, "help": "Leave it empty and press Start in your bot, or give your chat's number"}],
+                "ops": {"add": "telegram.add", "update": "telegram.update", "remove": "telegram.remove", "send": "telegram.send"}}))
+        });
+        b.provide("actions.action", |_, _| Ok(json!({})));
+        b.provide("connections.kind", |_, _| Ok(json!({})));
+
+        b.op("telegram.list", |tx, _| {
+            let mut out = vec![];
+            for d in tx.query(CONNECTIONS, &Query::new().asc("created").limit(MAX_BOTS))?.items {
+                let (state, message) = state(tx, &d)?;
+                let mut chats = vec![];
+                if !home(&d).is_empty() {
+                    chats.push(json!({"id": home(&d), "title": text(&d.body, "chat_title"), "kind": "private"}));
+                }
+                chats.extend(places(tx, &d.id)?.iter().map(|p| json!({"id": p.body["chat"], "title": text(&p.body, "title"), "kind": text(&p.body, "kind")})));
+                let mut v = json!({"id": d.id, "label": d.body["label"], "account": account(&d), "state": state, "message": message, "chats": chats});
+                if let Some(until) = yes_until(tx, &d)? {
+                    v["until"] = json!(until);
+                }
+                out.push(v);
+            }
+            Ok(json!({"connections": out}))
+        });
+        b.outbound("telegram.connect", |cx, i| connect(cx, text(&i, "id"), text(&i["fields"], "label"), &i["fields"]));
+        b.outbound("telegram.add", |cx, i| {
+            let id = cx.new_id();
+            let label = if text(&i, "label").is_empty() { text(&i["fields"], "label") } else { text(&i, "label") };
+            let mut out = connect(cx, &id, label, &i["fields"])?;
+            out["id"] = json!(id);
+            Ok(out)
+        });
+        b.outbound("telegram.check", |cx, i| {
+            let id = text(&i, "id");
+            // read first: a connection of someone else is not there
+            cx.call("telegram.look", json!({"id": id}))?;
+            let gone = |cx: &Outbound| -> Result<Value> {
+                cx.call("telegram.trouble", json!({"id": id, "problem": "needs_key"}))?;
+                Ok(json!({"account": "", "status": "needs_key", "message": "Telegram no longer accepts this bot's token. Connect it again with a new one."}))
+            };
+            let Some(token) = cx.secret(&secret(id))? else { return gone(cx) };
+            match ask(cx, &token, "getMe", "", None) {
+                Ok(Some(me)) => cx.call("telegram.keep", json!({"id": id, "bot": short(text(&me, "username"), NAME_LIMIT), "bot_id": me["id"].to_string()})),
+                Ok(None) => Err(unreachable()),
+                Err(e) if is(&e, "telegram.needs_key") => gone(cx),
+                Err(e) => Err(e),
+            }
+        });
+        b.op("telegram.keep", keep);
+        b.op("telegram.link", |tx, i| {
+            let mut d = connection(tx, text(&i, "id"))?;
+            let out = new_code(tx, &mut d.body);
+            tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+            Ok(out)
+        });
+        b.op("telegram.unlink", |tx, i| {
+            let (mut d, chat) = (connection(tx, text(&i, "id"))?, text(&i, "chat"));
+            if home(&d) == chat {
+                d.body["fields"] = json!({});
+                d.body["chat_title"] = json!("");
+                tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+            } else if !tx.delete(PLACES, &format!("{}:{chat}", d.id))? {
+                return Err(Error::not_found("chat"));
+            }
+            for m in tx.query(RECEIVED, &Query::new().eq("connection", d.id.as_str()).eq("chat", chat).limit(KEEP * 2))?.items {
+                tx.delete(RECEIVED, &m.id)?;
+            }
+            Ok(json!({"ok": true}))
+        });
+        b.op("telegram.update", |tx, i| {
+            let mut d = connection(tx, text(&i, "id"))?;
+            if !text(&i, "label").trim().is_empty() {
+                d.body["label"] = json!(text(&i, "label").trim());
+            }
+            let turned = i["enabled"].as_bool().filter(|on| *on != (d.body["enabled"] != false));
+            if let Some(on) = turned {
+                d.body["enabled"] = json!(on);
+                if on {
+                    d.body["since"] = json!(tx.now());
+                }
+            }
+            let d = tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+            match turned {
+                // one from before bots were counted is read again once it is checked
+                Some(true) if !text(&d.body, "bot_id").is_empty() => start_reading(tx, &d)?,
+                Some(false) => stop_reading(tx, &d)?,
+                _ => {}
+            }
+            Ok(json!({"id": d.id}))
+        });
+        b.op("telegram.remove", |tx, i| {
+            forget(tx, text(&i, "id"))?;
+            Ok(json!({"ok": true}))
+        });
+        b.op("telegram.target", |tx, i| {
+            let d = match text(&i, "id") {
+                "" => {
+                    let all = tx.query(CONNECTIONS, &Query::new().asc("created").limit(MAX_BOTS))?.items;
+                    let works = |d: &&Doc| d.body["enabled"] != false && text(&d.body, "problem") != "needs_key" && !home(d).is_empty();
+                    all.iter().find(works).or(all.first()).cloned().ok_or_else(|| fail(Category::NotFound, "telegram.not_connected", "You have no Telegram bot connected"))?
+                }
+                id => connection(tx, id)?,
+            };
+            if d.body["enabled"] == false {
+                return Err(fail(Category::Conflict, "telegram.off", "This bot is switched off"));
+            }
+            let chat = match text(&i, "chat") {
+                "" if home(&d).is_empty() => return Err(fail(Category::Conflict, "telegram.needs_chat", "Link your chat first")),
+                "" => home(&d),
+                c if c == home(&d) || tx.get(PLACES, &format!("{}:{c}", d.id))?.is_some() => c,
+                _ => return Err(fail(Category::NotFound, "telegram.unknown_chat", "That chat is not linked to this bot")),
+            };
+            Ok(json!({"id": d.id, "chat": chat}))
+        });
+        b.outbound("telegram.send", |cx, i| send(cx, i));
+        b.op("telegram.messages", |tx, i| {
+            let mut q = Query::new().desc("at").limit(i["limit"].as_u64().unwrap_or(30) as usize);
+            for (k, f) in [("id", "connection"), ("chat", "chat")] {
+                if !text(&i, k).is_empty() {
+                    q = q.eq(f, text(&i, k));
+                }
+            }
+            let now = tx.now();
+            let list: Vec<Value> = tx.query(RECEIVED, &q)?.items.iter().map(|d| {
+                let b = &d.body;
+                let lost = b["state"] == "handing" && now - number(b, "changed") > LOST_MS;
+                json!({"id": d.id, "connection": b["connection"], "chat": b["chat"], "title": text(b, "title"), "from": text(b, "from"), "text": b["text"], "at": b["at"], "state": if lost { json!("unknown") } else { b["state"].clone() }})
+            }).collect();
+            Ok(json!({"messages": list}))
+        });
+
+        b.op("telegram.look", |tx, i| {
+            let d = connection(tx, text(&i, "id"))?;
+            let problem = text(&d.body, "problem");
+            let mut out = json!({"read": d.body["enabled"] != false && problem != "needs_key", "trouble": !problem.is_empty()});
+            if let Some(o) = d.body["offset"].as_i64().filter(|_| tx.now() - number(&d.body, "moved") <= QUIET_MS) {
+                out["offset"] = json!(o);
+            }
+            Ok(out)
+        });
+        b.outbound("telegram.poll", |cx, i| {
+            let id = text(&i, "id");
+            let received = fetch(cx, id);
+            // what an earlier look left goes on, also while Telegram is away
+            let handed = hand_on(cx, id)?;
+            Ok(json!({"received": received?, "handed": handed}))
+        });
+        b.op("telegram.take", take);
+        b.op("telegram.next", |tx, i| {
+            let d = connection(tx, text(&i, "id"))?;
+            if d.body["enabled"] == false {
+                return Ok(json!({}));
+            }
+            let now = tx.now();
+            for mut m in tx.query(RECEIVED, &Query::new().eq("connection", d.id.as_str()).eq("state", "waiting").asc("at").limit(KEEP * 2))?.items {
+                // a "yes" from days ago answers a question nobody asks any more
+                let old = now - number(&m.body, "at") > DAY_MS;
+                m.body["state"] = json!(if old { "not_handled" } else { "handing" });
+                m.body["changed"] = json!(now);
+                tx.put(RECEIVED, &m.id, m.body.clone(), Expect::Any)?;
+                if !old {
+                    return Ok(json!({"message": m.id, "text": m.body["text"]}));
+                }
+            }
+            Ok(json!({}))
+        });
+        b.op("telegram.settle", |tx, i| {
+            if let Some(mut m) = tx.get(RECEIVED, text(&i, "message"))?.filter(|m| m.body["state"] == "handing") {
+                m.body["state"] = i["state"].clone();
+                m.body["changed"] = json!(tx.now());
+                tx.put(RECEIVED, &m.id, m.body, Expect::Any)?;
+            }
+            Ok(json!({"ok": true}))
+        });
+        b.op("telegram.trouble", |tx, i| {
+            let mut d = connection(tx, text(&i, "id"))?;
+            if text(&d.body, "problem") != text(&i, "problem") {
+                d.body["problem"] = i["problem"].clone();
+                let d = tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
+                if text(&i, "problem") == "needs_key" {
+                    stop_reading(tx, &d)?;
+                }
+            }
+            Ok(json!({"ok": true}))
+        });
+        b.op("telegram.watching", |tx, _| {
+            let all = tx.query(WATCH, &Query::new().limit(5000))?.items;
+            Ok(json!({"watch": all.iter().filter(|d| d.body["connection"].is_string()).map(|d| json!({"bot": d.id, "connection": d.body["connection"], "delegation": d.body["delegation"]})).collect::<Vec<_>>()}))
+        });
+        b.op("telegram.drop", |tx, i| {
+            // checked again in between: that is a new yes
+            if tx.get(WATCH, text(&i, "bot"))?.is_some_and(|w| w.body["delegation"] == i["delegation"]) {
+                tx.delete(WATCH, text(&i, "bot"))?;
+            }
+            Ok(json!({"ok": true}))
+        });
+    }
+
+    fn serve(&self, ctx: ServiceContext) -> Result<Option<Box<dyn Service>>> {
+        let wait = std::time::Duration::from_secs(ctx.settings["poll_seconds"].as_u64().unwrap_or(3).max(1));
+        let (stop, busy) = (Arc::new(AtomicBool::new(false)), Arc::<Mutex<BTreeSet<String>>>::default());
+        let (flag, held, core) = (stop.clone(), busy.clone(), ctx.core);
+        let handle = std::thread::Builder::new()
+            .name("nuah-telegram".into())
+            .spawn(move || {
+                while !flag.load(Ordering::SeqCst) {
+                    tick(&core, &held);
+                    let looked = std::time::Instant::now();
+                    while !flag.load(Ordering::SeqCst) && looked.elapsed() < wait {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+            })
+            .map_err(|e| Error::internal(format!("cannot start reading Telegram: {e}")))?;
+        Ok(Some(Box::new(Reader { stop, handle: Some(handle), busy })))
+    }
+}
