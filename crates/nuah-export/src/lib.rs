@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const POINT: &str = "exports.part";
+const ALLOW: &str = "exports.allow";
 /// Items a plugin is asked for at a time.
 const PAGE: usize = 500;
 /// The most one export holds, which a setting can only make less: the Core refuses an answer of 64 MiB, and a caller may wrap this one.
@@ -73,8 +74,12 @@ impl Plugin for Export {
         serde_json::from_value(json!({
             "id": "@nuah/export", "version": "0.1.0", "name": "Export", "namespaces": ["exports"],
             "description": "Any item as one document, with what every plugin keeps about it",
-            "requires": {"extension_points": ["exports.part@^1"]},
-            "defines": {"extension_points": {"exports.part": {"policy": "many", "version": "1.0.0",
+            "requires": {"extension_points": ["exports.part@^1", "exports.allow@^1"]},
+            "defines": {"extension_points": {
+                "exports.allow": {"policy": "many", "version": "1.0.0", "purpose": "constraint",
+                    "description": "Whether an item may be exported at all, asked once for the item someone wants. A product that lets people switch exports off says so here. Passing gives nobody anything: each part is still only for who may read it",
+                    "input": {"type": "object", "required": ["on"], "properties": {"on": item}}},
+                "exports.part": {"policy": "many", "version": "1.0.0",
                 "description": "What a plugin keeps about some items of one type, all together: item by item as `on` has them, a page at a time and in the same order each time. It declares the names of its parts in `data`: its namespace, or a word after it. It answers only with what the person asking may read, and null when there is none of them it knows of and may speak of. `next` is asked for again as `after`, together with `of`, the plugin it came from: any other answers null. The next page may be of the plugin's next part, and a part it has left is whole. `holds` says that every item of the page is one of that type, by its `id`, and others are then asked about them: `in` names what holds them, and a plugin leaves out what it told there already",
                 "input": {"type": "object", "required": ["on", "limit"], "properties": {"on": {"type": "array", "minItems": 1, "maxItems": PAGE, "items": item}, "in": {"type": "array", "items": item}, "of": {"type": "string"}, "after": {"type": "string"}, "limit": {"type": "integer"}}},
                 "output": {"type": ["object", "null"], "required": ["name", "items"], "properties": {"name": name, "items": {"type": "array"}, "next": {"type": ["string", "null"]}, "holds": {"type": "string"}}},
@@ -92,6 +97,7 @@ impl Plugin for Export {
 
     fn bind(&self, b: &mut Bindings) {
         b.op("exports.make", |tx, i| {
+            tx.extension_call(ALLOW, json!({"on": i["on"]}))?;
             let names = Names(tx.provided(POINT)?.iter().map(|p| {
                 let parts = p["data"]["parts"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
                 (text(p, "plugin").to_string(), parts)

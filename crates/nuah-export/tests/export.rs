@@ -16,7 +16,7 @@ impl Plugin for Files {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/files", "version": "1", "namespaces": ["files"], "scopes": ["files.friends"],
             "requires": {"capabilities": ["emit"]},
-            "provides": [{"extension_point": "comments.item", "optional": true}, {"extension_point": "history.item", "optional": true},
+            "provides": [{"extension_point": "comments.item", "optional": true}, {"extension_point": "exports.allow", "optional": true}, {"extension_point": "history.item", "optional": true},
                 {"extension_point": "exports.part", "optional": true, "data": {"parts": ["files", "files.tags"]}},
                 {"extension_point": "history.event", "optional": true, "data": {"events": [{"kind": "files.changed", "on": {"type": "files.file", "path": "file"}, "in": {"type": "files.folder", "path": "folder"}}]}}],
             "events": {"files.changed": {}},
@@ -27,6 +27,7 @@ impl Plugin for Files {
         b.scope("files.friends", |_, _, who| Ok(friend(who)));
         b.provide("history.event", |_, _| Ok(json!({})));
         b.provide("history.item", |tx, i| Ok(if i["on"]["type"] == "files.folder" && tx.who().subject == "ada" { json!({}) } else { Value::Null }));
+        b.provide("exports.allow", |_, i| Ok(if i["on"]["id"] == "sealed" { json!({"reject": "files.sealed"}) } else { json!({"pass": true}) }));
         b.provide("comments.item", |tx, i| {
             let ok = i["on"]["type"] == "files.file" && friend(&tx.who().subject);
             Ok(if ok { json!({"audience": Audience::scope("files.friends", "all"), "can": ["write"]}) } else { Value::Null })
@@ -178,6 +179,15 @@ fn a_stranger_gets_what_there_is_for_a_thing_that_never_was() {
     for (person, on) in [("eve", json!({"type": "files.folder", "id": "docs"})), ("eve", json!({"type": "files.file", "id": "f1"})), ("ada", json!({"type": "songs.song", "id": "s"}))] {
         assert_eq!(w.call(person, "exports.make", json!({"on": on})).unwrap_err().category, Category::NotFound);
     }
+}
+
+/// Whoever keeps an item may keep it from being taken out, though it can be read.
+#[test]
+fn an_item_that_is_not_to_be_exported_is_refused() {
+    let w = World::whole(None);
+    w.say("sealed", "Hello");
+    let e = w.call("ada", "exports.make", json!({"on": {"type": "files.file", "id": "sealed"}})).unwrap_err();
+    assert_eq!((e.category, e.reason.as_deref()), (Category::Conflict, Some("kernel.rejected")));
 }
 
 #[test]
