@@ -201,7 +201,7 @@ fn settling_beside_others_never_loses_or_doubles_a_place() {
 }
 
 #[test]
-fn a_crash_after_keeping_aside_counts_until_its_time_is_over_also_after_a_restart() {
+fn a_crash_after_keeping_aside_goes_on_counting_until_somebody_gives_it_back() {
     let dir = Dir::new();
     let w = start(&dir, NOW, None, both(), |_| {});
     w.limit(json!({}));
@@ -210,9 +210,30 @@ fn a_crash_after_keeping_aside_counts_until_its_time_is_over_also_after_a_restar
     drop(w);
     let w = start(&dir, NOW + 60_000, None, both(), |_| {});
     assert_eq!((w.state(), w.no("sam", json!({"most": 3}))), ((0.0, 8.0), "not_enough".into()));
-    w.clock.advance(15 * 60_000);
-    w.buy("sam", json!({"most": 3, "cost": 3}));
-    assert_eq!(w.state(), (3.0, 0.0));
+    // its time is over: the call had most likely been paid, so it goes on counting, and stops nothing that still fits
+    w.clock.advance(16 * 60_000);
+    assert_eq!((w.state(), w.no("sam", json!({"most": 3}))), ((0.0, 8.0), "not_enough".into()));
+    w.buy("sam", json!({"most": 2, "cost": 1}));
+    // a limit for a day has it on its own day only
+    let day = w.limit(json!({"period": "day", "amount": 9}))["id"].clone();
+    assert_eq!(w.no("sam", json!({"most": 1})), "used_up");
+    w.clock.advance(DAY);
+    w.buy("sam", json!({"most": 1, "cost": 0.5}));
+    w.ok("root", "budgets.remove", json!({"id": day}));
+    assert_eq!(w.state(), (1.5, 8.0), "the month still has it");
+    // an administrator sees it, not whose it was, and lets go of it when nothing was spent
+    let open = w.ok("root", "budgets.unwritten", json!({}))["unwritten"].clone();
+    assert_eq!((&open[0]["stops"], &open[0]["cost"]["amount"], &open[0]["at"], open.to_string().contains("ada")), (&json!(false), &json!(8.0), &json!(NOW), false));
+    let id = open[0]["id"].clone();
+    assert_eq!(w.call("sam", "budgets.release", json!({"id": id, "nothing_spent": true})).unwrap_err().category, Category::Denied);
+    assert_eq!(w.call("root", "budgets.release", json!({"id": id})).unwrap_err().category, Category::Invalid, "it stops nothing, so there is only one thing to say");
+    w.ok("root", "budgets.release", json!({"id": id, "nothing_spent": true}));
+    assert_eq!(w.state(), (1.5, 0.0));
+    // work that is still going on is nobody's to let go of, and a new month begins with nothing
+    let kept = w.buy("ada", json!({"most": 4, "end": "crash"}));
+    assert!(kept.is_object() && w.ok("root", "budgets.unwritten", json!({}))["unwritten"] == json!([]));
+    w.clock.advance(31 * DAY);
+    assert_eq!(w.state(), (0.0, 0.0));
 }
 
 #[test]
@@ -355,6 +376,7 @@ fn a_full_book_stops_everybody_the_limit_covers_and_heals() {
     let id = w.ok("root", "budgets.unwritten", json!({}))["unwritten"][0]["id"].clone();
     w.ok("root", "budgets.release", json!({"id": id}));
     assert_eq!((w.state(), w.no("sam", json!({"most": 3}))), ((3.0, 5.0), "not_enough".into()));
+    assert_eq!(w.ok("root", "budgets.unwritten", json!({}))["unwritten"][0]["stops"], false);
     w.buy("sam", json!({"most": 1, "cost": 1}));
     // a limit for a day counts it on its own day, not on the next
     let day = w.limit(json!({"period": "day"}))["id"].clone();
@@ -417,4 +439,32 @@ fn it_works_with_usage_alone_and_with_neither() {
     let dir = Dir::new();
     let w = start(&dir, NOW, None, vec![], |_| {});
     assert_eq!((w.buy("ada", json!({"most": 2, "cost": 2}))["written"].clone(), w.sold.load(Ordering::SeqCst)), (json!(false), 1));
+}
+
+/// The real limits, whose `budgets.settle` fails for as long as the test says so.
+struct Stuck(Arc<AtomicBool>);
+impl Plugin for Stuck {
+    fn manifest(&self) -> Manifest {
+        let mut m = Budgets.manifest();
+        m.operations.get_mut("budgets.settle").unwrap().output = json!({"type": "object"});
+        m
+    }
+    fn bind(&self, b: &mut Bindings) {
+        Budgets.bind(b);
+        let stuck = self.0.clone();
+        b.op("budgets.settle", move |_, _| if stuck.load(Ordering::SeqCst) { Err(Error::internal("the disk is full")) } else { Ok(json!({"settled": false})) });
+    }
+}
+
+#[test]
+fn what_could_not_be_settled_after_three_tries_goes_on_counting_too() {
+    let dir = Dir::new();
+    let stuck = Arc::new(AtomicBool::new(true));
+    let w = start(&dir, NOW, None, vec![Arc::new(Usage), Arc::new(Stuck(stuck))], |_| {});
+    w.limit(json!({}));
+    assert_eq!(w.buy("ada", json!({"most": 8, "cost": 2}))["written"], false, "what was paid for is still handed over");
+    w.clock.advance(16 * 60_000);
+    assert_eq!((w.state(), w.no("sam", json!({"most": 3}))), ((0.0, 8.0), "not_enough".into()), "the whole of it: what it really was is not known here");
+    let open = w.ok("root", "budgets.unwritten", json!({}))["unwritten"][0].clone();
+    assert_eq!((&open["why"], &open["stops"]), (&json!("never_settled"), &json!(false)));
 }

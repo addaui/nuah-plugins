@@ -9,6 +9,9 @@
 //! - `budgets.reserve` keeps the money aside in the same transaction that counts it, so two calls never take the same last piece, and
 //!   `budgets.settle` writes the use down in the same transaction that gives the money back, so it is never counted twice or not at all.
 //!
+//! What was kept aside and never settled was most likely spent: the work begins right after. So it goes on counting in its own day and
+//! month, as an estimate, until it is settled after all or an administrator says that nothing was spent.
+//!
 //! A limit that cannot be counted is an error, never a yes. So is work nobody knows the price of, and work after a use that could not be
 //! written down.
 
@@ -23,6 +26,7 @@ const PRICES: &str = "budgets.prices";
 const MANAGE: &str = "budgets.manage";
 /// Where people are told, in percent.
 const STEPS: [i64; 2] = [100, 80];
+const DAY: i64 = 86_400_000;
 /// The end of what waits for somebody: no time ends it. The last millisecond of the year 9999.
 const NEVER: i64 = 253_402_300_799_999;
 
@@ -45,8 +49,23 @@ fn about(b: &Value, what: &str, item: &str) -> bool {
     b["what"].as_str().is_none_or(|w| w == what || what.is_empty()) && (!b["item"].is_object() || part(&b["item"]) == item)
 }
 
+/// The work may still be going on. What could not be written down is over, and waits only for somebody to write it.
+fn going_on(tx: &Tx, h: &Value) -> bool {
+    h["unwritten"].is_null() && h["until"].as_i64().is_some_and(|t| t > tx.now())
+}
+/// Whether what was kept aside counts in a period that began on day `from`.
+fn counts(tx: &Tx, h: &Value, from: i64) -> bool {
+    going_on(tx, h) || h["at"].as_i64().is_none_or(|at| day::of(at) >= from)
+}
+
+struct Counted {
+    spent: i64,
+    held: i64,
+    /// The part of `held` nobody ever said the end of.
+    estimated: i64,
+}
 /// What was spent in this period, and what is kept aside.
-fn used(tx: &Tx, b: &Value) -> Result<(i64, i64)> {
+fn used(tx: &Tx, b: &Value) -> Result<Counted> {
     let mine = |mut q: Query| {
         for k in ["person", "source", "currency", "what"] {
             if let Some(v) = b[k].as_str() {
@@ -57,7 +76,7 @@ fn used(tx: &Tx, b: &Value) -> Result<(i64, i64)> {
     };
     let cost = |d: &Doc| d.body["cost"].as_i64().unwrap_or(0);
     let (from, _) = day::period(text(b, "period"), day::of(tx.now()));
-    let (item, mut spent, mut held) = (part(&b["item"]), mine(Query::new().gte("day", from)), mine(Query::new().gt("until", tx.now())));
+    let (item, mut spent, mut held) = (part(&b["item"]), mine(Query::new().gte("day", from)), mine(Query::new()));
     if narrow(b) {
         // without an item: the row that is the sum of all items
         spent = spent.eq("item", item.as_str());
@@ -66,8 +85,14 @@ fn used(tx: &Tx, b: &Value) -> Result<(i64, i64)> {
         held = held.eq("part", item.as_str());
     }
     let spent = all(tx, if narrow(b) { PARTS } else { DAYS }, &spent)?.iter().fold(0i64, |n, d| n.saturating_add(cost(d)));
-    let held = all(tx, HOLDS, &held)?.iter().filter(|d| d.body["day"].as_i64().is_none_or(|n| n >= from)).fold(0i64, |n, d| n.saturating_add(cost(d)));
-    Ok((spent, held))
+    let (mut kept, mut estimated) = (0i64, 0i64);
+    for d in all(tx, HOLDS, &held)?.iter().filter(|d| counts(tx, &d.body, from)) {
+        kept = kept.saturating_add(cost(d));
+        if !going_on(tx, &d.body) {
+            estimated = estimated.saturating_add(cost(d));
+        }
+    }
+    Ok(Counted { spent, held: kept, estimated })
 }
 
 fn lifted(tx: &Tx, b: &Value) -> bool {
@@ -135,7 +160,7 @@ fn refused(tx: &Tx, ask: &Ask) -> Result<Option<Value>> {
             return Ok(no("unwritten", "Something that was spent could not be written down, so a limit cannot be counted. An administrator looks at it under the limits".into()));
         }
         let (amount, own) = (b["amount"].as_i64().unwrap_or(0), b["person"].is_string());
-        let (spent, held) = used(tx, b)?;
+        let Counted { spent, held, .. } = used(tx, b)?;
         let gone = spent.saturating_add(held);
         let whole = format!("{} limit of {:.2} {} a {}{}", if own { "Your" } else { "The shared" }, money(amount), text(b, "currency"), text(b, "period"), if narrow(b) { " for this" } else { "" });
         if gone >= amount {
@@ -174,6 +199,10 @@ fn write_down(tx: &mut Tx, h: &Value, u: &Value) -> Result<Value> {
         r["cost"] = json!({"amount": money(h["cost"].as_i64().unwrap_or(0)), "currency": h["currency"]});
         r["estimated"] = json!(true);
     }
+    if !going_on(tx, h) {
+        // it belongs to the day it was spent on, not to the one somebody came back to say so
+        r["at"] = h["at"].clone();
+    }
     Ok(tx.import("usage", "usage.record", r)?["id"].clone())
 }
 
@@ -203,14 +232,15 @@ fn price_view(d: &Doc) -> Value {
 /// is the item it is for named to others: it may be one they cannot see.
 fn view(tx: &Tx, d: &Doc, manages: bool) -> Result<Value> {
     let b = &d.body;
-    let (spent, held) = used(tx, b)?;
+    let Counted { spent, held, estimated } = used(tx, b)?;
     let (amount, off) = (b["amount"].as_i64().unwrap_or(0), lifted(tx, b));
     let (from, until) = day::period(text(b, "period"), day::of(tx.now()));
     let mut v = json!({"id": d.id, "person": b["person"], "source": b["source"], "period": b["period"], "amount": money(amount), "currency": b["currency"], "stop": b["stop"], "lifted": off,
-        "stopped": b["stop"] == true && !off && spent.saturating_add(held) >= amount, "from": from * 86_400_000, "until": until * 86_400_000});
+        "stopped": b["stop"] == true && !off && spent.saturating_add(held) >= amount, "from": from * DAY, "until": until * DAY});
     if manages || b["person"].is_string() {
         v["spent"] = json!(money(spent));
         v["held"] = json!(money(held));
+        v["estimated"] = json!(money(estimated));
     }
     if b["what"].is_string() {
         v["what"] = b["what"].clone();
@@ -235,7 +265,7 @@ impl Plugin for Budgets {
         let name = |n: u64| json!({"type": "string", "minLength": 1, "maxLength": n});
         let maybe = json!({"type": ["string", "null"]});
         let cost = |required: Value| json!({"type": "object", "required": required, "additionalProperties": false, "properties": {"amount": {"type": "number", "minimum": 0, "maximum": MOST_MONEY}, "currency": name(12)}});
-        let one = json!({"type": "object", "required": ["id", "person", "source", "period", "amount", "currency", "stop", "stopped", "lifted", "from", "until"], "properties": {"id": {"type": "string"}, "person": maybe, "source": maybe, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "stop": {"type": "boolean"}, "stopped": {"type": "boolean"}, "lifted": {"type": "boolean"}, "from": {"type": "integer"}, "until": {"type": "integer"}, "spent": {"type": "number"}, "held": {"type": "number"}, "what": {"type": "string"}, "item": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "id": {"type": "string"}}}, "note": {"type": "string"}}});
+        let one = json!({"type": "object", "required": ["id", "person", "source", "period", "amount", "currency", "stop", "stopped", "lifted", "from", "until"], "properties": {"id": {"type": "string"}, "person": maybe, "source": maybe, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "stop": {"type": "boolean"}, "stopped": {"type": "boolean"}, "lifted": {"type": "boolean"}, "from": {"type": "integer"}, "until": {"type": "integer"}, "spent": {"type": "number"}, "held": {"type": "number", "description": "Kept aside and not written down"}, "estimated": {"type": "number", "description": "The part of `held` from work nobody said the end of. It was most likely spent"}, "what": {"type": "string"}, "item": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "id": {"type": "string"}}}, "note": {"type": "string"}}});
         let some = json!({"type": "object", "required": ["budgets"], "properties": {"budgets": {"type": "array", "items": one}}});
         let by_id = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100)}});
         let period = json!({"type": "string", "enum": ["day", "month"]});
@@ -254,7 +284,7 @@ impl Plugin for Budgets {
                 "budgets.use": {"description": "Ask whether something may be spent, and see the limits you are under", "default": ["admin", "member"]},
                 "budgets.reserve": {"description": "Keep money aside for work that starts. A plugin that spends needs only its grant to call budgets.reserve and budgets.settle. A person who holds this can take what is left for everybody, and learn how much that is", "default": []}},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
-                "hold_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 15, "title": "Minutes money is kept aside for work that never says how it ended", "x-tier": "operator", "x-apply": "live"}}},
+                "hold_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 15, "title": "Minutes work may take. What it kept aside and never settled then counts as spent in its own day and month", "x-tier": "operator", "x-apply": "live"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/budgets.json")).expect("the schema file is JSON"), "reads": {"usage.days": ["day", "person", "source", "currency", "cost"], "usage.parts": ["day", "person", "source", "currency", "what", "item", "cost"]}},
             "events": {"budgets.reached": {"description": "A limit reached 80 or 100 percent, once in a period. `to` is who set it, or the person it is for", "data": {"type": "object", "additionalProperties": false, "required": ["id", "to", "percent", "period", "amount", "currency", "source"], "properties": {"id": {"type": "string"}, "to": {"type": "string"}, "percent": {"type": "integer"}, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "source": maybe}}}},
             "listeners": [{"id": "budgets.watch", "on": ["usage.recorded"], "handler": "budgets.watch"}],
@@ -268,14 +298,15 @@ impl Plugin for Budgets {
                 "budgets.lift": {"kind": "command", "permission": MANAGE, "description": "Let everything through until the period ends", "input": by_id, "output": one},
                 "budgets.check": {"kind": "query", "permission": "budgets.use", "description": "Whether something may be spent now. It keeps nothing aside, so calls that ask at once may all be let through. Without an amount only a limit that is used up says no. An amount is weighed against your own limits; against one for everybody only by budgets.reserve",
                     "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "cost": cost(json!(["currency"]))}}, "output": answer},
-                "budgets.reserve": {"kind": "command", "signed_in": true, "description": "Keep the most this can cost aside, or say no. For a plugin that spends, calling as itself. Say the kind of use (`what`) and the `item`, or limits on those cannot count it. Leave `cost` out when it is not known: then the price an administrator gave counts, and without one a limit that stops says no. Never send zero for unknown: zero is free. Then do the work and call budgets.settle. When it is not known how the work ended and nobody settles, it counts as spent until `until`",
+                "budgets.reserve": {"kind": "command", "signed_in": true, "description": "Keep the most this can cost aside, or say no. For a plugin that spends, calling as itself. Say the kind of use (`what`) and the `item`, or limits on those cannot count it. Leave `cost` out when it is not known: then the price an administrator gave counts, and without one a limit that stops says no. Never send zero for unknown: zero is free. Then do the work and call budgets.settle. When nobody settles, it counts as spent, in the day and month it was kept aside in",
                     "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "cost": cost(json!(["amount", "currency"]))}}, "output": answer},
                 "budgets.settle": {"kind": "command", "signed_in": true, "description": "End what you kept aside. With `use` the work was done, and it is written down in Usage in the same step: without a `cost` there, what was kept aside counts, as an estimate. Without `use` nothing was spent, or it is written down already. When it cannot be written down, `written` is false, and limits that stop let nothing more through until it is",
                     "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "use": {"type": "object", "required": ["units"], "additionalProperties": false, "properties": {"units": {"type": "object", "maxProperties": 20, "additionalProperties": {"type": "number", "minimum": 0}}, "cost": cost(json!(["amount", "currency"])), "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}},
                     "output": {"type": "object", "required": ["settled"], "properties": {"settled": {"type": "boolean"}, "written": {"type": "boolean"}, "entry": {"type": "string", "description": "The entry in Usage, to correct when the service tells the cost later"}}}},
-                "budgets.unwritten": {"kind": "query", "permission": MANAGE, "description": "What was spent and could not be written down. Each of these stops the paid work its limits cover",
-                    "output": {"type": "object", "required": ["unwritten"], "properties": {"unwritten": {"type": "array", "items": {"type": "object", "required": ["id", "source", "by", "why"], "properties": {"id": {"type": "string"}, "source": {"type": "string"}, "by": {"type": "string"}, "why": {"type": "string"}}}}}}},
-                "budgets.release": {"kind": "command", "permission": MANAGE, "description": "Let paid work go on although this one use is not written down. What it cost, as far as it is known, still counts against the limits of its day and month", "input": by_id, "output": {"type": "object", "required": ["released"], "properties": {"released": {"type": "boolean"}}}},
+                "budgets.unwritten": {"kind": "query", "permission": MANAGE, "description": "Money that is gone, or most likely is, and is not in Usage. One that `stops` could not be written down, and lets no paid work through that its limits cover. The others were never said the end of, as after a crash, and only count",
+                    "output": {"type": "object", "required": ["unwritten"], "properties": {"unwritten": {"type": "array", "items": {"type": "object", "required": ["id", "at", "source", "by", "why", "stops"], "properties": {"id": {"type": "string"}, "at": {"type": "integer"}, "source": {"type": "string"}, "by": {"type": "string"}, "why": {"type": "string"}, "stops": {"type": "boolean"}, "cost": cost(json!(["amount", "currency"]))}}}}}},
+                "budgets.release": {"kind": "command", "permission": MANAGE, "description": "Let go of one of budgets.unwritten. With `nothing_spent` its money is given back: only when you know that. Without it, one that stops paid work stops it no longer, and what it cost, as far as it is known, still counts in its day and month",
+                    "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "nothing_spent": {"type": "boolean"}}}, "output": {"type": "object", "required": ["released"], "properties": {"released": {"type": "boolean"}}}},
                 "budgets.price.set": {"kind": "command", "permission": MANAGE, "description": "Say the most one use costs, where the plugin that spends does not know it: for a `source`, and in it for one kind of use or one item. The closest one counts. Zero needs `free`, so nobody says free where he means unknown",
                     "input": {"type": "object", "required": ["source", "cost"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "cost": cost(json!(["amount", "currency"])), "free": {"type": "boolean"}}}, "output": a_price},
                 "budgets.price.list": {"kind": "query", "permission": MANAGE, "description": "The prices that were given", "output": {"type": "object", "required": ["prices"], "properties": {"prices": {"type": "array", "items": a_price}}}},
@@ -349,8 +380,9 @@ impl Plugin for Budgets {
                 return Err(Error::reason(Category::Unsupported, "budgets.cannot_write", "The budgets plugin may not write to the usage log, so nothing can be counted. An administrator grants it usage.record"));
             }
             let (person, source, me) = (on_behalf(tx.who()).0, word(&i, "source")?, tx.who().subject.clone());
-            // a day longer than it counts, so that who comes late can still say what it cost
-            for old in tx.query(HOLDS, &Query::new().lte("until", tx.now() - 86_400_000).limit(100))?.items {
+            // a day longer than its month, so that who comes late can still say what it cost
+            let month = day::period("month", day::of(tx.now())).0 * DAY;
+            for old in tx.query(HOLDS, &Query::new().lt("until", month - DAY).limit(100))?.items {
                 tx.delete(HOLDS, &old.id)?;
             }
             // Whoever could not write something down tries again first. Only for the same person: an entry is always of who asks.
@@ -376,7 +408,7 @@ impl Plugin for Budgets {
                 body["part"] = json!(item);
             }
             let until = tx.now() + tx.settings()["hold_minutes"].as_i64().unwrap_or(15) * 60_000;
-            body["until"] = json!(until);
+            (body["at"], body["until"]) = (json!(tx.now()), json!(until));
             let d = tx.create(HOLDS, body)?;
             Ok(json!({"allowed": true, "id": d.id, "until": until}))
         });
@@ -406,21 +438,39 @@ impl Plugin for Budgets {
                 let c = cost_of(&i["use"])?;
                 (h.body["cost"], h.body["currency"]) = (json!(c.amount), json!(c.currency));
             }
+            if going_on(tx, &h.body) {
+                h.body["at"] = json!(tx.now());
+            }
             (h.body["use"], h.body["unwritten"], h.body["until"]) = (i["use"].clone(), json!(true), json!(NEVER));
-            (h.body["day"], h.body["why"]) = (json!(day::of(tx.now())), json!(e.reason.as_deref().unwrap_or(&e.key)));
+            h.body["why"] = json!(e.reason.as_deref().unwrap_or(&e.key));
             tx.put(HOLDS, &h.id, h.body, Expect::Any)?;
             Ok(json!({"settled": false, "written": false}))
         });
         b.op("budgets.unwritten", |tx, _| {
-            let waiting = all(tx, HOLDS, &Query::new().eq("unwritten", true))?;
-            // neither the person nor the amount: it may be private
-            Ok(json!({"unwritten": waiting.iter().map(|d| json!({"id": d.id, "source": d.body["source"], "by": d.body["by"], "why": d.body["why"]})).collect::<Vec<_>>()}))
+            let month = day::period("month", day::of(tx.now())).0;
+            let mut open = all(tx, HOLDS, &Query::new())?;
+            open.retain(|d| d.body["unwritten"] == true || (!going_on(tx, &d.body) && counts(tx, &d.body, month)));
+            open.sort_by_key(|d| d.body["at"].as_i64());
+            // not whose it was, nor what for: it may be private
+            Ok(json!({"unwritten": open.iter().map(|d| {
+                let b = &d.body;
+                let mut v = json!({"id": d.id, "at": b["at"], "source": b["source"], "by": b["by"], "why": b["why"].as_str().unwrap_or("never_settled"), "stops": b["unwritten"] == true});
+                if let Some(n) = b["cost"].as_i64() {
+                    v["cost"] = json!({"amount": money(n), "currency": b["currency"]});
+                }
+                v
+            }).collect::<Vec<_>>()}))
         });
         b.op("budgets.release", |tx, i| {
-            let Some(mut h) = tx.get(HOLDS, text(&i, "id"))?.filter(|d| d.body["unwritten"] == true) else { return Err(Error::not_found("use")) };
-            // its month is the longest it can count in
-            h.body["until"] = json!(day::period("month", h.body["day"].as_i64().unwrap_or(0)).1 * 86_400_000);
-            h.body["unwritten"] = json!(false);
+            let Some(mut h) = tx.get(HOLDS, text(&i, "id"))?.filter(|d| !going_on(tx, &d.body)) else { return Err(Error::not_found("use")) };
+            if i["nothing_spent"] == true {
+                tx.log(Level::Info, "budgets.given_back", json!({"id": h.id, "by": tx.who().subject}));
+                return Ok(json!({"released": tx.delete(HOLDS, &h.id)?}));
+            }
+            if h.body["unwritten"] != true {
+                return Err(Error::invalid("nothing_spent", "is needed: this stops nothing, so there is only its money to give back"));
+            }
+            (h.body["unwritten"], h.body["until"]) = (json!(false), json!(tx.now()));
             tx.put(HOLDS, &h.id, h.body, Expect::Any)?;
             Ok(json!({"released": true}))
         });
@@ -454,7 +504,7 @@ impl Plugin for Budgets {
             let e = &d.event.data;
             for d in limits(tx)?.into_iter().filter(|d| d.body["currency"] == e["currency"] && covers(&d.body, text(e, "person"), text(e, "source"))) {
                 let (from, _) = day::period(text(&d.body, "period"), day::of(tx.now()));
-                let (amount, spent) = (d.body["amount"].as_i64().unwrap_or(0) as i128, used(tx, &d.body)?.0 as i128);
+                let (amount, spent) = (d.body["amount"].as_i64().unwrap_or(0) as i128, used(tx, &d.body)?.spent as i128);
                 let told = d.body["told"]["percent"].as_i64().filter(|_| d.body["told"]["from"] == from).unwrap_or(0);
                 let Some(step) = STEPS.into_iter().find(|s| spent * 100 >= amount * *s as i128).filter(|s| *s > told) else { continue };
                 let mut b = d.body.clone();

@@ -76,7 +76,7 @@ pub struct Used {
     pub shared: bool,
 }
 
-/// Money kept aside. Dropped without a word, as in a crash, it counts as spent until its time is over.
+/// Money kept aside. Dropped without a word, as in a crash, it counts as spent in its day and month, until an administrator gives it back.
 #[must_use = "say how the work ended, with `spent` or `nothing_spent`"]
 #[derive(Debug)]
 pub struct Reserved {

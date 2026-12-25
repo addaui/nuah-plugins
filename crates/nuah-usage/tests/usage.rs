@@ -435,7 +435,7 @@ fn asking_at_once_may_pass_the_limit_and_keeping_aside_never_does() {
 }
 
 #[test]
-fn money_kept_aside_counts_until_it_is_settled_or_its_time_is_over() {
+fn money_kept_aside_counts_until_it_is_settled() {
     let w = whole();
     w.limit(json!({"person": "ada", "amount": 10}));
     let hold = w.ok("ada", "printer.reserves", json!({"cost": usd(8.0), "lost": true}))["hold"].clone();
@@ -444,8 +444,10 @@ fn money_kept_aside_counts_until_it_is_settled_or_its_time_is_over() {
     assert!(!w.allowed("ada", json!({"source": "printer", "cost": usd(3.0)})));
     assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], false);
     assert_eq!(w.call("ada", "budgets.settle", json!({"id": hold})).unwrap_err().category, Category::Denied, "only who kept it gives it back");
-    w.clock.advance(15 * 60_000);
-    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], true);
+    // its time is over and nobody said how it ended: it was most likely paid
+    w.clock.advance(16 * 60_000);
+    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(3.0)}))["printed"], false);
+    assert_eq!(w.ok("ada", "printer.reserves", json!({"cost": usd(2.0)}))["printed"], true);
 }
 
 #[test]
@@ -677,13 +679,15 @@ fn a_plugin_settles_only_its_own_and_may_come_late() {
     let done = json!({"id": id, "use": {"units": {"pages": 1}, "cost": usd(3.0)}});
     assert_eq!(w.call("ada", "other.do", json!({"op": "budgets.settle", "input": done})).unwrap(), json!({"settled": false}));
     assert_eq!(w.clerk("sam", "budgets.settle", done.clone()).unwrap_err().category, Category::Invalid, "not in the name of another");
-    // its time is over, and others have reserved since: what it cost still counts, once
-    w.clock.advance(20 * 60_000);
+    // its time is over, and others have reserved since: what it cost takes the place of the estimate, on the day it was spent, once
+    w.clock.advance(DAY);
     let other = keep();
+    let held = || w.ok("root", "budgets.list", json!({}))["budgets"][0]["held"].clone();
+    assert_eq!(held(), 8.0);
     let end = w.clerk("ada", "budgets.settle", done.clone()).unwrap();
     assert_eq!((&end["settled"], &end["written"], &end["entry"]), (&json!(true), &json!(true), &w.list("ada")[0]["id"]));
     assert_eq!(w.clerk("ada", "budgets.settle", done).unwrap(), json!({"settled": false}));
-    assert_eq!((w.spent(), w.list("ada").len()), (3.0, 1));
+    assert_eq!((w.spent(), held(), w.list("ada").len(), &w.list("ada")[0]["at"]), (3.0, json!(4.0), 1, &json!(NOW)));
     assert_eq!(w.clerk("ada", "budgets.settle", json!({"id": other})).unwrap(), json!({"settled": true}));
 }
 
@@ -696,4 +700,17 @@ fn the_guard_does_not_stop_a_whole_source_for_a_part_of_it() {
     w.ok("ada", "printer.forgets", json!({}));
     w.limit(json!({"source": "printer", "amount": 1}));
     assert_eq!(w.call("ada", "printer.forgets", json!({})).unwrap_err().reason.as_deref(), Some("budgets.used_up"));
+}
+
+#[test]
+fn only_a_plugin_may_say_that_a_use_was_earlier() {
+    let w = clerks(|_| {});
+    let use_at = |at: i64| json!({"source": "printer", "what": "A4", "units": {}, "at": at});
+    for n in ["ada", "root"] {
+        assert_eq!(w.call(n, "usage.record", use_at(NOW - DAY)).unwrap_err().category, Category::Invalid, "{n}");
+    }
+    assert_eq!(w.clerk("ada", "usage.record", use_at(NOW + 1)).unwrap_err().category, Category::Invalid);
+    w.clerk("ada", "usage.record", use_at(NOW - DAY)).unwrap();
+    let e = w.list("ada")[0].clone();
+    assert_eq!((&e["at"], &e["written"]), (&json!(NOW - DAY), &json!(NOW)));
 }

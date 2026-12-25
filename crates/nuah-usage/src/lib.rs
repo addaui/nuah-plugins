@@ -243,6 +243,13 @@ pub fn record(tx: &mut Tx, i: &Value) -> Result<Value> {
     let (person, by) = on_behalf(tx.who());
     let (id, mut body) = (tx.new_id(), entry(i)?);
     (body["at"], body["person"]) = (json!(tx.now()), json!(person));
+    if let Some(at) = i["at"].as_i64().filter(|at| *at != tx.now()) {
+        // a person who names another day would get round the limit of today
+        if by.is_none() || at > tx.now() {
+            return Err(Error::invalid("at", "is a time that has been, and only a plugin that writes as itself may name it"));
+        }
+        (body["at"], body["written"]) = (json!(at), json!(tx.now()));
+    }
     if let Some(by) = by {
         body["by"] = json!(by);
     }
@@ -262,9 +269,9 @@ impl Plugin for Usage {
         let filter = json!({"type": "object", "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "person": name(200)}});
         let row = json!({"type": "object", "required": ["key", "currency", "cost", "count", "failed", "units"], "properties": {"key": {"type": "string"}, "currency": {"type": ["string", "null"]}, "cost": {"type": ["number", "null"]}, "count": {"type": "integer"}, "failed": {"type": "integer"}, "units": units}});
         let record = json!({"type": "object", "required": ["id", "at", "person", "source", "what", "units", "ok", "shared"], "properties": {"id": {"type": "string"}, "at": {"type": "integer"}, "person": {"type": "string"}, "by": {"type": "string"}, "source": {"type": "string"}, "what": {"type": "string"}, "units": units, "cost": {"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "estimated": {"type": "boolean"}, "corrects": {"type": "string"}, "written": {"type": "integer"}}});
-        let one = json!({"source": name(80), "what": name(120), "units": units, "cost": cost, "estimated": {"type": "boolean"}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}});
+        let one = json!({"source": name(80), "what": name(120), "units": units, "cost": cost, "estimated": {"type": "boolean"}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "at": {"type": "integer", "minimum": 0}});
         let mut old = one.clone();
-        (old["key"], old["at"], old["person"]) = (name(200), json!({"type": "integer", "minimum": 0}), name(200));
+        (old["key"], old["person"]) = (name(200), name(200));
         serde_json::from_value(json!({
             "id": "@nuah/usage", "version": "0.1.0", "name": "Usage", "namespaces": ["usage"],
             "description": "What was used, by whom, and what it cost: for anything that is counted. What was asked or answered is never kept",
@@ -279,7 +286,7 @@ impl Plugin for Usage {
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/usage.json")).expect("the schema file is JSON")},
             "operations": {
                 "usage.record": {"kind": "command", "signed_in": true,
-                    "description": "Write down one use. `source` is who counts (use the plugin's namespace), `what` the kind of thing, never words of a person. Whose it is comes from the call. With `shared` the source is paid for together, and who looks after that sees it too. Without `cost` the price is not known, which is not the same as free: never send zero for it. `estimated` says that the cost was worked out and not told by the service",
+                    "description": "Write down one use. `source` is who counts (use the plugin's namespace), `what` the kind of thing, never words of a person. Whose it is comes from the call. With `shared` the source is paid for together, and who looks after that sees it too. Without `cost` the price is not known, which is not the same as free: never send zero for it. `estimated` says that the cost was worked out and not told by the service. A plugin that writes as itself and only learns later how work ended names its time in `at`",
                     "input": {"type": "object", "required": ["source", "what", "units"], "additionalProperties": false, "properties": one},
                     "output": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}},
                 "usage.correct": {"kind": "command", "signed_in": true,
