@@ -10,6 +10,7 @@ use nuah_richtext as richtext;
 use serde_json::{json, Value};
 
 pub const COMMENTS: &str = "comments.comments";
+const ID: &str = "@nuah/comments";
 const POINT: &str = "comments.item";
 /// How many people an answered comment names.
 const NAMED: usize = 10;
@@ -125,6 +126,14 @@ fn place_of(q: String) -> Result<(i64, String)> {
     q.split_once(':').and_then(|(at, id)| Some((at.parse().ok()?, id.to_string()))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))
 }
 
+/// Nothing for one who may not read here: a plugin that asks learns no more than that.
+fn open(got: Result<Value>) -> Result<Option<Value>> {
+    match got {
+        Err(e) if matches!(e.category, Category::NotFound | Category::Denied) => Ok(None),
+        got => got.map(Some),
+    }
+}
+
 pub struct Comments;
 
 impl Plugin for Comments {
@@ -138,14 +147,14 @@ impl Plugin for Comments {
             "body": {"type": ["string", "object"]}, "author": {"type": "string"}, "author_display": maybe("string"), "at": {"type": "integer"}, "reply_count": {"type": "integer"}, "last_reply_at": maybe("integer"),
             "participants": {"type": "array", "items": {"type": "string"}}, "can_remove": {"type": "boolean"}}});
         serde_json::from_value(json!({
-            "id": "@nuah/comments", "version": "0.1.0", "name": "Comments", "namespaces": ["comments"],
+            "id": ID, "version": "0.1.0", "name": "Comments", "namespaces": ["comments"],
             "description": "Comments and answers on anything: a task, a page, a picture. Whoever keeps the item says who may read and write them",
             "requires": {"capabilities": ["emit"], "extension_points": ["comments.item@^1"]},
             "defines": {"extension_points": {"comments.item": {"policy": "first", "version": "1.0.0",
                 "description": "What the person asking may do with the comments on an item. A plugin answers for the items it keeps, and null for any other and for one this person may not see. `can` holds `write` for who may comment and `manage` for who may remove anyone's; without either they may read. `audience` hears of every comment, and `about` is told with it",
                 "input": {"type": "object", "required": ["on"], "properties": {"on": on}},
                 "output": {"type": ["object", "null"], "required": ["audience"], "properties": {"audience": {"type": "object"}, "can": {"type": "array", "items": {"type": "string", "enum": ["write", "manage"]}}, "about": {"type": "object"}}}}}},
-            "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "comments.added", "kind": "comments.added", "title": "A comment is added", "icon": "comment",
+            "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "exports.part", "optional": true, "data": {"parts": ["comments"]}}, {"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "comments.added", "kind": "comments.added", "title": "A comment is added", "icon": "comment",
                 "fields": [{"name": "comment", "title": "Comment", "path": "text"}, {"name": "by", "title": "Written by", "path": "comment.author_display"}]}]}}],
             "permissions": {
                 "comments.read": {"description": "Read the comments on what you can see", "default": ["admin", "member"]},
@@ -265,14 +274,44 @@ impl Plugin for Comments {
                     ask[k] = i[k].clone();
                 }
             }
-            let shut = |e: &Error| matches!(e.category, Category::NotFound | Category::Denied);
-            let got = match tx.call("comments.list", ask) {
-                Err(e) if shut(&e) => return Ok(Value::Null),
-                got => got?,
-            };
+            let Some(got) = open(tx.call("comments.list", ask))? else { return Ok(Value::Null) };
             let about = item(tx, &i["on"])?.about;
             Ok(json!({"items": got["comments"].as_array().into_iter().flatten().map(|c| json!({"at": c["at"], "source": "comments", "kind": c["kind"], "id": c["id"], "actor": c["author"], "actor_display": c["author_display"],
                 "on": c["on"], "place": c["place"], "about": about, "body": c["body"], "reply_count": c["reply_count"], "participants": c["participants"]})).collect::<Vec<_>>()}))
+        });
+        // The comments and answers on an item, oldest first, to be taken out of the product: as they are kept, not what the reader may do with them.
+        b.provide("exports.part", |tx, i| {
+            if i["of"].as_str().is_some_and(|p| p != ID) {
+                return Ok(Value::Null);
+            }
+            // where the page before stopped: at which of the items, and how far into its comments
+            let (from, mut after) = match i["after"].as_str() {
+                Some(c) => c.split_once('|').and_then(|(n, c)| Some((n.parse::<usize>().ok()?, Some(c.to_string()).filter(|c| !c.is_empty())))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))?,
+                None => (0, None),
+            };
+            let limit = i["limit"].as_u64().unwrap_or(500).clamp(1, 500) as usize;
+            let (mut items, mut known) = (vec![], i["after"].is_string());
+            for (n, on) in i["on"].as_array().into_iter().flatten().enumerate().skip(from) {
+                let page = |items: Vec<Value>, c: &str| Ok(json!({"name": "comments", "items": items, "next": format!("{n}|{c}")}));
+                if items.len() == limit {
+                    return page(items, "");
+                }
+                let mut ask = json!({"on": on, "limit": limit - items.len()});
+                if let Some(c) = after.take() {
+                    ask["after"] = json!(c);
+                }
+                let Some(got) = open(tx.call("comments.list", ask))? else { continue };
+                known = true;
+                for c in got["comments"].as_array().into_iter().flatten() {
+                    let mut c = c.clone();
+                    c.as_object_mut().map(|c| c.remove("can_remove"));
+                    items.push(c);
+                }
+                if let Some(c) = got["next"].as_str() {
+                    return page(items, c);
+                }
+            }
+            Ok(if known { json!({"name": "comments", "items": items}) } else { Value::Null })
         });
         b.op("comments.counts", |tx, i| {
             item(tx, &i["on"])?;
