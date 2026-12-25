@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Pictures shared by link. This plugin knows no picture: a made-up plugin keeps them and says who may share one and what a reader sees.
+use nuah_adapters::*;
+use nuah_kernel::*;
+use nuah_sharing::Sharing;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const PICS: &str = "pics.pictures";
+
+/// Pictures with an owner; one may hang under another. Whoever is named a keeper looks after all links to it.
+struct Pics;
+fn picture(d: &Doc) -> Value {
+    json!({"id": d.id, "rev": d.rev, "about": {"title": d.body["title"]}, "data": {"words": d.body["words"]}})
+}
+impl Plugin for Pics {
+    fn manifest(&self) -> Manifest {
+        let any = json!({"type": "object"});
+        serde_json::from_value(json!({"id": "@test/pics", "version": "1", "namespaces": ["pics"], "requires": {"capabilities": ["emit"]},
+            "provides": [{"extension_point": "sharing.item", "optional": true, "data": {"types": ["pics.picture"], "ends": [{"kind": "pics.burned", "type": "pics.picture", "path": "picture"}]}}],
+            "data": {"schema": {"version": 1, "collections": {PICS: {"type": "object", "x-refs": "complete", "properties": {"title": {"type": "string"}, "words": {"type": "string"}, "owner": {"type": "string"}, "keeper": {"type": "string"}, "under": {"type": "string", "index": true}}}}}},
+            "events": {"pics.burned": {}},
+            "operations": {"pics.save": {"kind": "command", "input": any, "output": any}, "pics.remove": {"kind": "command", "input": any, "output": any}, "pics.burn": {"kind": "command", "input": any, "output": any}}}))
+        .unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.op("pics.save", |tx, i| {
+            let id = i["id"].as_str().unwrap().to_string();
+            let mut body = tx.get(PICS, &id)?.map_or(json!({"owner": tx.who().subject, "words": "", "title": ""}), |d| d.body);
+            body.as_object_mut().unwrap().extend(i["set"].as_object().unwrap().clone());
+            tx.put(PICS, &id, body, Expect::Any)?;
+            Ok(json!({}))
+        });
+        b.op("pics.remove", |tx, i| tx.delete(PICS, i["id"].as_str().unwrap()).map(|_| json!({})));
+        b.op("pics.burn", |tx, i| {
+            tx.delete(PICS, i["id"].as_str().unwrap())?;
+            tx.emit("pics.burned", Audience::subject("nobody"), json!({"picture": i["id"]}))?;
+            Ok(json!({}))
+        });
+        b.provide("sharing.item", |tx, i| {
+            if i["on"]["type"] != "pics.picture" {
+                return Ok(Value::Null);
+            }
+            let Some(d) = tx.get(PICS, i["on"]["id"].as_str().unwrap())? else { return Ok(json!({"gone": true})) };
+            let (owns, keeps) = (d.body["owner"] == i["by"], d.body["keeper"] == i["by"]);
+            Ok(match i["ask"].as_str().unwrap() {
+                "may" if owns => json!({"title": d.body["title"], "can": ["share"], "one": d.body["title"] == "Single"}),
+                "may" if keeps => json!({"title": d.body["title"], "can": ["share", "manage"]}),
+                "stands" if owns => json!({}),
+                "copy" if owns => {
+                    let mut all = vec![d.clone()];
+                    if i["options"]["children"] == true {
+                        all.extend(tx.query(PICS, &Query::new().eq("under", d.id.as_str()).limit(1000))?.items);
+                    }
+                    if d.body["title"] == "Huge" {
+                        all = vec![d.clone(); 2001];
+                    }
+                    let shows: Vec<Value> = all.iter().map(|d| json!({"type": "pics.picture", "id": d.id})).collect();
+                    json!({"parts": all.iter().map(picture).collect::<Vec<_>>(), "home": d.id, "shows": shows, "about": {"wall": "north"}})
+                }
+                "file" => json!({"name": "it.png", "type": "image/png", "data": "AAAA"}),
+                _ => Value::Null,
+            })
+        });
+    }
+}
+
+struct World {
+    core: Core,
+}
+const PASSWORD: &str = "made-up-passw0rd";
+fn profile(list: &[Arc<dyn Plugin>]) -> Profile {
+    let mut p = Profile { name: "t".into(), enabled: list.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
+    p.grants.insert("@nuah/sharing".into(), ["emit", "event:@test/pics:pics.burned"].map(String::from).into());
+    p.grants.insert("@test/pics".into(), vec!["emit".into()]);
+    p.permissions.insert("sharing.import".into(), vec!["mover".into()]);
+    p
+}
+fn start(list: Vec<Arc<dyn Plugin>>, mut p: Profile) -> Core {
+    if p.enabled.iter().any(|e| e == "@nuah/auth-password") {
+        let accounts: Vec<Value> = [("ann", "member"), ("ben", "member"), ("cy", "member"), ("root", "admin")].iter().map(|(n, r)| json!({"username": n, "password_hash": AuthPassword::hash_password(PASSWORD), "roles": [r]})).collect();
+        p.settings.insert("@nuah/auth-password".into(), json!({"accounts": accounts}));
+    }
+    if !p.enabled.iter().any(|e| e == "@test/pics") {
+        p.grants.remove("@test/pics");
+        p.grants.insert("@nuah/sharing".into(), vec!["emit".into()]);
+    }
+    Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()))
+}
+fn parts(auth: Arc<dyn Plugin>, pics: bool) -> Vec<Arc<dyn Plugin>> {
+    let mut l: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), auth, Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Sharing::default())];
+    if pics {
+        l.push(Arc::new(Pics));
+    }
+    l
+}
+impl World {
+    /// People with accounts, and pictures.
+    fn new() -> World {
+        let l = parts(Arc::new(AuthPassword), true);
+        let p = profile(&l);
+        World { core: start(l, p) }
+    }
+    fn who(&self, n: &str) -> Identity {
+        let out = self.core.call_as(&Identity::new("", "", &[]), "auth.sign_in", json!({"username": n, "password": PASSWORD}), None).unwrap().output;
+        serde_json::from_value(out["who"].clone()).unwrap()
+    }
+    fn call(&self, w: &Identity, op: &str, i: Value) -> Result<Value> {
+        self.core.call_as(w, op, i, None).map(|r| r.output)
+    }
+    fn ok(&self, w: &Identity, op: &str, i: Value) -> Value {
+        self.call(w, op, i.clone()).unwrap_or_else(|e| panic!("{op} {i}: {e}"))
+    }
+    /// A stranger's browser: no sign-in at all.
+    fn stranger(&self, op: &str, i: Value) -> Result<Value> {
+        self.core.call(CallRequest { credential: None, op: op.into(), input: i, key: None, contract: None }).map(|r| r.output)
+    }
+    fn save(&self, w: &Identity, id: &str, set: Value) {
+        self.ok(w, "pics.save", json!({"id": id, "set": set}));
+    }
+    fn share(&self, w: &Identity, id: &str, more: Value) -> Value {
+        let mut i = json!({"on": pic(id)});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        self.ok(w, "sharing.create", i)
+    }
+    fn words(&self, link: &Value) -> String {
+        self.stranger("sharing.open", json!({"id": link["id"]})).unwrap()["part"]["data"]["words"].as_str().unwrap().into()
+    }
+}
+fn pic(id: &str) -> Value {
+    json!({"type": "pics.picture", "id": id})
+}
+fn reason(r: Result<Value>) -> String {
+    let e = r.expect_err("refused");
+    e.reason.unwrap_or_else(|| format!("{:?}", e.category))
+}
+fn mover() -> Identity {
+    Identity::new("m", "m", &["mover"])
+}
+
+/// What someone can do: Ann shares a picture with a PIN, and a stranger who has it sees the picture.
+#[test]
+fn a_picture_shared_with_a_pin_is_opened_by_a_stranger_who_has_it() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let l = w.share(&ann, "p1", json!({"audience": "pin"}));
+    let pin = l["pin"].as_str().unwrap();
+    assert!(pin.len() >= 8);
+    for _ in 0..2 {
+        let got = w.stranger("sharing.open", json!({"id": l["id"], "pin": pin})).unwrap();
+        assert_eq!((&got["link"]["title"], &got["parts"][0]["about"]["title"], &got["part"]["data"]["words"]), (&json!("Sea"), &json!("Sea"), &json!("waves")));
+        assert!(!got.to_string().contains(pin) && !got.to_string().contains(ann.subject.as_str()), "neither the PIN nor who shared it: {got}");
+    }
+    let f = w.stranger("sharing.file", json!({"id": l["id"], "pin": pin, "item": pic("p1")})).unwrap();
+    assert_eq!(f["data"], "AAAA");
+}
+
+/// What must be refused: every one of these is told no, and neither the title nor how many parts there are.
+#[test]
+fn a_wrong_pin_a_revoked_link_and_someone_not_named_are_refused_and_told_nothing() {
+    let w = World::new();
+    let (ann, ben, cy) = (w.who("ann"), w.who("ben"), w.who("cy"));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let pin = w.share(&ann, "p1", json!({"audience": "pin", "pin": "12345678"}));
+    let named = w.share(&ann, "p1", json!({"audience": "people", "people": ["ben"]}));
+    let gone = w.share(&ann, "p1", json!({}));
+    w.ok(&ann, "sharing.revoke", json!({"id": gone["id"]}));
+    let refused = [
+        (w.stranger("sharing.open", json!({"id": pin["id"]})), "sharing.pin_required"),
+        (w.stranger("sharing.open", json!({"id": pin["id"], "pin": "12345679"})), "sharing.bad_pin"),
+        (w.stranger("sharing.file", json!({"id": pin["id"], "pin": "12345679", "item": pic("p1")})), "sharing.bad_pin"),
+        (w.stranger("sharing.open", json!({"id": gone["id"]})), "NotFound"),
+        (w.stranger("sharing.open", json!({"id": "never"})), "NotFound"),
+        (w.stranger("sharing.open", json!({"id": named["id"]})), "sharing.sign_in"),
+        (w.call(&cy, "sharing.open_signed", json!({"id": named["id"]})), "sharing.not_for_you"),
+        (w.call(&cy, "sharing.create", json!({"on": pic("p1")})), "NotFound"),
+        (w.call(&cy, "sharing.create", json!({"on": {"type": "songs.song", "id": "p1"}})), "NotFound"),
+    ];
+    for (got, want) in refused {
+        let said = serde_json::to_string(got.as_ref().unwrap_err()).unwrap();
+        assert!(!said.contains("Sea") && !said.contains("waves"), "{said}");
+        assert_eq!(reason(got), want);
+    }
+    assert_eq!(w.ok(&ben, "sharing.open_signed", json!({"id": named["id"]}))["part"]["data"]["words"], "waves");
+    assert_eq!(w.ok(&ann, "sharing.open_signed", json!({"id": named["id"]}))["part"]["data"]["words"], "waves", "whoever shared it always may");
+}
+
+/// Its sharer loses the picture: the live link stops, and so does the pinned one, until they have it again. Neither is deleted.
+#[test]
+fn a_link_stands_on_the_right_of_whoever_shared_it() {
+    let w = World::new();
+    let (ann, ben) = (w.who("ann"), w.who("ben"));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let links = [w.share(&ann, "p1", json!({"mode": "live"})), w.share(&ann, "p1", json!({"mode": "pinned"}))];
+    let opens = || links.iter().map(|l| w.stranger("sharing.open", json!({"id": l["id"]})).is_ok()).collect::<Vec<_>>();
+    let file = |l: &Value| w.stranger("sharing.file", json!({"id": l["id"], "item": pic("p1")}));
+    assert_eq!(opens(), [true, true]);
+    w.save(&ann, "p1", json!({"owner": ben.subject}));
+    assert_eq!(opens(), [false, false]);
+    for l in &links {
+        assert_eq!((reason(w.stranger("sharing.open", json!({"id": l["id"]}))), reason(file(l))), ("NotFound".into(), "NotFound".into()));
+        for (op, i) in [("sharing.publish", json!({"id": l["id"]})), ("sharing.update", json!({"id": l["id"], "audience": "accounts"}))] {
+            assert_eq!(reason(w.call(&ann, op, i)), "NotFound", "{op}");
+        }
+    }
+    w.save(&ben, "p1", json!({"owner": ann.subject}));
+    assert_eq!(opens(), [true, true], "nothing was lost");
+    w.save(&ann, "p1", json!({"owner": ben.subject}));
+    assert_eq!(w.ok(&ann, "sharing.list", json!({"on": pic("p1")}))["links"].as_array().unwrap().len(), 2, "whoever made them still knows of them");
+    assert!(w.ok(&ann, "sharing.list", json!({"id": links[0]["id"]}))["links"][0]["manage"] == false);
+    for l in &links {
+        w.ok(&ann, "sharing.revoke", json!({"id": l["id"]}));
+    }
+}
+
+/// A picture that is deleted is not a right that was lost: what was published of it stays, and what shows it as it is now has nothing to show.
+#[test]
+fn a_release_outlives_its_item_and_a_live_link_does_not() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let (live, pinned) = (w.share(&ann, "p1", json!({"mode": "live"})), w.share(&ann, "p1", json!({})));
+    w.ok(&ann, "pics.remove", json!({"id": "p1"}));
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": live["id"]}))), "NotFound");
+    assert_eq!(w.words(&pinned), "waves");
+    w.ok(&ann, "sharing.update", json!({"id": pinned["id"], "audience": "pin", "pin": "12345678"}));
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": pinned["id"]}))), "sharing.pin_required", "it can still be closed");
+    assert_eq!(reason(w.call(&ann, "sharing.publish", json!({"id": pinned["id"]}))), "NotFound", "there is nothing new to publish");
+}
+
+#[test]
+fn a_pinned_link_shows_its_release_until_the_next_and_a_live_one_what_is_there_now() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "one"}));
+    let (pinned, live) = (w.share(&ann, "p1", json!({})), w.share(&ann, "p1", json!({"mode": "live"})));
+    assert_eq!((&pinned["mode"], &pinned["release"]), (&json!("pinned"), &json!(1)));
+    w.save(&ann, "p1", json!({"words": "two"}));
+    assert_eq!((w.words(&pinned), w.words(&live)), ("one".into(), "two".into()));
+    let st = w.ok(&ann, "sharing.status", json!({"id": pinned["id"]}));
+    assert_eq!((&st["current"], &st["changed"], &st["latest"]), (&json!(false), &json!(1), &json!(1)));
+    w.ok(&ann, "sharing.publish", json!({"id": pinned["id"]}));
+    assert_eq!(w.words(&pinned), "two");
+    w.ok(&ann, "sharing.publish", json!({"id": pinned["id"], "release": 1}));
+    assert_eq!(w.words(&pinned), "one");
+    let all = w.ok(&ann, "sharing.releases", json!({"id": pinned["id"]}))["releases"].clone();
+    assert_eq!((all.as_array().unwrap().len(), &all[1]["current"], &all[0]["current"]), (2, &json!(true), &json!(false)));
+    assert_eq!(reason(w.call(&ann, "sharing.publish", json!({"id": pinned["id"], "release": 9}))), "NotFound");
+    // only the last twenty are kept, and the one that is shown
+    for _ in 0..25 {
+        w.ok(&ann, "sharing.publish", json!({"id": pinned["id"]}));
+    }
+    assert_eq!(w.ok(&ann, "sharing.releases", json!({"id": pinned["id"]}))["releases"].as_array().unwrap().len(), 20);
+}
+
+#[test]
+fn a_link_shows_the_parts_it_was_made_for_and_no_other() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    w.save(&ann, "p2", json!({"title": "Boat", "words": "oars", "under": "p1"}));
+    let (alone, whole) = (w.share(&ann, "p1", json!({})), w.share(&ann, "p1", json!({"options": {"children": true}})));
+    let open = |l: &Value, part: Value| w.stranger("sharing.open", json!({"id": l["id"], "part": part}));
+    assert_eq!(open(&whole, json!("p2")).unwrap()["part"]["data"]["words"], "oars");
+    assert_eq!(reason(open(&alone, json!("p2"))), "NotFound");
+    assert_eq!(reason(w.stranger("sharing.file", json!({"id": alone["id"], "item": pic("p2")}))), "NotFound");
+    assert!(w.stranger("sharing.file", json!({"id": whole["id"], "item": pic("p2")})).is_ok());
+    w.save(&ann, "p3", json!({"title": "Huge"}));
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p3")}))), "sharing.too_big");
+    assert!(w.ok(&ann, "sharing.list", json!({"on": pic("p3")}))["links"].as_array().unwrap().is_empty(), "nothing half made");
+}
+
+/// The keeper of an item may let someone look after every link to it; anyone else knows of none but their own.
+#[test]
+fn links_are_managed_by_who_made_them_and_by_whom_the_keeper_names() {
+    let w = World::new();
+    let (ann, ben, cy) = (w.who("ann"), w.who("ben"), w.who("cy"));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves", "keeper": ben.subject}));
+    let l = w.share(&ann, "p1", json!({"audience": "pin"}));
+    let known = |p: &Identity| w.ok(p, "sharing.list", json!({"on": pic("p1")}))["links"].as_array().unwrap().len();
+    assert_eq!((known(&ann), known(&ben), known(&cy)), (1, 1, 0));
+    for (op, i) in [("sharing.update", json!({"id": l["id"], "audience": "anyone"})), ("sharing.publish", json!({"id": l["id"]})), ("sharing.releases", json!({"id": l["id"]})), ("sharing.status", json!({"id": l["id"]})), ("sharing.revoke", json!({"id": l["id"]}))] {
+        assert_eq!(reason(w.call(&cy, op, i)), "NotFound", "{op}");
+    }
+    assert!(w.ok(&ben, "sharing.open_signed", json!({"id": l["id"]}))["part"].is_object(), "who looks after it needs no PIN");
+    w.ok(&ben, "sharing.revoke", json!({"id": l["id"]}));
+    assert_eq!(known(&ann), 0);
+}
+
+#[test]
+fn a_pin_is_told_when_it_is_set_and_kept_only_as_a_hash() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea"}));
+    let l = w.share(&ann, "p1", json!({"audience": "pin", "pin": "open-sesame"}));
+    assert_eq!(l["pin"], "open-sesame");
+    assert!(!w.ok(&ann, "sharing.list", json!({"on": pic("p1")})).to_string().contains("open-sesame"));
+    let open = |pin: &str| w.stranger("sharing.open", json!({"id": l["id"], "pin": pin})).is_ok();
+    assert!(w.ok(&ann, "sharing.update", json!({"id": l["id"], "mode": "live"}))["pin"].is_null() && open("open-sesame"), "another change leaves it");
+    let new = w.ok(&ann, "sharing.update", json!({"id": l["id"], "audience": "pin", "pin": "another-one"}));
+    assert_eq!((new["pin"].as_str(), open("open-sesame"), open("another-one")), (Some("another-one"), false, true));
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1"), "audience": "pin", "pin": "short"}))), "Invalid");
+}
+
+#[test]
+fn a_readable_name_is_one_links_own() {
+    let w = World::new();
+    let ann = w.who("ann");
+    for p in ["p1", "Single"] {
+        w.save(&ann, p, json!({"title": p, "words": "waves"}));
+    }
+    w.share(&ann, "p1", json!({"name": "by-the-sea"}));
+    assert!(w.stranger("sharing.open", json!({"name": "by-the-sea"})).is_ok());
+    let again = |n: &str| reason(w.call(&ann, "sharing.create", json!({"on": pic("p1"), "name": n})));
+    assert_eq!(again("by-the-sea"), "sharing.name_taken");
+    for bad in ["ab", "Sea", "www", "-x-", "a_b"] {
+        assert_eq!(again(bad), "sharing.bad_name", "{bad}");
+    }
+    w.share(&ann, "Single", json!({}));
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("Single")}))), "sharing.exists");
+}
+
+#[test]
+fn an_item_that_ends_takes_its_links_along() {
+    let w = World::new();
+    let ann = w.who("ann");
+    for p in ["p1", "p2"] {
+        w.save(&ann, p, json!({"title": "Sea", "words": "waves"}));
+    }
+    let (burned, kept) = (w.share(&ann, "p1", json!({})), w.share(&ann, "p2", json!({})));
+    w.ok(&ann, "pics.burn", json!({"id": "p1"}));
+    while w.core.drain_listeners().unwrap() > 0 {}
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": burned["id"]}))), "NotFound");
+    assert_eq!(w.words(&kept), "waves");
+}
+
+/// With no sign-in, whoever reaches the address is the owner: nothing is shared until an administrator says that is fine.
+#[test]
+fn with_no_sign_in_an_administrator_allows_sharing_first() {
+    let l = parts(Arc::new(AuthLocal), true);
+    let p = profile(&l);
+    let w = World { core: start(l, p) };
+    let (ann, root) = (Identity::new("ann", "ann", &["member"]), Identity::new("root", "root", &["admin"]));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1")}))), "sharing.no_sign_in");
+    assert_eq!(w.call(&ann, "sharing.acknowledge", json!({})).unwrap_err().category, Category::Denied);
+    w.ok(&root, "sharing.acknowledge", json!({}));
+    let l = w.share(&ann, "p1", json!({}));
+    assert_eq!(w.words(&l), "waves");
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1"), "audience": "accounts"}))), "sharing.no_accounts");
+    w.ok(&root, "sharing.unacknowledge", json!({}));
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": l["id"]}))), "NotFound");
+    assert_eq!(reason(w.stranger("sharing.file", json!({"id": l["id"], "item": pic("p1")}))), "NotFound");
+}
+
+/// Nobody here keeps anything: it starts, says so, and shares nothing.
+#[test]
+fn alone_it_runs_and_shares_nothing() {
+    let l = parts(Arc::new(AuthPassword), false);
+    let p = profile(&l);
+    let w = World { core: start(l, p) };
+    let ann = w.who("ann");
+    let o = w.ok(&ann, "sharing.options", json!({}));
+    assert_eq!((&o["types"], &o["accounts"], &o["public_ok"]), (&json!([]), &json!(true), &json!(true)));
+    assert_eq!(reason(w.call(&ann, "sharing.create", json!({"on": pic("p1")}))), "NotFound");
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": "x"}))), "NotFound");
+    // a link whose keeper is not running cannot say whether it still stands
+    w.ok(&mover(), "sharing.import", moved(true));
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": "L1", "pin": "12345678"}))), "NotFound");
+}
+
+fn moved(done: bool) -> Value {
+    json!({"links": [{"id": "L1", "on": pic("p1"), "title": "Sea", "audience": "pin", "pin": "12345678", "people": [], "mode": "pinned", "release": 3, "options": {}, "created_by": "ann", "created_at": 5, "done": done}],
+        "releases": [{"link": "L1", "number": 3, "at": 6, "by": "ann", "home": "p1", "shows": [], "about": {}, "parts": [{"id": "p1", "rev": 4, "about": {"title": "Sea"}, "data": {"words": "old"}}]}]})
+}
+
+/// Links kept elsewhere come in as they are: same id, same PIN, same release. Until the last piece is there nothing of one is shown.
+#[test]
+fn links_from_elsewhere_keep_their_id_pin_and_release_and_come_in_once() {
+    let w = World::new();
+    let ann = w.who("ann");
+    assert_eq!(w.call(&ann, "sharing.import", moved(true)).unwrap_err().category, Category::Denied);
+    let open = |pin: &str| w.stranger("sharing.open", json!({"id": "L1", "pin": pin}));
+    w.ok(&mover(), "sharing.import", moved(false));
+    assert_eq!(reason(open("12345678")), "NotFound", "not all of it is here");
+    assert_eq!(w.ok(&mover(), "sharing.import", moved(true))["imported"], 1);
+    assert_eq!(open("12345678").unwrap()["part"]["data"]["words"], "old");
+    assert_eq!(reason(open("12345679")), "sharing.bad_pin");
+    let mut again = moved(true);
+    again["links"][0]["audience"] = json!("anyone");
+    again["releases"][0]["parts"][0]["data"]["words"] = json!("other");
+    assert_eq!(w.ok(&mover(), "sharing.import", again)["imported"], 0);
+    assert_eq!(reason(open("")), "sharing.pin_required");
+    assert_eq!(open("12345678").unwrap()["part"]["data"]["words"], "old");
+}

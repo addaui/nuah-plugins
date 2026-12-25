@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "collections": {
+    "sharing.links": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Names the item it shows; it holds none",
+      "properties": {
+        "on": {"type": "string", "index": true, "description": "The item, as kind:id"},
+        "title": {"type": ["string", "null"], "description": "What the item was called when it was shared"},
+        "name": {"type": ["string", "null"], "index": true, "description": "A readable address, one link's own"},
+        "audience": {"type": "string", "enum": ["anyone", "pin", "accounts", "people"]},
+        "pin": {"type": ["string", "null"], "x-secret": true, "description": "A salted hash; the PIN itself is not kept"},
+        "people": {"type": "array", "items": {"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string"}, "display": {"type": ["string", "null"]}}}},
+        "mode": {"type": "string", "enum": ["pinned", "live"]},
+        "release": {"type": "integer", "minimum": 0},
+        "options": {"type": "object", "description": "What to show of the item, in the words of whoever keeps it"},
+        "created_by": {"type": "string"},
+        "created_at": {"type": "integer"},
+        "arriving": {"type": "boolean", "description": "Still being brought in from elsewhere: nothing of it is shown yet"}
+      },
+      "required": ["on", "audience", "people", "mode", "release", "options", "created_by", "created_at"]
+    },
+    "sharing.releases": {
+      "type": "object",
+      "x-refs": "complete",
+      "properties": {
+        "link": {"type": "string", "index": true, "x-ref": {"to": "sharing.links", "as": "part_of"}},
+        "number": {"type": "integer", "minimum": 1},
+        "at": {"type": "integer"},
+        "by": {"type": "string"},
+        "count": {"type": "integer", "minimum": 0},
+        "home": {"type": ["string", "null"], "description": "The part that opens when none is asked for"},
+        "shows": {"type": "array", "items": {"type": "object"}, "description": "The items whose files a reader may fetch"},
+        "about": {"type": "object", "description": "What the keeper wants told with its events"}
+      },
+      "required": ["link", "number", "at", "by", "count", "shows", "about"]
+    },
+    "sharing.snapshots": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One part of an item as it was released. What it names is a copy's memory and holds nothing",
+      "properties": {
+        "release": {"type": "string", "index": true, "x-ref": {"to": "sharing.releases", "as": "part_of"}},
+        "place": {"type": "integer"},
+        "part": {"type": "object"}
+      },
+      "required": ["release", "place", "part"]
+    },
+    "sharing.config": {
+      "type": "object",
+      "x-refs": "complete",
+      "properties": {"by": {"type": "string"}, "at": {"type": "integer"}},
+      "required": ["by", "at"]
+    }
+  }
+}
