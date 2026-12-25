@@ -208,6 +208,7 @@ fn a_link_stands_on_the_right_of_whoever_shared_it() {
     assert_eq!(opens(), [true, true], "nothing was lost");
     w.save(&ann, "p1", json!({"owner": ben.subject}));
     assert_eq!(w.ok(&ann, "sharing.list", json!({"on": pic("p1")}))["links"].as_array().unwrap().len(), 2, "whoever made them still knows of them");
+    assert!(w.ok(&ann, "sharing.list", json!({"id": links[0]["id"]}))["links"][0]["manage"] == false);
     for l in &links {
         w.ok(&ann, "sharing.revoke", json!({"id": l["id"]}));
     }

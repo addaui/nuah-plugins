@@ -459,6 +459,7 @@ impl Plugin for Sharing {
         let person = json!({"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string"}, "display": maybe("string")}});
         let link = json!({"type": "object", "required": ["id", "on", "title", "audience", "people", "mode", "release", "options", "created_by", "created_at", "pin"], "properties": {"id": id, "on": item, "title": maybe("string"), "name": maybe("string"), "audience": audience,
             "people": {"type": "array", "items": person}, "mode": mode, "release": {"type": "integer"}, "options": options, "created_by": {"type": "string"}, "created_at": {"type": "integer"},
+            "manage": {"type": "boolean", "description": "In a list: whether you may change it"},
             "pin": {"type": ["string", "null"], "description": "Only in the answer to the call that set it; it cannot be read again"}}});
         let part = json!({"type": "object", "required": ["id", "about"], "properties": {"id": id, "rev": {"type": "integer"}, "about": {"type": "object"}, "data": {"type": "object"}}});
         let mut part_or_none = part.clone();
@@ -572,12 +573,11 @@ impl Plugin for Sharing {
             };
             let mut out = vec![];
             for d in found {
-                let known = is_mine(tx, &d) || {
-                    let m = may(tx, &item_of(&d), &d.body["options"])?;
-                    m.manage || m.see
-                };
-                if known {
-                    out.push(view(&d));
+                let manage = manages(tx, &d)?;
+                if manage || is_mine(tx, &d) || may(tx, &item_of(&d), &d.body["options"])?.see {
+                    let mut v = view(&d);
+                    v["manage"] = json!(manage);
+                    out.push(v);
                 }
             }
             Ok(json!({"links": out}))
