@@ -5,7 +5,10 @@ use nuah_adapters::*;
 use nuah_kernel::*;
 use nuah_schedule::{next_after, zone::{days_of, Zone}, Schedule};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 const DAY: i64 = 86_400_000;
@@ -40,6 +43,70 @@ impl Plugin for Bell {
     }
 }
 
+/// Work that goes on after the call that started it, under an approval of its own that asks for a week, as long runs do.
+#[derive(Clone, Default)]
+struct Work {
+    core: Arc<Mutex<Option<Core>>>,
+    /// While it is held, work that was started waits.
+    held: Arc<AtomicBool>,
+    started: Arc<AtomicUsize>,
+    ended: Arc<Mutex<Vec<String>>>,
+}
+struct Idle;
+impl Service for Idle {
+    fn stop(self: Box<Self>) {}
+}
+impl Plugin for Work {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/work", "version": "1", "namespaces": ["work"],
+            "requires": {"capabilities": ["serve", "delegate"], "extension_points": ["actions.action@^1"]},
+            "permissions": {"work.use": {"default": ["member"]}},
+            "provides": [{"extension_point": "actions.action", "operations": ["work.start", "work.do", "work.end"], "data": {"actions": [
+                {"id": "work.start", "operation": "work.start", "title": "Work", "later": ["work.do", "work.end"]},
+                {"id": "work.unsaid", "operation": "work.start", "title": "Work, and nobody is told that it goes on"},
+                {"id": "work.greedy", "operation": "work.start", "title": "Work that wants more", "fixed": {"more": true}, "later": ["work.do", "work.end"]}]}}],
+            "operations": {"work.start": {"kind": "outbound", "permission": "work.use", "input": {"type": "object"}}, "work.approve": {"kind": "command", "permission": "work.use", "input": {"type": "object"}},
+                "work.do": {"kind": "command", "permission": "work.use", "description": "Do the work", "input": {"type": "object"}}, "work.end": {"kind": "command", "permission": "work.use"}, "work.secret": {"kind": "command", "permission": "work.use"}}}))
+        .unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("actions.action", |_, _| Ok(json!({})));
+        b.op("work.approve", |tx, i| {
+            let mut operations: Vec<String> = vec!["work.do".into(), "work.end".into()];
+            if i["more"] == true {
+                operations.push("work.secret".into());
+            }
+            let until = tx.now() + 7 * 86_400_000;
+            Ok(json!({"yes": tx.delegate(NewDelegation { purpose: "Work".into(), operations, until })?}))
+        });
+        let me = self.clone();
+        b.outbound("work.start", move |cx, i| {
+            let yes = cx.call("work.approve", i.clone())?["yes"].as_str().unwrap().to_string();
+            let (me, core) = (me.clone(), me.core.lock().unwrap().clone().unwrap());
+            me.started.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                while me.held.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let said = match core.call_delegated(&yes, "work.do", i) {
+                    Ok(who) => who.as_str().unwrap().to_string(),
+                    Err(e) => e.key,
+                };
+                let _ = core.call_delegated(&yes, "work.end", json!({}));
+                me.ended.lock().unwrap().push(said);
+            });
+            Ok(json!({}))
+        });
+        b.op("work.do", |tx, _| Ok(json!(tx.who().subject)));
+        b.op("work.end", |_, _| Ok(json!({})));
+        b.op("work.secret", |_, _| Ok(json!({})));
+    }
+    fn serve(&self, ctx: ServiceContext) -> Result<Option<Box<dyn Service>>> {
+        *self.core.lock().unwrap() = Some(ctx.core);
+        Ok(Some(Box::new(Idle)))
+    }
+}
+
 /// Sign-in that knows everybody, but for those who left.
 #[derive(Clone, Default)]
 struct Door(Arc<Mutex<Vec<String>>>);
@@ -67,21 +134,31 @@ impl Plugin for DoorPlugin {
 struct Rig {
     core: Core,
     bell: Bell,
+    work: Work,
     door: Door,
     clock: Arc<FixedClock>,
     _on: Services,
 }
 fn start() -> Rig {
-    let (bell, door, clock) = (Bell::default(), Door::default(), FixedClock::at(noon()));
-    let cat = Catalog(vec![Arc::new(AdapterMemory), Arc::new(DoorPlugin(door.clone())), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Actions), Arc::new(Schedule), Arc::new(bell.clone())]);
+    start_on(Bell::default(), FixedClock::at(noon()), None, 180)
+}
+/// Two that are given the same file, bell and clock are two copies of one instance.
+fn start_on(bell: Bell, clock: Arc<FixedClock>, file: Option<&std::path::Path>, yes_days: i64) -> Rig {
+    let (door, work) = (Door::default(), Work::default());
+    let db: Arc<dyn Plugin> = if file.is_some() { Arc::new(AdapterSqlite) } else { Arc::new(AdapterMemory) };
+    let cat = Catalog(vec![db, Arc::new(work.clone()), Arc::new(DoorPlugin(door.clone())), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Actions), Arc::new(Schedule), Arc::new(bell.clone())]);
     let mut p = Profile { name: "test".into(), enabled: cat.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
     p.enabled.sort();
-    p.grants.insert("@nuah/actions".into(), ["ring", "slow"].map(|o| format!("call:@test/bell:bell.{o}")).to_vec());
+    p.grants.insert("@nuah/actions".into(), ["bell:bell.ring", "bell:bell.slow", "work:work.start", "work:work.do", "work:work.end"].map(|o| format!("call:@test/{o}")).to_vec());
+    p.grants.insert("@test/work".into(), vec!["serve".into(), "delegate".into()]);
+    if let Some(f) = file {
+        p.settings.insert("@nuah/db-sqlite".into(), json!({"path": f}));
+    }
     p.grants.insert("@nuah/schedule".into(), Schedule.manifest().requires.capabilities);
-    p.settings.insert("@nuah/schedule".into(), json!({"look_seconds": 1}));
+    p.settings.insert("@nuah/schedule".into(), json!({"look_seconds": 1, "yes_days": yes_days}));
     let core = Core::start(&Distribution { name: "test".into(), catalog: cat, profile: p }).unwrap_or_else(|e| panic!("{e:#?}"));
     let on = core.start_services().unwrap();
-    Rig { core, bell, door, clock, _on: on }
+    Rig { core, bell, work, door, clock, _on: on }
 }
 fn who(n: &str) -> Identity {
     Identity::new(n, n, &["member"])
@@ -111,6 +188,15 @@ impl Rig {
     }
     fn only(&self, n: &str) -> Value {
         self.call(n, "schedule.list", json!({})).unwrap()["jobs"][0].clone()
+    }
+}
+impl Rig {
+    /// How the work that was started in the background ended.
+    fn ended(&self) -> Vec<String> {
+        self.work.ended.lock().unwrap().clone()
+    }
+    fn history(&self, n: &str) -> Vec<Value> {
+        self.call(n, "actions.history", json!({})).unwrap()["done"].as_array().unwrap().clone()
     }
 }
 fn reason(r: Result<Value>) -> String {
@@ -226,7 +312,7 @@ fn what_cannot_be_is_refused_when_it_is_saved() {
         i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         reason(r.call("ada", "schedule.save", i))
     };
-    for when in [json!({"kind": "day", "at": "25:00"}), json!({"kind": "day"}), json!({"kind": "week", "at": "09:00", "days": []}), json!({"kind": "minutes", "minutes": 1}), json!({"kind": "month", "at": "09:00", "day": 32})] {
+    for when in [json!({"kind": "minutes", "minutes": 7 * 1440 + 1}), json!({"kind": "day", "at": "25:00"}), json!({"kind": "day"}), json!({"kind": "week", "at": "09:00", "days": []}), json!({"kind": "minutes", "minutes": 1}), json!({"kind": "month", "at": "09:00", "day": 32})] {
         assert_eq!(save(json!({"when": when})), "schedule.bad_time", "{when}");
     }
     assert_eq!(save(json!({"zone": "Nowhere/Land"})), "schedule.no_zone");
@@ -253,4 +339,79 @@ fn now_does_it_at_once_and_leaves_its_times() {
     let j = r.save("ada", json!({}));
     assert_eq!(r.call("ada", "schedule.run", json!({"id": j["id"]})).unwrap()["status"], "done");
     assert_eq!((r.rung(), &r.only("ada")["next"]), (vec!["ada:hi".to_string()], &j["next"]));
+}
+
+#[test]
+fn work_that_goes_on_later_is_shown_with_the_yes_and_done_as_the_person_even_when_the_yes_ends_soon() {
+    // the work asks for a week, and the yes is for a day
+    let r = start_on(Bell::default(), FixedClock::at(noon()), None, 1);
+    let j = r.save("ada", json!({"action": "work.start", "input": {}}));
+    assert_eq!(j["later"], json!(["work.do", "work.end"]));
+    assert_eq!(r.only("ada")["later"], j["later"]);
+    r.clock.advance(3_600_000);
+    r.until(|r| !r.ended().is_empty());
+    assert_eq!(r.ended(), ["ada"]);
+    assert_eq!(r.history("ada")[0]["status"], "done");
+    let off = r.save("ada", json!({"id": j["id"], "action": "work.start", "input": {}, "enabled": false}));
+    assert_eq!(off["later"], json!([]), "switched off, nothing is approved");
+    assert_eq!(r.save("ada", json!({"id": j["id"]}))["later"], json!([]), "nor does the bell need more");
+}
+
+#[test]
+fn work_that_was_not_said_to_go_on_or_wants_more_is_refused_and_says_so() {
+    for action in ["work.unsaid", "work.greedy"] {
+        let r = start();
+        r.save("ada", json!({"action": action, "input": {}}));
+        r.clock.advance(3_600_000);
+        r.until(|r| r.history("ada").first().is_some_and(|h| h["status"] != "running"));
+        let h = r.history("ada");
+        assert_eq!((&h[0]["status"], r.work.started.load(Ordering::SeqCst)), (&json!("failed"), 0), "{action}");
+        assert!(h[0]["why"].as_str().unwrap().contains("more than the person approved"), "{h:?}");
+    }
+}
+
+type Stop<'a> = &'a dyn Fn(&Rig, &Value);
+#[test]
+fn work_that_has_begun_stops_when_the_yes_is_taken_back_or_the_person_leaves() {
+    let by_deleting = |r: &Rig, id: &Value| drop(r.call("ada", "schedule.delete", json!({"id": id})).unwrap());
+    let by_changing = |r: &Rig, id: &Value| drop(r.save("ada", json!({"id": id})));
+    let by_leaving = |r: &Rig, _: &Value| r.door.0.lock().unwrap().push("ada".into());
+    let ways: [(Stop, &str); 3] = [(&by_deleting, "kernel.delegation_ended"), (&by_changing, "kernel.delegation_ended"), (&by_leaving, "kernel.unauthenticated")];
+    for (stop, said) in ways {
+        let r = start();
+        r.work.held.store(true, Ordering::SeqCst);
+        let j = r.save("ada", json!({"action": "work.start", "input": {}}));
+        r.clock.advance(3_600_000);
+        r.until(|r| r.work.started.load(Ordering::SeqCst) == 1);
+        stop(&r, &j["id"]);
+        r.work.held.store(false, Ordering::SeqCst);
+        r.until(|r| !r.ended().is_empty());
+        assert_eq!(r.ended(), [said]);
+    }
+}
+
+#[test]
+fn two_copies_of_the_clock_do_it_once_each_time() {
+    let dir = std::env::temp_dir().join(format!("nuah-schedule-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (bell, clock, file) = (Bell::default(), FixedClock::at(noon()), dir.join("two.db"));
+    let (a, b) = (start_on(bell.clone(), clock.clone(), Some(&file), 180), start_on(bell, clock, Some(&file), 180));
+    for n in 0..8 {
+        a.save("ada", json!({"input": {"text": n.to_string()}, "when": {"kind": "minutes", "minutes": 5}}));
+    }
+    for round in 1..=3 {
+        a.clock.advance(5 * 60_000);
+        b.until(|r| r.rung().len() >= 8 * round);
+        a.a_look();
+        assert_eq!(a.rung().len(), 8 * round);
+    }
+    drop((a, b));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_week_is_the_longest_time_between_two() {
+    let r = start();
+    let j = r.save("ada", json!({"when": {"kind": "minutes", "minutes": 7 * 1440}}));
+    assert_eq!(j["next"].as_i64(), Some(noon() + 7 * DAY));
 }

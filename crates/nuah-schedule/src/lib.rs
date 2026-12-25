@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schedules: a person says what is to be done and when, by the clock of their own city. What can be done is the list of `@nuah/actions`;
-//! this plugin only knows the time. Saving one is the person's yes to exactly that one, for half a year; then they are asked again. When it
-//! is due it runs as the person with the rights they have then, once, even when the instance slept through several times.
+//! this plugin only knows the time. Saving one is the person's yes to exactly that one, with what its work goes on to do later, for half a
+//! year; then they are asked again. When it is due it runs as the person with the rights they have then, once, even when the instance slept through several times.
 #![recursion_limit = "256"]
 
 pub mod zone;
@@ -22,6 +22,7 @@ pub const MAX_JOBS: usize = 50;
 /// How many may work at the same time; the rest wait for the next look.
 const MAX_ACTIVE: usize = 16;
 const MIN_MINUTES: i64 = 5;
+const MAX_MINUTES: i64 = 7 * 1440;
 const DAY_MS: i64 = 86_400_000;
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -63,7 +64,7 @@ fn timing(w: &Value) -> Result<Value> {
     let at = || minute_of(text(w, "at")).map(|m| format!("{:02}:{:02}", m / 60, m % 60)).ok_or_else(|| bad("at", "is a time such as 09:00"));
     Ok(match text(w, "kind") {
         "minutes" => {
-            let m = w["minutes"].as_i64().filter(|m| (MIN_MINUTES..=1440).contains(m)).ok_or_else(|| bad("minutes", "is from 5 minutes to a day"))?;
+            let m = w["minutes"].as_i64().filter(|m| (MIN_MINUTES..=MAX_MINUTES).contains(m)).ok_or_else(|| bad("minutes", "is from 5 minutes to 7 days"))?;
             json!({"kind": "minutes", "minutes": m})
         }
         "day" => json!({"kind": "day", "at": at()?}),
@@ -82,12 +83,32 @@ fn timing(w: &Value) -> Result<Value> {
     })
 }
 
-fn view(tx: &Tx, d: &Doc) -> Result<Value> {
+/// What a person approves by saving: that this is done at its time, and what the work of its action goes on to do after it.
+fn approve(tx: &mut Tx, what: String, later: &Value, until: Millis) -> Result<String> {
+    let (mut purpose, mut operations) = (what, vec!["schedule.fire".to_string()]);
+    for (n, o) in later.as_array().into_iter().flatten().enumerate() {
+        let (op, said) = (text(o, "operation"), text(o, "description"));
+        purpose += if n == 0 { ". Its work may go on with: " } else { "; " };
+        purpose += if said.is_empty() { op } else { said };
+        operations.push(op.into());
+    }
+    tx.delegate(NewDelegation { purpose, operations, until })
+}
+
+/// What an approval holds beside starting it.
+fn later(all: &[Delegation], yes: &Value) -> Vec<String> {
+    let held = all.iter().find(|d| *yes == d.id.as_str());
+    held.into_iter().flat_map(|d| d.operations.clone()).filter(|op| op != "schedule.fire").collect()
+}
+
+fn view(tx: &Tx, d: &Doc, approved: &[Delegation]) -> Result<Value> {
     let b = &d.body;
-    let live = tx.get(QUEUE, &d.id)?.is_some() && b["until"].as_i64().unwrap_or(0) > tx.now();
+    let queued = tx.get(QUEUE, &d.id)?;
+    let live = queued.is_some() && b["until"].as_i64().unwrap_or(0) > tx.now();
     let state = if b["enabled"] == false { "off" } else if live { "on" } else { "ended" };
     Ok(json!({"id": d.id, "name": b["name"], "action": b["action"], "input": b["input"], "when": b["when"], "zone": b["zone"], "state": state,
-        "next": if state == "on" { b["next"].clone() } else { Value::Null }, "last": b["last"], "until": b["until"]}))
+        "next": if state == "on" { b["next"].clone() } else { Value::Null }, "last": b["last"], "until": b["until"],
+        "later": queued.map(|q| later(approved, &q.body["delegation"])).unwrap_or_default()}))
 }
 
 /// Take back the yes given for a job, and its place in the queue.
@@ -154,7 +175,7 @@ pub struct Schedule;
 
 impl Plugin for Schedule {
     fn manifest(&self) -> Manifest {
-        let job = json!({"type": "object", "required": ["id", "name", "action", "input", "when", "zone", "state", "next", "last", "until"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "object"}, "when": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "enum": ["minutes", "day", "week", "month"]}, "minutes": {"type": "integer"}, "at": {"type": "string"}, "days": {"type": "array", "items": {"type": "integer"}}, "day": {"type": "integer"}}}, "zone": {"type": "string"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "next": {"type": ["integer", "null"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
+        let job = json!({"type": "object", "required": ["id", "name", "action", "input", "when", "zone", "state", "next", "last", "until", "later"], "properties": {"later": {"type": "array", "items": {"type": "string"}}, "id": {"type": "string"}, "name": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "object"}, "when": {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string", "enum": ["minutes", "day", "week", "month"]}, "minutes": {"type": "integer"}, "at": {"type": "string"}, "days": {"type": "array", "items": {"type": "integer"}}, "day": {"type": "integer"}}}, "zone": {"type": "string"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "next": {"type": ["integer", "null"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
         let ran = json!({"type": "object", "required": ["status"], "properties": {"status": {"type": "string"}, "why": {"type": "string"}}});
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         serde_json::from_value(json!({
@@ -169,11 +190,11 @@ impl Plugin for Schedule {
                 "yes_days": {"type": "integer", "minimum": 1, "maximum": 730, "default": 180, "title": "Days until a person is asked again", "x-tier": "owner", "x-apply": "live"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/schedule.json")).expect("the schema file is JSON")},
             "operations": {
-                "schedule.list": {"kind": "query", "permission": "schedule.use", "description": "Your schedules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["jobs"], "properties": {"jobs": {"type": "array", "items": job}}}},
-                "schedule.save": {"kind": "command", "output": job, "permission": "schedule.use", "description": "Add a schedule, or change the one with this id. Saving is your yes to it, for as long as `until` says",
+                "schedule.list": {"kind": "query", "permission": "schedule.use", "description": "Your schedules. `state` is on, off, or ended: it needs your yes again. `later` is what you approved its work to go on with", "output": {"type": "object", "required": ["jobs"], "properties": {"jobs": {"type": "array", "items": job}}}},
+                "schedule.save": {"kind": "command", "output": job, "permission": "schedule.use", "description": "Add a schedule, or change the one with this id. Saving is your yes to it and to what its work goes on with `later`, for as long as `until` says",
                     "input": {"type": "object", "required": ["name", "action", "when", "zone"], "additionalProperties": false, "properties": {
                         "id": {"type": "string"}, "name": {"type": "string", "minLength": 1, "maxLength": 100}, "action": {"type": "string"}, "input": {"type": "object"},
-                        "when": {"type": "object", "required": ["kind"], "additionalProperties": false, "description": "minutes: every `minutes`; day: `at`; week: `at` on `days` (1 is Monday); month: `at` on `day`, or the last day of a shorter month", "properties": {
+                        "when": {"type": "object", "required": ["kind"], "additionalProperties": false, "description": "minutes: every `minutes`, from 5 to 10080 (7 days); day: `at`; week: `at` on `days` (1 is Monday); month: `at` on `day`, or the last day of a shorter month", "properties": {
                             "kind": {"type": "string", "enum": ["minutes", "day", "week", "month"]}, "minutes": {"type": "integer"}, "at": {"type": "string"}, "days": {"type": "array", "items": {"type": "integer"}, "maxItems": 7}, "day": {"type": "integer"}}},
                         "zone": {"type": "string", "description": "The city whose clock counts, such as Asia/Riyadh"}, "enabled": {"type": "boolean"}}},
                     "reasons": {"schedule.bad_time": "That is not a time that can come round", "schedule.no_zone": "This computer does not know the time in that place", "schedule.too_many": "You have as many schedules as one person may have"}},
@@ -194,7 +215,8 @@ impl Plugin for Schedule {
     fn bind(&self, b: &mut Bindings) {
         b.op("schedule.list", |tx, _| {
             let docs = tx.query(JOBS, &Query::new().asc("created").limit(500))?.items;
-            Ok(json!({"jobs": docs.iter().map(|d| view(tx, d)).collect::<Result<Vec<_>>>()?}))
+            let approved = tx.delegations()?;
+            Ok(json!({"jobs": docs.iter().map(|d| view(tx, d, &approved)).collect::<Result<Vec<_>>>()?}))
         });
         b.op("schedule.save", |tx, i| {
             let old = match i.get("id").and_then(|x| x.as_str()) {
@@ -211,7 +233,7 @@ impl Plugin for Schedule {
             let when = timing(&i["when"])?;
             let zone = Zone::named(text(&i, "zone")).ok_or_else(|| Error::invalid("zone", "is not in the time zone list of this computer").with_reason("schedule.no_zone"))?;
             let input = i.get("input").cloned().unwrap_or(json!({}));
-            tx.call("actions.check", json!({"action": i["action"], "input": input}))?;
+            let action = tx.call("actions.check", json!({"action": i["action"], "input": input}))?;
             let now = tx.now();
             let next = next_after(&when, &zone, now).ok_or_else(|| Error::invalid("when", "never comes").with_reason("schedule.bad_time"))?;
             let enabled = i["enabled"] != false;
@@ -228,10 +250,10 @@ impl Plugin for Schedule {
             // a changed schedule is another one: the old yes ends, whatever it was for
             withdraw(tx, &d.id)?;
             if enabled {
-                let yes = tx.delegate(NewDelegation { purpose: format!("Schedule: {name}"), operations: vec!["schedule.fire".into()], until })?;
+                let yes = approve(tx, format!("Schedule: {name}"), &action["later"], until)?;
                 tx.put(QUEUE, &d.id, json!({"next": next, "delegation": yes}), Expect::Any)?;
             }
-            view(tx, &d)
+            view(tx, &d, &tx.delegations()?)
         });
         b.op("schedule.delete", |tx, i| {
             let id = text(&i, "id");

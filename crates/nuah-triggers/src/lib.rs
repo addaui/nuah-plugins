@@ -3,8 +3,8 @@
 //! is the list of `@nuah/actions`. This plugin knows neither.
 //!
 //! An Event is heard once for everybody and set down for each rule it may concern; the rule then runs as its person, under the yes they
-//! gave when they saved it, and only for an Event they may see. What a rule does never starts a rule, and a rule runs a limited number of
-//! times an hour.
+//! gave when they saved it, and only for an Event they may see. What a rule does never starts a rule, also not through work that goes on
+//! later or through other plugins, and a rule runs a limited number of times an hour.
 #![recursion_limit = "256"]
 
 use nuah_kernel::*;
@@ -22,6 +22,7 @@ pub const INDEX: &str = "triggers.index";
 pub const WAITING: &str = "triggers.waiting";
 pub const MAX_RULES: usize = 50;
 const MAX_ACTIVE: usize = 16;
+const ID: &str = "@nuah/triggers";
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 /// What happened longer ago than this is no longer acted on.
@@ -73,7 +74,11 @@ pub fn fill(input: &Value, words: &Value) -> Value {
     }
 }
 
-/// Whether every condition holds; capitals make no difference.
+fn number(s: &str) -> Option<f64> {
+    s.trim().parse().ok().filter(|n: &f64| n.is_finite())
+}
+
+/// Whether every condition holds; capitals make no difference, and what is no number is neither more nor less than one.
 pub fn holds(only: &Value, words: &Value) -> bool {
     only.as_array().into_iter().flatten().all(|c| {
         let (have, want) = (text(words, text(c, "field")).trim().to_lowercase(), text(c, "value").trim().to_lowercase());
@@ -81,6 +86,8 @@ pub fn holds(only: &Value, words: &Value) -> bool {
             "contains" => have.contains(&want),
             "is" => have == want,
             "is_not" => have != want,
+            "at_least" => number(&have).zip(number(&want)).is_some_and(|(have, want)| have >= want),
+            "at_most" => number(&have).zip(number(&want)).is_some_and(|(have, want)| have <= want),
             _ => false,
         }
     })
@@ -101,20 +108,40 @@ fn offered(tx: &mut Tx) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-fn view(tx: &Tx, d: &Doc) -> Result<Value> {
-    let b = &d.body;
-    let live = tx.get(INDEX, &d.id)?.is_some() && b["until"].as_i64().unwrap_or(0) > tx.now();
-    let state = if b["enabled"] == false { "off" } else if live { "on" } else { "ended" };
-    Ok(json!({"id": d.id, "name": b["name"], "event": b["event"], "only": b["only"], "action": b["action"], "input": b["input"], "state": state, "last": b["last"], "until": b["until"]}))
+/// What a person approves by saving: that this is done when it happens, and what the work of its action goes on to do after it.
+fn approve(tx: &mut Tx, what: String, later: &Value, until: Millis) -> Result<String> {
+    let (mut purpose, mut operations) = (what, vec!["triggers.fire".to_string()]);
+    for (n, o) in later.as_array().into_iter().flatten().enumerate() {
+        let (op, said) = (text(o, "operation"), text(o, "description"));
+        purpose += if n == 0 { ". Its work may go on with: " } else { "; " };
+        purpose += if said.is_empty() { op } else { said };
+        operations.push(op.into());
+    }
+    tx.delegate(NewDelegation { purpose, operations, until })
 }
 
-/// Take back the yes given for a rule, and stop listening for it. Answers the approval that ended.
-fn withdraw(tx: &mut Tx, id: &str) -> Result<Option<String>> {
-    let Some(x) = tx.get(INDEX, id)? else { return Ok(None) };
-    let yes = text(&x.body, "delegation").to_string();
-    tx.revoke_delegation(&yes)?;
-    tx.delete(INDEX, id)?;
-    Ok(Some(yes))
+/// What an approval holds beside starting it.
+fn later(all: &[Delegation], yes: &Value) -> Vec<String> {
+    let held = all.iter().find(|d| *yes == d.id.as_str());
+    held.into_iter().flat_map(|d| d.operations.clone()).filter(|op| op != "triggers.fire").collect()
+}
+
+fn view(tx: &Tx, d: &Doc, approved: &[Delegation]) -> Result<Value> {
+    let b = &d.body;
+    let waits = tx.get(INDEX, &d.id)?;
+    let live = waits.is_some() && b["until"].as_i64().unwrap_or(0) > tx.now();
+    let state = if b["enabled"] == false { "off" } else if live { "on" } else { "ended" };
+    Ok(json!({"id": d.id, "name": b["name"], "event": b["event"], "only": b["only"], "action": b["action"], "input": b["input"], "state": state, "last": b["last"], "until": b["until"],
+        "later": waits.map(|x| later(approved, &x.body["delegation"])).unwrap_or_default()}))
+}
+
+/// Take back the yes given for a rule, and stop listening for it.
+fn withdraw(tx: &mut Tx, id: &str) -> Result<()> {
+    if let Some(x) = tx.get(INDEX, id)? {
+        tx.revoke_delegation(text(&x.body, "delegation"))?;
+        tx.delete(INDEX, id)?;
+    }
+    Ok(())
 }
 
 fn over(e: &Error) -> bool {
@@ -168,10 +195,10 @@ pub struct Triggers;
 
 impl Plugin for Triggers {
     fn manifest(&self) -> Manifest {
-        let rule = json!({"type": "object", "required": ["id", "name", "event", "only", "action", "input", "state", "last", "until"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "event": {"type": "string"}, "only": {"type": "array", "items": {"type": "object", "required": ["field", "is", "value"], "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not"]}, "value": {"type": "string"}}}}, "action": {"type": "string"}, "input": {"type": "object"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
+        let rule = json!({"type": "object", "required": ["id", "name", "event", "only", "action", "input", "state", "last", "until", "later"], "properties": {"later": {"type": "array", "items": {"type": "string"}}, "id": {"type": "string"}, "name": {"type": "string"}, "event": {"type": "string"}, "only": {"type": "array", "items": {"type": "object", "required": ["field", "is", "value"], "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not", "at_least", "at_most"]}, "value": {"type": "string"}}}}, "action": {"type": "string"}, "input": {"type": "object"}, "state": {"type": "string", "enum": ["on", "off", "ended"]}, "last": {"type": ["integer", "null"]}, "until": {"type": "integer"}}});
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
         serde_json::from_value(json!({
-            "id": "@nuah/triggers", "version": "0.1.0", "name": "Rules", "namespaces": ["triggers"],
+            "id": ID, "version": "0.1.0", "name": "Rules", "namespaces": ["triggers"],
             "description": "Your own rules: when this happens, and this is true, do that",
             "requires": {"plugins": ["@nuah/actions"], "extension_points": ["triggers.event@^1"],
                 "capabilities": ["serve", "delegate", "call:@nuah/actions:actions.check", "call:@nuah/actions:actions.run", "call:@nuah/actions:actions.note"]},
@@ -190,12 +217,12 @@ impl Plugin for Triggers {
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/triggers.json")).expect("the schema file is JSON")},
             "operations": {
                 "triggers.events": {"kind": "query", "permission": "triggers.use", "description": "What can happen that a rule may wait for, and the words each brings", "output": {"type": "object", "required": ["events"], "properties": {"events": {"type": "array", "items": {"type": "object", "required": ["id", "title", "plugin"], "properties": {"id": {"type": "string"}, "plugin": {"type": "string"}, "kind": {"type": "string"}, "title": {"type": "string"}, "icon": {"type": "string"}, "to": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object", "required": ["name", "title"], "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "path": {"type": "string"}}}}}}}}}},
-                "triggers.list": {"kind": "query", "permission": "triggers.use", "description": "Your rules. `state` is on, off, or ended: it needs your yes again", "output": {"type": "object", "required": ["rules"], "properties": {"rules": {"type": "array", "items": rule}}}},
-                "triggers.save": {"kind": "command", "output": rule, "permission": "triggers.use", "description": "Add a rule, or change the one with this id. Saving is your yes to it, for as long as `until` says. Words of the action may hold `{field}` of what happened",
+                "triggers.list": {"kind": "query", "permission": "triggers.use", "description": "Your rules. `state` is on, off, or ended: it needs your yes again. `later` is what you approved its work to go on with", "output": {"type": "object", "required": ["rules"], "properties": {"rules": {"type": "array", "items": rule}}}},
+                "triggers.save": {"kind": "command", "output": rule, "permission": "triggers.use", "description": "Add a rule, or change the one with this id. Saving is your yes to it and to what its work goes on with `later`, for as long as `until` says. Words of the action may hold `{field}` of what happened. `at_least` and `at_most` compare numbers",
                     "input": {"type": "object", "required": ["name", "event", "action"], "additionalProperties": false, "properties": {
                         "id": {"type": "string"}, "name": {"type": "string", "minLength": 1, "maxLength": 100}, "event": {"type": "string"}, "action": {"type": "string"}, "input": {"type": "object"}, "enabled": {"type": "boolean"},
-                        "only": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["field", "is", "value"], "additionalProperties": false, "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not"]}, "value": {"type": "string", "minLength": 1, "maxLength": 200}}}}}},
-                    "reasons": {"triggers.no_event": "Nothing here announces that", "triggers.no_field": "What happens there has no such word", "triggers.too_many": "You have as many rules as one person may have"}},
+                        "only": {"type": "array", "maxItems": 5, "items": {"type": "object", "required": ["field", "is", "value"], "additionalProperties": false, "properties": {"field": {"type": "string"}, "is": {"type": "string", "enum": ["contains", "is", "is_not", "at_least", "at_most"]}, "value": {"type": "string", "minLength": 1, "maxLength": 200}}}}}},
+                    "reasons": {"triggers.no_event": "Nothing here announces that", "triggers.no_field": "What happens there has no such word", "triggers.no_number": "That compares numbers, and this is none", "triggers.too_many": "You have as many rules as one person may have"}},
                 "triggers.delete": {"kind": "command", "output": {"type": "object"}, "permission": "triggers.use", "description": "Remove a rule and take back your yes", "input": by_id},
                 "triggers.take": {"kind": "command", "output": {"type": "object"}, "permission": "triggers.use", "description": "Look at something that happened for one of your rules and answer what to do about it (used by triggers.fire)", "input": by_id},
                 "triggers.fire": {"kind": "outbound", "output": {"type": "object", "required": ["status"], "properties": {"status": {"type": "string"}, "why": {"type": "string"}}}, "permission": "triggers.use", "description": "Do what a rule says about something that happened (the service calls it, with your yes)", "input": by_id},
@@ -209,13 +236,9 @@ impl Plugin for Triggers {
 
     fn bind(&self, b: &mut Bindings) {
         b.listener("triggers.hear", |tx, d| {
-            // what a rule did starts no rule: its own approval, or the one it had before it was saved again
-            if let Some(yes) = &d.delegation {
-                for f in ["delegation", "before"] {
-                    if !tx.query(INDEX, &Query::new().eq(f, yes.as_str()).limit(1))?.items.is_empty() {
-                        return Ok(());
-                    }
-                }
+            // what a rule did starts no rule, however many steps ago: every approval given to this plugin is a rule's
+            if d.event.causes.iter().any(|c| c.plugin == ID) {
+                return Ok(());
             }
             let mut q = Query::new().eq("kind", d.event.kind.as_str()).limit(200);
             let mut found = vec![];
@@ -242,7 +265,8 @@ impl Plugin for Triggers {
         b.op("triggers.events", |tx, _| Ok(json!({"events": offered(tx)?})));
         b.op("triggers.list", |tx, _| {
             let docs = tx.query(RULES, &Query::new().asc("created").limit(500))?.items;
-            Ok(json!({"rules": docs.iter().map(|d| view(tx, d)).collect::<Result<Vec<_>>>()?}))
+            let approved = tx.delegations()?;
+            Ok(json!({"rules": docs.iter().map(|d| view(tx, d, &approved)).collect::<Result<Vec<_>>>()?}))
         });
         b.op("triggers.save", |tx, i| {
             let old = match i.get("id").and_then(|x| x.as_str()) {
@@ -262,9 +286,12 @@ impl Plugin for Triggers {
                 if !event["fields"].as_array().into_iter().flatten().any(|f| f["name"] == c["field"]) {
                     return Err(Error::invalid("only", "names a word this does not bring").with_reason("triggers.no_field"));
                 }
+                if text(c, "is").starts_with("at_") && number(text(c, "value")).is_none() {
+                    return Err(Error::invalid("only", "compares with something that is no number").with_reason("triggers.no_number"));
+                }
             }
             let input = i.get("input").cloned().unwrap_or(json!({}));
-            tx.call("actions.check", json!({"action": i["action"], "input": input}))?;
+            let action = tx.call("actions.check", json!({"action": i["action"], "input": input}))?;
             let now = tx.now();
             let enabled = i["enabled"] != false;
             let until = now + tx.settings()["yes_days"].as_i64().unwrap_or(180) * DAY_MS;
@@ -279,16 +306,12 @@ impl Plugin for Triggers {
                 Some(o) => tx.put(RULES, &o.id, body, Expect::Any)?,
                 None => tx.create(RULES, body)?,
             };
-            let before = withdraw(tx, &d.id)?;
+            withdraw(tx, &d.id)?;
             if enabled {
-                let yes = tx.delegate(NewDelegation { purpose: format!("Rule: {name}"), operations: vec!["triggers.fire".into()], until })?;
-                let mut x = json!({"kind": event["kind"], "event": event["id"], "delegation": yes});
-                if let Some(b) = before {
-                    x["before"] = json!(b);
-                }
-                tx.put(INDEX, &d.id, x, Expect::Any)?;
+                let yes = approve(tx, format!("Rule: {name}"), &action["later"], until)?;
+                tx.put(INDEX, &d.id, json!({"kind": event["kind"], "event": event["id"], "delegation": yes}), Expect::Any)?;
             }
-            view(tx, &d)
+            view(tx, &d, &tx.delegations()?)
         });
         b.op("triggers.delete", |tx, i| {
             let id = text(&i, "id");

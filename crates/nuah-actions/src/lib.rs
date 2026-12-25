@@ -25,16 +25,21 @@ fn short(s: &str, n: usize) -> String {
 }
 
 /// What this person may have done, in the order the plugins offer it. An action of a plugin that does not hand over the Operation, or that
-/// the operator did not grant, or that the person may not use, is not in the list.
+/// the operator did not grant, or that the person may not use, is not in the list. The same holds for each Operation its work needs later:
+/// that one may be of another plugin, so its owner must hand it over here itself, and it is named in its owner's words.
 fn offered(tx: &mut Tx) -> Result<Vec<Value>> {
-    let may: Vec<(String, String)> = tx.callable().iter().map(|o| (text(o, "plugin").to_string(), text(o, "operation").to_string())).collect();
+    let may = tx.callable();
     let mut out: Vec<Value> = vec![];
     for p in tx.provided("actions.action")? {
         for a in p["data"]["actions"].as_array().into_iter().flatten() {
-            let mine = may.iter().any(|(plugin, op)| p["plugin"] == plugin.as_str() && a["operation"] == op.as_str());
-            if mine && !out.iter().any(|o| o["id"] == a["id"]) {
+            let mine = may.iter().any(|o| p["plugin"] == o["plugin"] && a["operation"] == o["operation"]);
+            let later = a["later"].as_array().into_iter().flatten();
+            let later: Option<Vec<Value>> = later.map(|op| may.iter().find(|o| o["operation"] == *op).map(|o| json!({"operation": op, "plugin": o["plugin"], "description": text(o, "description")}))).collect();
+            let Some(later) = later.filter(|_| mine) else { continue };
+            if !out.iter().any(|o| o["id"] == a["id"]) {
                 let mut a = a.clone();
                 a["plugin"] = p["plugin"].clone();
+                a["later"] = json!(later);
                 out.push(a);
             }
         }
@@ -98,18 +103,18 @@ impl Plugin for Actions {
             "description": "One list of things that can be done for you, filled by any plugin, and what was done",
             "requires": {"capabilities": ["call:actions.action"], "extension_points": ["actions.action@^1"]},
             "defines": {"extension_points": {"actions.action": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                "description": "Things a plugin can do for a person, declared without code. `operation` is the plugin's own and stands under `operations` of the entry too; it runs only when the operator granted it. It is given the words of `fields` the person filled in, and `fixed`. A field of type `choice` gets its choices from a query: {operation, at, value, title}",
+                "description": "Things a plugin can do for a person, declared without code. `operation` is the plugin's own and stands under `operations` of the entry too; it runs only when the operator granted it. It is given the words of `fields` the person filled in, and `fixed`. A field of type `choice` gets its choices from a query: {operation, at, value, title}. `later` names the Operations that work it starts goes on with after it has answered: whoever does the action at a time or by a rule shows them to the person and has them approved with it. Each stands under `operations` in an entry of the plugin that owns it",
                 "data": {"type": "object", "required": ["actions"], "properties": {"actions": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["id", "operation", "title"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 3, "maxLength": 120}, "operation": {"type": "string"}, "title": {"type": "string", "maxLength": 100}, "description": {"type": "string", "maxLength": 300}, "icon": {"type": "string", "maxLength": 40},
-                    "fixed": {"type": "object"},
+                    "fixed": {"type": "object"}, "later": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
                     "fields": {"type": "array", "maxItems": 20, "items": {"type": "object", "required": ["name", "title", "type"], "additionalProperties": false, "properties": {
                         "name": {"type": "string"}, "title": {"type": "string", "maxLength": 100}, "type": {"type": "string", "enum": ["text", "long", "choice"]}, "required": {"type": "boolean"},
                         "choices": {"type": "object", "required": ["operation", "at", "value", "title"], "additionalProperties": false, "properties": {"operation": {"type": "string"}, "at": {"type": "string"}, "value": {"type": "string"}, "title": {"type": "string"}}}}}}}}}}}}}},
             "permissions": {"actions.use": {"description": "Have things done for you, and see what was done", "default": ["admin", "member"]}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/actions.json")).expect("the schema file is JSON")},
             "operations": {
-                "actions.list": {"kind": "query", "permission": "actions.use", "description": "What can be done for you, with the words each needs", "output": {"type": "object", "required": ["actions"], "properties": {"actions": {"type": "array", "items": {"type": "object", "required": ["id", "title", "plugin"], "properties": {"id": {"type": "string"}, "plugin": {"type": "string"}, "operation": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"}, "icon": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object", "required": ["name", "title", "type"], "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "type": {"type": "string", "enum": ["text", "long", "choice"]}, "required": {"type": "boolean"}, "choices": {"type": "object", "required": ["operation", "at", "value", "title"], "properties": {"operation": {"type": "string"}, "at": {"type": "string"}, "value": {"type": "string"}, "title": {"type": "string"}}}}}}}}}}}},
-                "actions.check": {"kind": "query", "output": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}, "permission": "actions.use", "description": "Whether an action can be done with these words, without doing it",
+                "actions.list": {"kind": "query", "permission": "actions.use", "description": "What can be done for you, with the words each needs, and what its work goes on to do `later`", "output": {"type": "object", "required": ["actions"], "properties": {"actions": {"type": "array", "items": {"type": "object", "required": ["id", "title", "plugin", "later"], "properties": {"later": {"type": "array", "items": {"type": "object", "required": ["operation", "plugin", "description"], "properties": {"operation": {"type": "string"}, "plugin": {"type": "string"}, "description": {"type": "string"}}}}, "id": {"type": "string"}, "plugin": {"type": "string"}, "operation": {"type": "string"}, "title": {"type": "string"}, "description": {"type": "string"}, "icon": {"type": "string"}, "fields": {"type": "array", "items": {"type": "object", "required": ["name", "title", "type"], "properties": {"name": {"type": "string"}, "title": {"type": "string"}, "type": {"type": "string", "enum": ["text", "long", "choice"]}, "required": {"type": "boolean"}, "choices": {"type": "object", "required": ["operation", "at", "value", "title"], "properties": {"operation": {"type": "string"}, "at": {"type": "string"}, "value": {"type": "string"}, "title": {"type": "string"}}}}}}}}}}}},
+                "actions.check": {"kind": "query", "output": {"type": "object", "required": ["title", "later"], "properties": {"title": {"type": "string"}, "later": {"type": "array", "items": {"type": "object", "required": ["operation", "plugin", "description"], "properties": {"operation": {"type": "string"}, "plugin": {"type": "string"}, "description": {"type": "string"}}}}}}, "permission": "actions.use", "description": "Whether an action can be done with these words, without doing it, and what its work goes on to do `later`",
                     "input": {"type": "object", "required": ["action"], "properties": {"action": {"type": "string"}, "input": {"type": "object"}}, "additionalProperties": false},
                     "reasons": {"actions.gone": "Nothing here does that any more, or you may not use it", "actions.missing": "A word this action needs is empty", "actions.unknown_field": "This action does not ask for that"}},
                 "actions.run": {"kind": "outbound", "output": {"type": "object", "required": ["status"], "properties": {"status": {"type": "string", "enum": ["done", "failed", "repeated"]}, "why": {"type": "string"}}}, "permission": "actions.use", "description": "Do it now, as you, and write it down. The same `key` is done once. Answers {status: done | failed | repeated, why}",
@@ -127,7 +132,7 @@ impl Plugin for Actions {
         b.op("actions.list", |tx, _| Ok(json!({"actions": offered(tx)?})));
         b.op("actions.check", |tx, i| {
             let (a, _) = ready(tx, &i)?;
-            Ok(json!({"title": a["title"]}))
+            Ok(json!({"title": a["title"], "later": a["later"]}))
         });
         b.op("actions.note", |tx, i| {
             // the end of one that was started
