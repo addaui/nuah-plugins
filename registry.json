@@ -116,6 +116,9 @@
         "aiaccounts.mine.keep",
         "aiaccounts.mine.target",
         "aiaccounts.models",
+        "aiaccounts.owed.done",
+        "aiaccounts.owed.keep",
+        "aiaccounts.owed.list",
         "aiaccounts.pick",
         "aiaccounts.prepare",
         "aiaccounts.remove",
@@ -731,11 +734,16 @@
         "budgets.check",
         "budgets.lift",
         "budgets.list",
+        "budgets.price.list",
+        "budgets.price.remove",
+        "budgets.price.set",
+        "budgets.release",
         "budgets.remove",
         "budgets.reserve",
         "budgets.set",
         "budgets.settle",
-        "budgets.status"
+        "budgets.status",
+        "budgets.unwritten"
       ],
       "provides": [
         {
@@ -799,7 +807,7 @@
             "default": 15,
             "maximum": 1440,
             "minimum": 1,
-            "title": "Minutes money is kept aside for work that never says how it ended",
+            "title": "Minutes work may take. What it kept aside and never settled then counts as spent in its own day and month",
             "type": "integer",
             "x-apply": "live",
             "x-tier": "operator"
@@ -3515,6 +3523,7 @@
             "x-tier": "owner"
           },
           "key": {
+            "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again",
             "maxLength": 500,
             "title": "Key",
             "type": "string",
@@ -4955,6 +4964,8 @@
       "kind": "plugin",
       "name": "Usage",
       "operations": [
+        "usage.correct",
+        "usage.import",
         "usage.list",
         "usage.record",
         "usage.summary"

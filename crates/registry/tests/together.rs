@@ -116,14 +116,14 @@ fn github_telegram_and_a_web_address_are_kinds_of_one_list() {
 #[test]
 fn a_question_to_a_shared_model_is_counted_and_a_used_up_limit_stops_the_next() {
     let r = Rig::new(&["@nuah/ai-accounts", "@nuah/usage", "@nuah/budgets"], &[
-        ("@nuah/ai-accounts", &["net", "secrets", "emit", "call:@nuah/usage:usage.record", "call:@nuah/budgets:budgets.check"]),
+        ("@nuah/ai-accounts", &["net", "secrets", "emit", "call:@nuah/usage:usage.record", "call:@nuah/usage:usage.correct", "call:@nuah/budgets:budgets.check", "call:@nuah/budgets:budgets.reserve", "call:@nuah/budgets:budgets.settle"]),
         ("@nuah/usage", &["emit"]),
-        ("@nuah/budgets", &["emit", "event:@nuah/usage:usage.recorded"]),
+        ("@nuah/budgets", &["emit", "event:@nuah/usage:usage.recorded", "call:@nuah/usage:usage.record"]),
     ]);
     let id = r.ok("root", "aiaccounts.connect", json!({"vendor": "compatible", "title": "Work", "shared": true, "fields": {"address": "https://ai.example/v1", "key": "pretend-key-123456"}}))["id"].as_str().unwrap().to_string();
     r.ok("root", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small", "price": {"input": 2.0, "output": 10.0, "currency": "USD"}}]}));
     r.ok("root", "budgets.set", json!({"period": "month", "amount": 2, "currency": "USD", "stop": true}));
-    let ask = || r.call("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}]}));
+    let ask = || r.call("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}], "max": 100}));
     assert_eq!(ask().unwrap()["text"], "Hello");
     let seen = |w: &str| r.ok(w, "usage.list", json!({"from": 0, "to": 9_000_000_000_000i64}))["records"].clone();
     assert_eq!((seen("ada")[0]["cost"].clone(), seen("root")[0]["person"].clone()), (json!({"amount": 2.0, "currency": "USD"}), json!("ada")), "{}", seen("root"));
