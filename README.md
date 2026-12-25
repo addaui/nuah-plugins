@@ -12,7 +12,8 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-tasks` | `tasks` | Tasks of a project the product keeps: columns, order, subtasks, labels and notes, with no screen of its own |
 | `nuah-actions` | `actions` | One list of things that can be done, filled by any plugin at the point `actions.action`, and a history of what was done for a person |
 | `nuah-schedule` | `schedule` | Does one of those things at a time a person sets, by the clock of their city |
-| `nuah-comments` | `comments` | Comments and answers on anything; whoever keeps the item says at the point `comments.item` who may read and write them |
+| `nuah-access` | `access` | One question for every plugin: may this person see, change, share or manage this item? Whoever keeps the item answers (`access.item`) |
+| `nuah-comments` | `comments` | Comments and answers on anything; who may see the item reads them, who may change it writes them |
 | `nuah-activity` | `activity` | One feed about any item, newest first: its comments, its history and what other plugins tell (`activity.source`) |
 | `nuah-sharing` | `sharing` | Share any item by a link: anyone, a PIN, people with an account, or named people (`sharing.item`) |
 | `nuah-export` | `exports` | Any item as one document, each plugin handing over its own part (`exports.part`) |

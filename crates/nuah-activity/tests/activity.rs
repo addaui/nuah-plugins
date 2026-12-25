@@ -14,7 +14,7 @@ impl Plugin for Files {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/files", "version": "1", "namespaces": ["files"], "scopes": ["files.friends"],
             "requires": {"capabilities": ["emit"]},
-            "provides": [{"extension_point": "comments.item", "optional": true}, {"extension_point": "history.item", "optional": true}, {"extension_point": "activity.source", "optional": true},
+            "provides": [{"extension_point": "access.item", "optional": true, "data": {"types": ["files.file", "files.folder"]}}, {"extension_point": "comments.item", "optional": true}, {"extension_point": "history.item", "optional": true}, {"extension_point": "activity.source", "optional": true},
                 {"extension_point": "history.event", "optional": true, "data": {"events": [
                     {"kind": "files.changed", "on": {"type": "files.file", "path": "file"}, "in": {"type": "files.folder", "path": "folder"}},
                     {"kind": "comments.added", "on": {"path": "on"}, "in": {"type": "files.folder", "path": "folder"}, "elsewhere": true}]}}],
@@ -26,9 +26,13 @@ impl Plugin for Files {
         b.scope("files.friends", |_, _, who| Ok(["ada", "ben"].contains(&who)));
         b.provide("history.event", |_, _| Ok(json!({})));
         b.provide("history.item", |tx, i| Ok(if i["on"]["type"] == "files.folder" && tx.who().subject == "ada" { json!({}) } else { Value::Null }));
-        b.provide("comments.item", |tx, i| {
-            let friend = i["on"]["type"] == "files.file" && ["ada", "ben"].contains(&tx.who().subject.as_str());
-            Ok(if friend { json!({"audience": Audience::scope("files.friends", "all"), "can": ["write"], "about": {"folder": "docs"}}) } else { Value::Null })
+        b.provide("comments.item", |_, i| {
+            Ok(if i["on"]["type"] == "files.file" { json!({"audience": Audience::scope("files.friends", "all"), "about": {"folder": "docs"}}) } else { Value::Null })
+        });
+        b.provide("access.item", |tx, i| {
+            let (items, friend) = (i["items"].as_array().unwrap(), ["ada", "ben"].contains(&tx.who().subject.as_str()));
+            let may = if friend { json!({"can": ["see", "change"]}) } else { Value::Null };
+            Ok(if items[0]["type"].as_str().unwrap().starts_with("files.") { json!({"items": vec![may; items.len()]}) } else { Value::Null })
         });
         b.provide("activity.source", |_, i| {
             if i["on"]["id"] == "broken" {
@@ -69,14 +73,14 @@ struct World(Core, Arc<FixedClock>);
 impl World {
     fn with(off: &[&str]) -> World {
         let clock = FixedClock::at(1_800_000_000_000);
-        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Comments), Arc::new(History), Arc::new(Activity), Arc::new(Files)]);
+        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(Comments), Arc::new(History), Arc::new(Activity), Arc::new(Files)]);
         let mut p = Profile { name: "t".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).filter(|x| !off.contains(&x.as_str())).collect(), ..Default::default() };
         let on = |x: &str| !off.contains(&x);
         if on("@nuah/comments") {
-            p.grants.insert("@nuah/comments".into(), vec!["emit".into(), "event:@test/files:files.changed".into()]);
+            p.grants.insert("@nuah/comments".into(), vec!["emit".into(), "call:@nuah/access:access.may".into(), "event:@test/files:files.changed".into()]);
         }
         if on("@nuah/history") {
-            let mut hears = vec!["event:@test/files:files.changed".to_string()];
+            let mut hears = vec!["call:@nuah/access:access.may".to_string(), "event:@test/files:files.changed".to_string()];
             hears.extend(on("@nuah/comments").then(|| "event:@nuah/comments:comments.added".to_string()));
             p.grants.insert("@nuah/history".into(), hears);
         }

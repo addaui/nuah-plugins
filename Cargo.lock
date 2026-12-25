@@ -1644,6 +1644,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-access"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-comments",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-actions"
 version = "0.23.0"
 dependencies = [
@@ -1656,6 +1666,7 @@ dependencies = [
 name = "nuah-activity"
 version = "0.23.0"
 dependencies = [
+ "nuah-access",
  "nuah-adapters",
  "nuah-comments",
  "nuah-history",
@@ -1808,6 +1819,7 @@ dependencies = [
 name = "nuah-comments"
 version = "0.23.0"
 dependencies = [
+ "nuah-access",
  "nuah-adapters",
  "nuah-kernel",
  "nuah-richtext",
@@ -1888,6 +1900,7 @@ dependencies = [
 name = "nuah-export"
 version = "0.23.0"
 dependencies = [
+ "nuah-access",
  "nuah-adapters",
  "nuah-comments",
  "nuah-history",
@@ -1965,6 +1978,7 @@ dependencies = [
 name = "nuah-history"
 version = "0.23.0"
 dependencies = [
+ "nuah-access",
  "nuah-adapters",
  "nuah-kernel",
  "serde_json",
@@ -2151,6 +2165,7 @@ name = "nuah-sharing"
 version = "0.23.0"
 dependencies = [
  "argon2",
+ "nuah-access",
  "nuah-adapters",
  "nuah-kernel",
  "parking_lot 0.12.5",
@@ -2713,6 +2728,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "registry"
 version = "0.23.0"
 dependencies = [
+ "nuah-access",
  "nuah-actions",
  "nuah-activity",
  "nuah-adapters",

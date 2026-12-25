@@ -29,6 +29,7 @@ nuah-avatar-scene = { path = "../nuah-avatar-scene" }
 nuah-avatar-pixijs3d = { path = "../nuah-avatar-pixijs3d" }
 nuah-brands = { path = "../nuah-brands" }
 nuah-actions = { path = "../nuah-actions" }
+nuah-access = { path = "../nuah-access" }
 nuah-comments = { path = "../nuah-comments" }
 nuah-activity = { path = "../nuah-activity" }
 nuah-sharing = { path = "../nuah-sharing" }

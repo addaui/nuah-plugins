@@ -11,5 +11,6 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 nuah-adapters = { workspace = true }
+nuah-access = { path = "../nuah-access" }
 nuah-comments = { path = "../nuah-comments" }
 nuah-history = { path = "../nuah-history" }

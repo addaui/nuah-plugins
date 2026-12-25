@@ -2,6 +2,38 @@
   "nuah": "0.5",
   "plugins": [
     {
+      "crate": "nuah-access",
+      "defines": [
+        "access.item",
+        "access.may_for"
+      ],
+      "description": "One question for every plugin: may this person see, change, share or manage this item now? Whoever keeps the item answers",
+      "fills": null,
+      "id": "@nuah/access",
+      "kind": "plugin",
+      "name": "Access",
+      "operations": [
+        "access.may"
+      ],
+      "provides": [
+        {
+          "extension_point": "access.may_for",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "access.item@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-actions",
       "defines": [
         "actions.action"
@@ -1035,7 +1067,7 @@
       "defines": [
         "comments.item"
       ],
-      "description": "Comments and answers on anything: a task, a page, a picture. Whoever keeps the item says who may read and write them",
+      "description": "Comments and answers on anything: a task, a page, a picture. Who may see the item reads them, and who may change it writes them",
       "fills": null,
       "id": "@nuah/comments",
       "kind": "plugin",
@@ -1043,6 +1075,7 @@
       "operations": [
         "comments.add",
         "comments.counts",
+        "comments.each",
         "comments.import",
         "comments.list",
         "comments.remove"
@@ -1093,12 +1126,15 @@
       ],
       "requires": {
         "capabilities": [
-          "emit"
+          "emit",
+          "call:@nuah/access:access.may"
         ],
         "extension_points": [
           "comments.item@^1"
         ],
-        "plugins": [],
+        "plugins": [
+          "@nuah/access"
+        ],
         "ports": []
       },
       "settings_schema": null,
@@ -2281,12 +2317,16 @@
       ],
       "provides": [],
       "requires": {
-        "capabilities": [],
+        "capabilities": [
+          "call:@nuah/access:access.may"
+        ],
         "extension_points": [
           "exports.part@^1",
           "exports.allow@^1"
         ],
-        "plugins": [],
+        "plugins": [
+          "@nuah/access"
+        ],
         "ports": []
       },
       "settings_schema": {
@@ -2719,11 +2759,15 @@
         }
       ],
       "requires": {
-        "capabilities": [],
+        "capabilities": [
+          "call:@nuah/access:access.may"
+        ],
         "extension_points": [
           "history.item@^1"
         ],
-        "plugins": [],
+        "plugins": [
+          "@nuah/access"
+        ],
         "ports": []
       },
       "settings_schema": null,
@@ -3709,7 +3753,7 @@
       "defines": [
         "sharing.item"
       ],
-      "description": "Share any item by link: with anyone, with a PIN, with people who are signed in or with named people; pinned to a release or kept live. Whoever keeps the item says who may, and what is shown",
+      "description": "Share any item by link: with anyone, with a PIN, with people who are signed in or with named people; pinned to a release or kept live. Who may share the item may, for as long as they may",
       "fills": null,
       "id": "@nuah/sharing",
       "kind": "plugin",
@@ -3734,12 +3778,16 @@
       "provides": [],
       "requires": {
         "capabilities": [
-          "emit"
+          "emit",
+          "call:@nuah/access:access.may"
         ],
         "extension_points": [
-          "sharing.item@^1"
+          "sharing.item@^1",
+          "access.may_for@^1"
         ],
-        "plugins": [],
+        "plugins": [
+          "@nuah/access"
+        ],
         "ports": []
       },
       "settings_schema": null,
