@@ -164,12 +164,12 @@ fn budgets_that_were_not_granted_stop_it_too() {
     assert_eq!(reason(call(&c, "ada", "speak.read", json!({"text": "Hi"}))), "speak.budget_unknown");
 }
 
-/// A guard of another release is asked all the same: if it does not understand, that stops the work; not asking would let everything through.
+/// Whether limits of a later release still mean the same is not known, so nothing is spent on a guess.
 #[test]
-fn budgets_of_a_later_release_are_still_asked() {
+fn budgets_of_a_later_release_stop_it_until_somebody_has_looked() {
     let v = sound();
     let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat), Arc::new(Budgets("full", "7.0.0"))], &[(COMPAT, set_up(&v.url, json!({"voice": "alloy"})))]);
-    assert_eq!(reason(call(&c, "ada", "speak.read", json!({"text": "Hi"}))), "speak.over_budget");
+    assert_eq!(reason(call(&c, "ada", "speak.read", json!({"text": "Hi"}))), "speak.budget_unknown");
 }
 
 #[test]

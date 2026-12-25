@@ -35,6 +35,8 @@ pub fn why(r: Result<Value>) -> String {
 pub struct Maker {
     pub asked: Arc<Mutex<Vec<Value>>>,
     pub says: Arc<Mutex<Option<Result<Value>>>>,
+    /// How often it was asked for its models.
+    pub listed: Arc<Mutex<usize>>,
 }
 impl Maker {
     pub fn calls(&self) -> usize {
@@ -57,7 +59,11 @@ impl Plugin for Maker {
     }
     fn bind(&self, b: &mut Bindings) {
         b.provide("pictures.maker", |_, _| Ok(json!({})));
-        b.outbound("fake.models", |_, _| Ok(json!({"models": [{"id": "lab/one", "name": "One", "sizes": ["1024x1024"], "max_count": 4, "max_from": 2}]})));
+        let listed = self.listed.clone();
+        b.outbound("fake.models", move |_, _| {
+            *listed.lock().unwrap() += 1;
+            Ok(json!({"models": [{"id": "lab/one", "name": "One", "sizes": ["1024x1024"], "max_count": 4, "max_from": 2}]}))
+        });
         let me = self.clone();
         b.outbound("fake.make", move |_, i| {
             me.asked.lock().unwrap().push(i);

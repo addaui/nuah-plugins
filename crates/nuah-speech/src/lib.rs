@@ -15,6 +15,7 @@ pub use speak::{spoken, Speak, LETTERS};
 pub use transcribe::{Transcribe, MAX_BYTES, SOUNDS};
 
 use nuah_kernel::*;
+use nuah_spending::Limits;
 use serde_json::{json, Value};
 
 pub(crate) fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -85,19 +86,16 @@ pub(crate) fn reasons(ns: &str, more: &[(&str, &str)]) -> Value {
 pub(crate) fn money_imports() -> [(&'static str, Value); 2] {
     [
         ("usage", json!({"plugin": "@nuah/usage", "version": ">=0.1, <1", "operations": ["usage.record"], "optional": true})),
-        // no upper end: a release outside the range would not be asked, without a word, and everything would be allowed
-        ("budgets", json!({"plugin": "@nuah/budgets", "version": ">=0.1", "operations": ["budgets.check"], "optional": true})),
+        ("budgets", nuah_spending::import()),
     ]
 }
 
 /// One paid piece of work at a vendor's plugin: the budget first, then the work, then the count.
 pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Value, item: Option<Value>) -> Result<Value> {
-    if cx.provider("budgets").is_some() {
-        // a limit that cannot be read is not a limit that allows
-        let said = cx.import("budgets", "budgets.check", json!({"source": ns})).map_err(|_| refuse(Category::Internal, ns, "budget_unknown", "whether the budget allows this could not be checked"))?;
-        if said["allowed"] != true {
-            return Err(refuse(Category::Denied, ns, "over_budget", "the budget for this is used up").with_params(json!({"why": said["reason"]})));
-        }
+    match nuah_spending::ask(cx, ns, None) {
+        Limits::Allow => {}
+        Limits::Refuse(why) => return Err(refuse(Category::Denied, ns, "over_budget", "the budget for this is used up").with_params(json!({"why": why}))),
+        Limits::Unknown => return Err(nuah_spending::unknown(ns)),
     }
     // as this plugin, not as the person: the vendor's operation is for this plugin only, so nobody goes around the budget
     let done = cx.call_as_self(text(by, "op"), input).map_err(|e| told(ns, &e));
