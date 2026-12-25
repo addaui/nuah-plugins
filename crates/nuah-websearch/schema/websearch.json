@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "collections": {
+    "websearch.list": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One document, `used`: the providers an administrator chose, first to last",
+      "required": ["use"],
+      "properties": {
+        "use": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["id", "plugin"],
+            "description": "The plugin is kept beside the id, so another plugin that takes the same id later is not used in its place",
+            "properties": {"id": {"type": "string", "maxLength": 40}, "plugin": {"type": "string", "maxLength": 120}}
+          }
+        }
+      }
+    }
+  }
+}
