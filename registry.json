@@ -1131,7 +1131,7 @@
         "properties": {
           "api": {
             "default": "https://api.telegram.org",
-            "description": "Change it only for a bot server of your own: every bot token is sent there",
+            "description": "Change it only for a bot server of your own. A token goes only to the address it was given for, so after a change each person gives theirs again. Plain http only to this machine",
             "maxLength": 200,
             "minLength": 8,
             "title": "Address of the bot service",
@@ -1152,7 +1152,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-channels",
@@ -4400,7 +4400,7 @@
         "additionalProperties": false,
         "properties": {
           "api_key": {
-            "description": "The key the vendor gave you. Kept secret",
+            "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again. Kept secret",
             "maxLength": 1000,
             "title": "Key",
             "type": "string",
@@ -4854,7 +4854,7 @@
         "additionalProperties": false,
         "properties": {
           "api_key": {
-            "description": "The key the vendor gave you. Kept secret",
+            "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again. Kept secret",
             "maxLength": 1000,
             "title": "Key",
             "type": "string",

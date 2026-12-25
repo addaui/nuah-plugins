@@ -2204,6 +2204,7 @@ dependencies = [
  "nuah-spending",
  "nuah-usage",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -2238,6 +2239,7 @@ dependencies = [
  "nuah-schedule",
  "parking_lot 0.12.5",
  "serde_json",
+ "url",
 ]
 
 [[package]]
