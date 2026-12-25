@@ -7,6 +7,7 @@ pub const VERSION: &str = "2026-10-21";
 /// The format wants a limit; this one stands when nobody gave any. Thinking counts against it, so a model told to think gets more.
 const MOST: u64 = 4096;
 const MOST_THINKING: u64 = 16_000;
+const BUDGET: std::ops::RangeInclusive<u64> = 1024..=128_000;
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 fn mark() -> Value {
@@ -19,6 +20,17 @@ fn said(turns: &mut Vec<(&'static str, Vec<Value>)>, blocks: Vec<Value>) {
         Some((_, there)) if there.iter().any(|b| b["type"] == "tool_result") => turn(turns, "user", blocks),
         _ if blocks.is_empty() => {}
         _ => turns.push(("user", blocks)),
+    }
+}
+
+/// The most tokens the answer may have: this format always says a number.
+pub fn most(q: &Value) -> u64 {
+    match (q["max"].as_u64(), thinking(q)) {
+        (Some(n), _) => n,
+        (None, None) => MOST,
+        // with room for the answer behind the thoughts
+        (None, Some(("budget", n))) => n.parse::<u64>().ok().filter(|n| BUDGET.contains(n)).map_or(0, |n| n + MOST).max(MOST_THINKING),
+        (None, Some(_)) => MOST_THINKING,
     }
 }
 
@@ -59,7 +71,7 @@ pub fn body(q: &Value, stream: bool) -> Value {
         b["cache_control"] = mark();
     }
     let think = thinking(q);
-    let mut most = q["max"].as_u64().unwrap_or(if think.is_some() { MOST_THINKING } else { MOST });
+    let most = most(q);
     let mut out = json!({"model": model});
     match think {
         Some((way @ ("effort" | "adaptive"), level)) if EFFORTS.contains(&level) => {
@@ -70,10 +82,7 @@ pub fn body(q: &Value, stream: bool) -> Value {
             }
         }
         Some(("budget", n)) => {
-            if let Some(n) = n.parse::<u64>().ok().filter(|n| (1024..=128_000).contains(n)) {
-                if q["max"].is_null() {
-                    most = most.max(n + MOST);
-                }
+            if let Some(n) = n.parse::<u64>().ok().filter(|n| BUDGET.contains(n)) {
                 // it has to leave room for the answer
                 let n = n.min(most.saturating_sub(1024));
                 if n >= 1024 {

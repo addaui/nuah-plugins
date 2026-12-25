@@ -10,6 +10,19 @@
         "until": {"type": "integer"}
       }
     },
+    "aiaccounts.owed": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Work that was cut short, and whose service tells later what it cost. Kept for a day at most, and shown to nobody",
+      "required": ["for", "account", "entry", "request", "at"],
+      "properties": {
+        "for": {"type": "string", "maxLength": 200},
+        "account": {"type": "string", "maxLength": 80, "index": true},
+        "entry": {"type": "string", "maxLength": 200, "description": "The entry in Usage"},
+        "request": {"type": "string", "maxLength": 200, "description": "The service's name for the work"},
+        "at": {"type": "integer", "index": true}
+      }
+    },
     "aiaccounts.mine": {
       "type": "object",
       "x-refs": "complete",

@@ -151,7 +151,14 @@ impl Reserved {
         if let Some(id) = &self.id {
             return self.settle(cx, json!({"id": id, "use": u}));
         }
-        cx.provider(USAGE)?;
+        match cx.partner(USAGE) {
+            Partner::Absent => return None,
+            Partner::Unfit(u) => {
+                self.failed(cx, json!({"why": u.why, "message": u.message}));
+                return None;
+            }
+            Partner::Ready(_) => {}
+        }
         if let (None, Some(most)) = (u.get("cost"), &self.most) {
             (u["cost"], u["estimated"]) = (most.clone(), json!(true));
         }

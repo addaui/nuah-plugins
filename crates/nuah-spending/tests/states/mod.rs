@@ -153,6 +153,11 @@ pub fn only_wanted_limits_stop_the_work(source: &str, make: impl Fn() -> Product
     }
 }
 
+/// The product beside the real plugins, with no limit yet.
+pub fn beside_the_limits(p: &Product) -> Core {
+    start(Is::Fine, p)
+}
+
 /// A limit that has money for one and a half. `one` is what one piece of work can cost; it is also the price an administrator gave, for those
 /// who do not know it themselves.
 fn for_one(source: &str, one: f64, p: &Product) -> (Core, Box<dyn Fn(&Core) -> f64>) {
