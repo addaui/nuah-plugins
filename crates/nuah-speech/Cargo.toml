@@ -10,6 +10,7 @@ nuah-kernel = { workspace = true }
 nuah-spending = { path = "../nuah-spending" }
 serde_json = { workspace = true }
 base64 = "0.22"
+url = "2"
 
 [dev-dependencies]
 nuah-adapters = { workspace = true }

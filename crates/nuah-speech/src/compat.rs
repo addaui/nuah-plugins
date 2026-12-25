@@ -2,6 +2,7 @@
 //! Any vendor that speaks the common formats: `/audio/speech` and `/audio/transcriptions`. The address and the key are the administrator's.
 use crate::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use url::{Host, Url};
 
 /// The largest answer to reading aloud, in bytes.
 const MAX_SOUND: usize = 16 << 20;
@@ -10,7 +11,7 @@ fn settings_schema(more: Value) -> Value {
     let mut s = json!({"type": "object", "additionalProperties": false, "properties": {
         "base_url": {"type": "string", "maxLength": 500, "title": "Address", "description": "For example https://api.example.com/v1", "x-tier": "operator", "x-apply": "live"},
         "model": {"type": "string", "maxLength": 200, "title": "Model", "description": "As the vendor names it", "x-tier": "operator", "x-apply": "live"},
-        "api_key": {"type": "string", "maxLength": 1000, "x-secret": true, "title": "Key", "description": "The key the vendor gave you. Kept secret", "x-tier": "operator", "x-apply": "live"},
+        "api_key": {"type": "string", "maxLength": 1000, "x-secret": true, "title": "Key", "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again. Kept secret", "x-tier": "operator", "x-apply": "live"},
         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600, "default": 120, "title": "Wait at most (seconds)", "x-tier": "operator", "x-apply": "live"}}});
     s["properties"].as_object_mut().expect("properties").extend(more.as_object().cloned().unwrap_or_default());
     s
@@ -25,14 +26,55 @@ fn voices(s: &Value) -> Vec<&str> {
     text(s, "voice").split(',').map(str::trim).filter(|v| !v.is_empty()).collect()
 }
 
+type Origin = (String, Option<u16>);
+
+fn origin(u: &Url) -> Option<Origin> {
+    (u.username().is_empty() && u.password().is_none()).then(|| Some((u.host_str()?.to_string(), u.port_or_known_default())))?
+}
+
+/// The host an administrator wrote, with its port when it is an unusual one.
+fn named(host: &str) -> Option<Origin> {
+    Url::parse(&format!("https://{host}")).ok().as_ref().and_then(origin)
+}
+
+/// The key, empty when there is none. It stands behind the host it was given for and goes to no other: whoever changes the address cannot
+/// read the key, and must not be able to have it sent to himself. None when it is for another host, or for none that is named.
+fn key_for<'a>(settings: &'a Value, base: &Url) -> Option<&'a str> {
+    let said = text(settings, "api_key").trim();
+    if said.is_empty() {
+        return Some("");
+    }
+    let (host, key) = said.split_once(char::is_whitespace)?;
+    (named(host)? == origin(base)?).then_some(key.trim())
+}
+
+/// Nobody between here and there can read what is sent: it is encrypted, or it does not leave this machine.
+fn closed(u: &Url) -> bool {
+    u.scheme() == "https"
+        || match u.host() {
+            Some(Host::Domain(d)) => d == "localhost",
+            Some(Host::Ipv4(a)) => a.is_loopback(),
+            Some(Host::Ipv6(a)) => a.is_loopback(),
+            None => false,
+        }
+}
+
 /// Send it and answer what came back whole. Errors say nothing of the address, the key or the vendor's words.
 fn post(cx: &Outbound, ns: &str, path: &str, kind: &str, body: Vec<u8>, max_bytes: usize) -> Result<NetResponse> {
     let s = cx.settings();
-    let mut req = NetRequest::get(&format!("{}/audio/{path}", text(&s, "base_url").trim().trim_end_matches('/'))).header("content-type", kind);
-    req.method = "POST".into();
-    if is_set(&s, &["api_key"]) {
-        req = req.header("authorization", &format!("Bearer {}", text(&s, "api_key").trim()));
+    let unusable = |message| refuse(Category::Invalid, ns, "not_set_up", message);
+    let base = Url::parse(text(&s, "base_url").trim()).ok().filter(|u| matches!(u.scheme(), "http" | "https") && origin(u).is_some()).ok_or_else(|| unusable("the address of the service cannot be used"))?;
+    let key = key_for(&s, &base).ok_or_else(|| refuse(Category::Invalid, ns, "key_elsewhere", "the key was not given for this address; an administrator gives it again"))?;
+    if !key.is_empty() && !closed(&base) {
+        return Err(unusable("the key would travel in the open; the address needs https"));
     }
+    let mut req = NetRequest::get(&format!("{}/audio/{path}", base.as_str().trim_end_matches('/'))).header("content-type", kind);
+    req.method = "POST".into();
+    if !key.is_empty() {
+        req = req.header("authorization", &format!("Bearer {key}"));
+    }
+    // neither the words, the sound nor the key go on to wherever it points
+    req.follow = false;
     req.body = Some(body);
     req.timeout_ms = s["timeout_seconds"].as_u64().unwrap_or(120) * 1000;
     req.max_bytes = max_bytes;
@@ -51,7 +93,7 @@ fn bad_answer(ns: &str) -> Error {
 }
 
 fn failures(ns: &str) -> Value {
-    json!({format!("{ns}.unreachable"): "The vendor cannot be reached; it may have done the work", format!("{ns}.refused"): "The vendor refused", format!("{ns}.bad_answer"): "The vendor answered something unusable"})
+    json!({format!("{ns}.not_set_up"): "The address of the service cannot be used", format!("{ns}.key_elsewhere"): "The key was not given for this address", format!("{ns}.unreachable"): "The vendor cannot be reached; it may have done the work", format!("{ns}.refused"): "The vendor refused", format!("{ns}.bad_answer"): "The vendor answered something unusable"})
 }
 
 pub struct SpeakCompat;
