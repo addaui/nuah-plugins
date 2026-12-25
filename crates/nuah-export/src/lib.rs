@@ -3,7 +3,8 @@
 //! its own part at the point `exports.part`, and only what the person asking may read, so a new plugin is in the export by itself.
 //!
 //! A part may hold items of its own (the tasks of a project). Every plugin is asked about those too, many at a time, so what is said on a task comes
-//! with its project, and neither of the two plugins knows of the other. It is no backup: nothing here can be loaded again.
+//! with its project, and neither of the two plugins knows of the other. Nothing is asked about an item this person may not see (`@nuah/access`).
+//! It is no backup: nothing here can be loaded again.
 
 use nuah_kernel::*;
 use serde_json::{json, Map, Value};
@@ -74,7 +75,7 @@ impl Plugin for Export {
         serde_json::from_value(json!({
             "id": "@nuah/export", "version": "0.1.0", "name": "Export", "namespaces": ["exports"],
             "description": "Any item as one document, with what every plugin keeps about it",
-            "requires": {"extension_points": ["exports.part@^1", "exports.allow@^1"]},
+            "requires": {"plugins": [nuah_access::ID], "capabilities": ["call:@nuah/access:access.may"], "extension_points": ["exports.part@^1", "exports.allow@^1"]},
             "defines": {"extension_points": {
                 "exports.allow": {"policy": "many", "version": "1.0.0", "purpose": "constraint",
                     "description": "Whether an item may be exported at all, asked once for the item someone wants. A product that lets people switch exports off says so here. Passing gives nobody anything: each part is still only for who may read it",
@@ -97,6 +98,10 @@ impl Plugin for Export {
 
     fn bind(&self, b: &mut Bindings) {
         b.op("exports.make", |tx, i| {
+            // before anybody speaks of the item: a refusal of theirs would tell that it is there
+            if nuah_access::may(tx, &i["on"])?.is_none() {
+                return Err(Error::not_found("item"));
+            }
             tx.extension_call(ALLOW, json!({"on": i["on"]}))?;
             let names = Names(tx.provided(POINT)?.iter().map(|p| {
                 let parts = p["data"]["parts"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
@@ -108,6 +113,8 @@ impl Plugin for Export {
             // who had something to tell about the items of a type
             let mut tells: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             let mut full = false;
+            // items whose keeper could not say whether they may be seen
+            let mut unknown = vec![];
             while let Some(Asked { on, within }) = (!full).then(|| waiting.pop_front()).flatten() {
                 let mut ask = json!({"on": on, "limit": PAGE});
                 if !within.is_empty() {
@@ -134,12 +141,26 @@ impl Plugin for Export {
                             done.push(now);
                         }
                         now = name;
-                        let items = page["items"].as_array().cloned().unwrap_or_default();
-                        full = !made.take(&names.shown(&plugin, &now), &items);
+                        let mut items = page["items"].as_array().cloned().unwrap_or_default();
+                        let mut held = vec![];
                         if let Some(kind) = page["holds"].as_str() {
-                            let held: Vec<Value> = items.iter().filter_map(|x| x["id"].as_str()).map(|id| json!({"type": kind, "id": id})).filter(|x| seen.insert(x.to_string())).collect();
-                            waiting.extend(held.chunks(PAGE).map(|some| Asked { on: some.to_vec(), within: on.clone() }));
+                            items.retain(|x| x["id"].is_string());
+                            let named: Vec<Value> = items.iter().map(|x| json!({"type": kind, "id": x["id"]})).collect();
+                            match nuah_access::may_each(tx, &named) {
+                                Ok(rights) => {
+                                    let mut open = rights.iter().map(Option::is_some);
+                                    items.retain(|_| open.next() == Some(true));
+                                    held.extend(named.into_iter().zip(rights).filter(|(x, r)| r.is_some() && seen.insert(x.to_string())).map(|(x, _)| x));
+                                }
+                                Err(_) => {
+                                    made.incomplete.extend(names.missing(&plugin, &done));
+                                    unknown.push(Asked { on: named, within: vec![] });
+                                    items.clear();
+                                }
+                            }
                         }
+                        full = !made.take(&names.shown(&plugin, &now), &items);
+                        waiting.extend(held.chunks(PAGE).map(|some| Asked { on: some.to_vec(), within: on.clone() }));
                         let next = page["next"].as_str().map(String::from);
                         if full {
                             continue;
@@ -161,7 +182,7 @@ impl Plugin for Export {
                 }
             }
             // items nobody was asked about: whoever had something on others of their type, or anybody where none was asked about yet
-            for Asked { on, .. } in &waiting {
+            for Asked { on, .. } in waiting.iter().chain(&unknown) {
                 let of_type = tells.get(text(&on[0], "type"));
                 for plugin in names.0.keys().filter(|p| of_type.is_none_or(|t| t.contains(*p))) {
                     made.incomplete.extend(names.missing(plugin, &[]));

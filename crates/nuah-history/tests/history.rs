@@ -11,8 +11,8 @@ struct House;
 impl Plugin for House {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/house", "version": "1", "namespaces": ["house"],
-            "requires": {"capabilities": ["emit"], "extension_points": ["history.item@^1"]},
-            "provides": [{"extension_point": "history.item"}, {"extension_point": "history.event", "data": {"events": [
+            "requires": {"capabilities": ["emit"], "extension_points": ["history.item@^1", "access.item@^1"]},
+            "provides": [{"extension_point": "history.item"}, {"extension_point": "access.item", "data": {"types": ["house.album", "house.picture", "house.setting"]}}, {"extension_point": "history.event", "data": {"events": [
                 {"kind": "house.picture_changed", "on": {"type": "house.picture", "path": "picture.id"}, "in": {"type": "house.album", "path": "album"}},
                 {"kind": "house.drawn", "on": {"path": "on"}, "in": {"type": "house.album", "path": "album"}, "merge": 10},
                 {"kind": "house.setting_changed", "on": {"type": "house.setting", "path": "setting"}},
@@ -23,7 +23,13 @@ impl Plugin for House {
     }
     fn bind(&self, b: &mut Bindings) {
         b.provide("history.event", |_, _| Ok(json!({})));
-        b.provide("history.item", |tx, i| Ok(if i["on"]["type"].as_str().unwrap().starts_with("house.") && tx.who().subject == "ada" { json!({}) } else { Value::Null }));
+        // `cy` sees it all and still may not read what happened; for `dan`, who sees nothing, it says yes where it should not
+        b.provide("history.item", |tx, i| Ok(if i["on"]["type"].as_str().unwrap().starts_with("house.") && ["ada", "dan"].contains(&tx.who().subject.as_str()) { json!({}) } else { Value::Null }));
+        b.provide("access.item", |tx, i| {
+            let items = i["items"].as_array().unwrap();
+            let may = if ["ada", "cy"].contains(&tx.who().subject.as_str()) { json!({"can": ["see"]}) } else { Value::Null };
+            Ok(if items[0]["type"].as_str().unwrap().starts_with("house.") { json!({"items": vec![may; items.len()]}) } else { Value::Null })
+        });
         b.op("house.tell", |tx, i| {
             tx.emit(i["kind"].as_str().unwrap(), Audience::subject("ada"), i["data"].clone())?;
             Ok(json!({}))
@@ -57,9 +63,9 @@ struct World(Core, Arc<FixedClock>);
 impl World {
     fn new() -> World {
         let clock = FixedClock::at(1_800_000_000_000);
-        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(History), Arc::new(House)]);
+        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(History), Arc::new(House)]);
         let mut p = Profile { name: "t".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
-        p.grants.insert("@nuah/history".into(), ["picture_changed", "drawn", "setting_changed", "album_removed", "whispered"].map(|e| format!("event:@test/house:house.{e}")).to_vec());
+        p.grants.insert("@nuah/history".into(), ["picture_changed", "drawn", "setting_changed", "album_removed", "whispered"].map(|e| format!("event:@test/house:house.{e}")).into_iter().chain(["call:@nuah/access:access.may".into()]).collect());
         p.grants.insert("@test/house".into(), vec!["emit".into()]);
         p.permissions.insert("history.import".into(), vec!["mover".into()]);
         World(Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>())), clock)
@@ -112,7 +118,11 @@ fn only_whom_the_keeper_lets_reads() {
     let w = World::new();
     w.picture("ben", "a1", "p1", "Sea");
     for i in [json!({"in": album("a1")}), json!({"in": {"type": "house.picture", "id": "p1"}}), json!({"in": {"type": "songs.song", "id": "s"}})] {
-        assert_eq!(w.call("ben", "history.list", i).unwrap_err().category, Category::NotFound);
+        // ben may neither; cy sees it, and its history is more than that; nobody is let in by the second question alone
+        for who in ["ben", "cy", "dan"] {
+            let e = w.call(who, "history.list", i.clone()).unwrap_err();
+            assert_eq!((e.category, e.message.as_str()), (Category::NotFound, "item not found"), "{who}");
+        }
     }
     assert_eq!(w.call("ada", "history.list", json!({"in": {"type": "songs.song", "id": "s"}})).unwrap_err().category, Category::NotFound, "nobody keeps it");
     assert_eq!(w.call("ada", "history.list", json!({"in": {"type": "house.album:a1", "id": "s"}})).unwrap_err().category, Category::Invalid);

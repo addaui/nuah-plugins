@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What happened to any item, by whom and when. This plugin knows no item: a plugin says at the point `history.event` which events are worth
-//! remembering and what each is about, and whoever keeps an item says at the point `history.item` whether a person may read its history.
+//! remembering and what each is about. Who may not see an item (`@nuah/access`) reads nothing of its history, and since a history tells more than
+//! the item does, whoever keeps it says at the point `history.item` which of the others may.
 //!
 //! An item may belong to a whole (a task to its project). The whole decides who reads, and can be read with everything in it.
 
@@ -67,14 +68,14 @@ impl Plugin for History {
         serde_json::from_value(json!({
             "id": ID, "version": "0.1.0", "name": "History", "namespaces": ["history"],
             "description": "What happened to any item, by whom and when. Whoever keeps the item says who may read it",
-            "requires": {"extension_points": ["history.item@^1"]},
+            "requires": {"plugins": [nuah_access::ID], "capabilities": ["call:@nuah/access:access.may"], "extension_points": ["history.item@^1"]},
             "defines": {"extension_points": {
                 "history.event": {"policy": "many", "version": "1.0.0",
                     "description": "Events worth remembering. For each `kind`: `on`, where the event names the item it happened to (a `path` into what it says, and the item's `type` unless the event tells it), and `in`, the same for the whole the item belongs to. An event that names neither is not kept. With `merge`, what one person does to one item within so many minutes is one entry; with `forget`, the event ends the item, and its history with everything in it goes. With `elsewhere`, another plugin tells it in a feed of the item (a comment), so the history leaves it out there. An event marked `cascade` is part of another one and is not kept",
                     "input": {"type": "object"}, "data": {"type": "object", "required": ["events"], "properties": {"events": {"type": "array", "items": {"type": "object", "required": ["kind", "on"], "additionalProperties": false, "properties": {
                         "kind": {"type": "string"}, "on": place, "in": place, "merge": {"type": "integer", "minimum": 1, "maximum": 1440}, "forget": {"type": "boolean"}, "elsewhere": {"type": "boolean"}}}}}}},
                 "history.item": {"policy": "first", "version": "1.0.0",
-                    "description": "Whether the person asking may read the history of an item and of everything in it. A plugin answers `{}` for an item it keeps when they may, and null for any other and when they may not",
+                    "description": "Whether the person asking, who may see the item, may also read its history and that of everything in it. It tells more than the item does: who did what, and what is gone. A plugin answers `{}` for an item it keeps when they may, and null for any other and when they may not. It can only take away: whoever may not see the item (`access.item`) is refused before this is asked",
                     "input": {"type": "object", "required": ["on"], "properties": {"on": item}}, "output": {"type": ["object", "null"]}}}},
             "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "exports.part", "optional": true, "data": {"parts": ["history"]}}],
             "permissions": {
@@ -98,7 +99,7 @@ impl Plugin for History {
     fn bind(&self, b: &mut Bindings) {
         b.op("history.list", |tx, i| {
             let whole = key(&i["in"])?;
-            if tx.extension_call(ITEM, json!({"on": i["in"]}))?.is_null() {
+            if nuah_access::may(tx, &i["in"])?.is_none() || tx.extension_call(ITEM, json!({"on": i["in"]}))?.is_null() {
                 return Err(Error::not_found("item"));
             }
             let mut q = Query::new().eq("in", whole.as_str());
@@ -168,7 +169,7 @@ impl Plugin for History {
                 None => (0, None),
             };
             let limit = i["limit"].as_u64().unwrap_or(500).clamp(1, 1000) as usize;
-            let (mut items, mut known) = (vec![], i["after"].is_string());
+            let (mut items, mut known, mut told_empty) = (vec![], i["after"].is_string(), false);
             for (n, on) in i["on"].as_array().into_iter().flatten().enumerate().skip(from) {
                 let page = |items: Vec<Value>, c: &str| Ok(json!({"name": "history", "items": items, "next": format!("{n}|{c}")}));
                 if items.len() == limit {
@@ -176,6 +177,10 @@ impl Plugin for History {
                 }
                 let whole = last_in(tx, &key(on)?)?;
                 if whole.as_ref().is_some_and(|w| i["in"].as_array().is_some_and(|told| told.contains(w))) {
+                    continue;
+                }
+                // of items with nothing kept, one is enough to know whether there is a history to speak of: a thousand would be as many questions
+                if whole.is_none() && tx.query(ENTRIES, &Query::new().eq("in", key(on)?.as_str()).limit(1))?.items.is_empty() && std::mem::replace(&mut told_empty, true) {
                     continue;
                 }
                 let mut ask = json!({"in": on, "limit": limit - items.len()});

@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 const PICS: &str = "pics.pictures";
 
-/// Pictures with an owner; one may hang under another. Whoever is named a keeper looks after all links to it.
+/// Pictures with an owner; one may hang under another. Links to one with a keeper belong to it: the keeper looks after them all. One that hung
+/// in a room and was deleted is asked about through the room, which only its owner sees.
 struct Pics;
 fn picture(d: &Doc) -> Value {
     json!({"id": d.id, "rev": d.rev, "about": {"title": d.body["title"]}, "data": {"words": d.body["words"]}})
@@ -17,8 +18,8 @@ impl Plugin for Pics {
     fn manifest(&self) -> Manifest {
         let any = json!({"type": "object"});
         serde_json::from_value(json!({"id": "@test/pics", "version": "1", "namespaces": ["pics"], "requires": {"capabilities": ["emit"]},
-            "provides": [{"extension_point": "sharing.item", "optional": true, "data": {"types": ["pics.picture"], "ends": [{"kind": "pics.burned", "type": "pics.picture", "path": "picture"}]}}],
-            "data": {"schema": {"version": 1, "collections": {PICS: {"type": "object", "x-refs": "complete", "properties": {"title": {"type": "string"}, "words": {"type": "string"}, "owner": {"type": "string"}, "keeper": {"type": "string"}, "under": {"type": "string", "index": true}}}}}},
+            "provides": [{"extension_point": "access.item", "optional": true, "data": {"types": ["pics.picture", "pics.room"]}}, {"extension_point": "sharing.item", "optional": true, "data": {"types": ["pics.picture"], "ends": [{"kind": "pics.burned", "type": "pics.picture", "path": "picture"}]}}],
+            "data": {"schema": {"version": 1, "collections": {PICS: {"type": "object", "x-refs": "complete", "properties": {"title": {"type": "string"}, "words": {"type": "string"}, "owner": {"type": "string"}, "keeper": {"type": "string"}, "looker": {"type": "string"}, "under": {"type": "string", "index": true}}}}}},
             "events": {"pics.burned": {}},
             "operations": {"pics.save": {"kind": "command", "input": any, "output": any}, "pics.remove": {"kind": "command", "input": any, "output": any}, "pics.burn": {"kind": "command", "input": any, "output": any}}}))
         .unwrap()
@@ -37,17 +38,24 @@ impl Plugin for Pics {
             tx.emit("pics.burned", Audience::subject("nobody"), json!({"picture": i["id"]}))?;
             Ok(json!({}))
         });
+        b.provide("access.item", |tx, i| who_may(tx, i));
         b.provide("sharing.item", |tx, i| {
             if i["on"]["type"] != "pics.picture" {
                 return Ok(Value::Null);
             }
-            let Some(d) = tx.get(PICS, i["on"]["id"].as_str().unwrap())? else { return Ok(json!({"gone": true})) };
-            let (owns, keeps) = (d.body["owner"] == i["by"], d.body["keeper"] == i["by"]);
+            let Some(d) = tx.get(PICS, i["on"]["id"].as_str().unwrap())? else {
+                let mut said = json!({"gone": true});
+                if let Some(room) = i["options"]["room"].as_str() {
+                    said["in"] = json!({"type": "pics.room", "id": room});
+                }
+                return Ok(if i["ask"] == "stands" { said } else { Value::Null });
+            };
+            let common = d.body["keeper"].is_string();
             Ok(match i["ask"].as_str().unwrap() {
-                "may" if owns => json!({"title": d.body["title"], "can": ["share"], "one": d.body["title"] == "Single"}),
-                "may" if keeps => json!({"title": d.body["title"], "can": ["share", "manage"]}),
-                "stands" if owns => json!({}),
-                "copy" if owns => {
+                "about" if i["options"]["frame"] == "none" => Value::Null,
+                "about" => json!({"title": d.body["title"], "one": d.body["title"] == "Single", "common": common}),
+                "stands" => json!({"common": common}),
+                "copy" => {
                     let mut all = vec![d.clone()];
                     if i["options"]["children"] == true {
                         all.extend(tx.query(PICS, &Query::new().eq("under", d.id.as_str()).limit(1000))?.items);
@@ -65,13 +73,41 @@ impl Plugin for Pics {
     }
 }
 
+/// Who may do what with pictures and rooms, about whoever asks or somebody who is not there.
+fn who_may(tx: &mut Tx, i: Value) -> Result<Value> {
+    let (items, who) = (i["items"].as_array().unwrap(), i["who"].as_str().unwrap_or(&tx.who().subject).to_string());
+    if !items[0]["type"].as_str().unwrap().starts_with("pics.") {
+        return Ok(Value::Null);
+    }
+    if tx.get(PICS, "down")?.is_some() {
+        return Err(Error::internal("no disk"));
+    }
+    let mut out = vec![];
+    for x in items {
+        let id = x["id"].as_str().unwrap();
+        if x["type"] == "pics.room" {
+            out.push(if id == format!("room of {who}") { json!({"can": ["see"]}) } else { Value::Null });
+            continue;
+        }
+        let d = tx.get(PICS, id)?;
+        let is = |k: &str| d.as_ref().is_some_and(|d| d.body[k] == who.as_str());
+        out.push(match () {
+            _ if is("keeper") => json!({"can": ["see", "share", "manage"]}),
+            _ if is("owner") => json!({"can": ["see", "change", "share", "manage"]}),
+            _ if is("looker") => json!({"can": ["see"]}),
+            _ => Value::Null,
+        });
+    }
+    Ok(json!({"items": out}))
+}
+
 struct World {
     core: Core,
 }
 const PASSWORD: &str = "made-up-passw0rd";
 fn profile(list: &[Arc<dyn Plugin>]) -> Profile {
     let mut p = Profile { name: "t".into(), enabled: list.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
-    p.grants.insert("@nuah/sharing".into(), ["emit", "event:@test/pics:pics.burned"].map(String::from).into());
+    p.grants.insert("@nuah/sharing".into(), ["emit", "call:@nuah/access:access.may", "event:@test/pics:pics.burned"].map(String::from).into());
     p.grants.insert("@test/pics".into(), vec!["emit".into()]);
     p.permissions.insert("sharing.import".into(), vec!["mover".into()]);
     p
@@ -83,12 +119,12 @@ fn start(list: Vec<Arc<dyn Plugin>>, mut p: Profile) -> Core {
     }
     if !p.enabled.iter().any(|e| e == "@test/pics") {
         p.grants.remove("@test/pics");
-        p.grants.insert("@nuah/sharing".into(), vec!["emit".into()]);
+        p.grants.insert("@nuah/sharing".into(), vec!["emit".into(), "call:@nuah/access:access.may".into()]);
     }
     Core::start(&Distribution { name: "t".into(), catalog: Catalog(list), profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()))
 }
 fn parts(auth: Arc<dyn Plugin>, pics: bool) -> Vec<Arc<dyn Plugin>> {
-    let mut l: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), auth, Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Sharing::default())];
+    let mut l: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), auth, Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(Sharing::default())];
     if pics {
         l.push(Arc::new(Pics));
     }
@@ -422,4 +458,62 @@ fn links_from_elsewhere_keep_their_id_pin_and_release_and_come_in_once() {
     assert_eq!(w.ok(&mover(), "sharing.import", again)["imported"], 0);
     assert_eq!(reason(open("")), "sharing.pin_required");
     assert_eq!(open("12345678").unwrap()["part"]["data"]["words"], "old");
+}
+
+/// Seeing a picture is not sharing it, and a link to one is known only to who made it unless the keeper of the item says it belongs to the item.
+#[test]
+fn whoever_only_sees_an_item_can_not_share_it() {
+    let w = World::new();
+    let (ann, ben, cy) = (w.who("ann"), w.who("ben"), w.who("cy"));
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves", "looker": cy.subject}));
+    let l = w.share(&ann, "p1", json!({}));
+    let known = |p: &Identity| w.ok(p, "sharing.list", json!({"on": pic("p1")}))["links"].as_array().unwrap().iter().map(|l| l["manage"] == true).collect::<Vec<_>>();
+    let create = |p: &Identity, more: Value| reason(w.call(p, "sharing.create", more));
+    assert_eq!(create(&cy, json!({"on": pic("p1")})), "NotFound");
+    assert_eq!(known(&cy), Vec::<bool>::new());
+    // now they belong to the picture, and stand though ann may no longer share it
+    w.save(&ann, "p1", json!({"keeper": ben.subject, "owner": "nobody"}));
+    assert_eq!((known(&ben), known(&cy)), (vec![true], vec![false]));
+    assert_eq!(w.words(&l), "waves");
+    assert_eq!(create(&cy, json!({"on": pic("p1")})), "NotFound");
+    // whoever keeps it may still refuse a way of sharing it to somebody who may share it
+    assert_eq!(create(&ben, json!({"on": pic("p1"), "options": {"frame": "none"}})), "NotFound");
+}
+
+/// What was deleted is no right that was lost, but the place it was in may be: its maker must still see that.
+#[test]
+fn a_release_of_what_is_gone_stands_while_its_maker_sees_the_place_it_was_in() {
+    let w = World::new();
+    let ann = w.who("ann");
+    let mut links = vec![];
+    for (p, room) in [("p1", format!("room of {}", ann.subject)), ("p2", "room of somebody else".into())] {
+        w.save(&ann, p, json!({"title": "Sea", "words": "waves"}));
+        links.push(w.share(&ann, p, json!({"options": {"room": room}})));
+    }
+    assert!(links.iter().all(|l| w.words(l) == "waves"));
+    for p in ["p1", "p2"] {
+        w.ok(&ann, "pics.remove", json!({"id": p}));
+    }
+    assert_eq!(w.words(&links[0]), "waves");
+    assert_eq!(reason(w.stranger("sharing.open", json!({"id": links[1]["id"]}))), "NotFound");
+    let manage = |l: &Value| w.ok(&ann, "sharing.list", json!({"id": l["id"]}))["links"][0]["manage"].clone();
+    assert_eq!((manage(&links[0]), manage(&links[1])), (json!(true), json!(false)));
+}
+
+/// While nobody can say who may do what, nothing is shown, not even a release that is already here, and the visitor learns nothing.
+#[test]
+fn a_link_opens_for_nobody_while_the_keeper_cannot_answer() {
+    let w = World::new();
+    let ann = w.who("ann");
+    w.save(&ann, "p1", json!({"title": "Sea", "words": "waves"}));
+    let links = [w.share(&ann, "p1", json!({"mode": "live"})), w.share(&ann, "p1", json!({"mode": "pinned"}))];
+    w.save(&ann, "down", json!({}));
+    for l in &links {
+        for (op, more) in [("sharing.open", json!({"id": l["id"]})), ("sharing.file", json!({"id": l["id"], "item": pic("p1")}))] {
+            let e = w.stranger(op, more).unwrap_err();
+            assert!(e.category == Category::Internal && e.reason.is_none() && !e.params.to_string().contains("pics"), "{op}: {e:?}");
+        }
+    }
+    w.ok(&ann, "pics.remove", json!({"id": "down"}));
+    assert!(links.iter().all(|l| w.words(l) == "waves"));
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Comments on anything: a task, a page, a picture. An item is named by its kind and id (`tasks.task`, `t1`), as the index of entities
-//! names it. This plugin keeps the comments and their answers (one level) and knows nothing about the item: whoever keeps it answers the
-//! point `comments.item` with what the person may do there and who hears of it. An item nobody answers for has no comments.
+//! names it. This plugin keeps the comments and their answers (one level) and knows nothing about the item. Who may read, write and look
+//! after them is who may see, change and manage the item, as `@nuah/access` says; whoever keeps the item answers the point `comments.item`
+//! with who hears of them. An item nobody answers for has no comments.
 
 #![recursion_limit = "256"]
 
+use nuah_access::Rights;
 use nuah_kernel::*;
 use nuah_richtext as richtext;
 use serde_json::{json, Value};
@@ -54,32 +56,33 @@ fn all(tx: &Tx, q: Query) -> Result<Vec<Doc>> {
     }
 }
 
-/// What the keeper of an item says of it to this person.
+/// An item this person may see, and what its keeper says of the comments on it.
 struct Item {
     audience: Audience,
     about: Value,
-    can: Vec<String>,
+    rights: Rights,
 }
 
-impl Item {
-    fn may(&self, what: &str) -> bool {
-        self.can.iter().any(|c| c == what)
+/// What the keeper says of comments on an item. None on one that takes no comments, whatever this person may do with it.
+fn said(tx: &mut Tx, on: &Value, rights: Option<Rights>) -> Result<Option<Item>> {
+    let Some(rights) = rights else { return Ok(None) };
+    let got = tx.extension_call(POINT, json!({"on": on}))?;
+    if got.is_null() {
+        return Ok(None);
     }
+    let audience = serde_json::from_value(got["audience"].clone()).map_err(|e| Error::internal(format!("{POINT}: the audience: {e}")))?;
+    Ok(Some(Item { audience, about: got["about"].clone(), rights }))
 }
 
 fn item(tx: &mut Tx, on: &Value) -> Result<Item> {
     check_kind(on)?;
-    let got = tx.extension_call(POINT, json!({"on": on}))?;
-    if got.is_null() {
-        return Err(Error::not_found("item"));
-    }
-    let audience = serde_json::from_value(got["audience"].clone()).map_err(|e| Error::internal(format!("{POINT}: the audience: {e}")))?;
-    Ok(Item { audience, about: got["about"].clone(), can: strings(&got["can"]) })
+    let rights = nuah_access::may(tx, on)?;
+    said(tx, on, rights)?.ok_or_else(|| Error::not_found("item"))
 }
 
 fn writable(tx: &mut Tx, on: &Value) -> Result<Item> {
     let it = item(tx, on)?;
-    if !it.may("write") {
+    if !it.rights.may("change") {
         return Err(Error::reason(Category::Denied, "comments.read_only", "You may read the comments here, not write any"));
     }
     Ok(it)
@@ -134,6 +137,56 @@ fn open(got: Result<Value>) -> Result<Option<Value>> {
     }
 }
 
+/// The comments on an item this person may see, a page of them.
+fn listed(tx: &Tx, it: &Item, i: &Value) -> Result<Value> {
+    let limit = i["limit"].as_u64().unwrap_or(200) as usize;
+    let mut q = Query::new().eq("on", key(&i["on"]).as_str());
+    if i["roots"] == true {
+        q = q.eq("parent", Value::Null);
+    }
+    for k in ["parent", "place"] {
+        if let Some(v) = i[k].as_str() {
+            q = q.eq(k, v);
+        }
+    }
+    // the rest of the moment the page before stopped in, then what lies beyond it
+    let mut rows: Vec<Doc> = vec![];
+    let mut moment = |tx: &Tx, q: &Query, at: i64, id: &str| -> Result<()> {
+        rows = all(tx, q.clone().eq("at", at))?;
+        rows.retain(|d| d.id.as_str() > id);
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(())
+    };
+    let mut next = Value::Null;
+    if i["newest"] == true {
+        let before = i["before"].as_i64().unwrap_or(i64::MAX);
+        if let Some(tie) = i["tie"].as_str() {
+            moment(tx, &q, before, tie)?;
+        }
+        rows.extend(tx.query(COMMENTS, &q.lt("at", before).desc("at").limit(limit))?.items);
+    } else {
+        if let Some(b) = i["before"].as_i64() {
+            q = q.lt("at", b);
+        }
+        if let Some(c) = i["after"].as_str() {
+            let (at, id) = place_of(c.into())?;
+            moment(tx, &q, at, &id)?;
+            q = q.gt("at", at);
+        }
+        rows.extend(tx.query(COMMENTS, &q.asc("at").limit(limit + 1))?.items);
+        if rows.len() > limit {
+            next = json!(format!("{}:{}", rows[limit - 1].body["at"].as_i64().unwrap_or(0), rows[limit - 1].id));
+        }
+    }
+    rows.truncate(limit);
+    let me = tx.who().subject.clone();
+    Ok(json!({"next": next, "comments": rows.iter().map(|d| {
+        let mut v = view(d);
+        v["can_remove"] = json!(it.rights.may("change") && (it.rights.may("manage") || text(&d.body, "author") == me));
+        v
+    }).collect::<Vec<_>>()}))
+}
+
 pub struct Comments;
 
 impl Plugin for Comments {
@@ -148,12 +201,12 @@ impl Plugin for Comments {
             "participants": {"type": "array", "items": {"type": "string"}}, "can_remove": {"type": "boolean"}}});
         serde_json::from_value(json!({
             "id": ID, "version": "0.1.0", "name": "Comments", "namespaces": ["comments"],
-            "description": "Comments and answers on anything: a task, a page, a picture. Whoever keeps the item says who may read and write them",
-            "requires": {"capabilities": ["emit"], "extension_points": ["comments.item@^1"]},
+            "description": "Comments and answers on anything: a task, a page, a picture. Who may see the item reads them, and who may change it writes them",
+            "requires": {"plugins": [nuah_access::ID], "capabilities": ["emit", "call:@nuah/access:access.may"], "extension_points": ["comments.item@^1"]},
             "defines": {"extension_points": {"comments.item": {"policy": "first", "version": "1.0.0",
-                "description": "What the person asking may do with the comments on an item. A plugin answers for the items it keeps, and null for any other and for one this person may not see. `can` holds `write` for who may comment and `manage` for who may remove anyone's; without either they may read. `audience` hears of every comment, and `about` is told with it",
+                "description": "The comments on an item, from the plugin that keeps it: `audience` hears of every one, and `about` is told with it. Null for an item of another plugin and for one that takes no comments now. Who may read, write or look after them is not asked here: that is who may see, change or manage the item (`access.item`), and it was asked before",
                 "input": {"type": "object", "required": ["on"], "properties": {"on": on}},
-                "output": {"type": ["object", "null"], "required": ["audience"], "properties": {"audience": {"type": "object"}, "can": {"type": "array", "items": {"type": "string", "enum": ["write", "manage"]}}, "about": {"type": "object"}}}}}},
+                "output": {"type": ["object", "null"], "required": ["audience"], "additionalProperties": false, "properties": {"audience": {"type": "object"}, "about": {"type": "object"}}}}}},
             "provides": [{"extension_point": "activity.source", "optional": true}, {"extension_point": "exports.part", "optional": true, "data": {"parts": ["comments"]}}, {"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "comments.added", "kind": "comments.added", "title": "A comment is added", "icon": "comment",
                 "fields": [{"name": "comment", "title": "Comment", "path": "text"}, {"name": "by", "title": "Written by", "path": "comment.author_display"}]}]}}],
             "permissions": {
@@ -172,6 +225,9 @@ impl Plugin for Comments {
                     "input": {"type": "object", "required": ["on"], "additionalProperties": false, "properties": {"on": on, "place": place, "roots": {"type": "boolean"}, "parent": id, "newest": {"type": "boolean"}, "before": {"type": "integer"}, "tie": id,
                         "after": {"type": "string", "maxLength": 300, "description": "`next` of the page before"}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}},
                     "output": {"type": "object", "required": ["comments"], "properties": {"comments": {"type": "array", "items": one}, "next": maybe("string")}}},
+                "comments.each": {"kind": "query", "permission": "comments.read", "description": "The comments on several items, one item after the other and oldest first. An item you cannot see, or that takes none, is passed over; `known` when there was one that is not",
+                    "input": {"type": "object", "required": ["on"], "additionalProperties": false, "properties": {"on": {"type": "array", "minItems": 1, "maxItems": 500, "items": on}, "after": {"type": "string", "maxLength": 300, "description": "`next` of the page before"}, "limit": {"type": "integer", "minimum": 1, "maximum": 500}}},
+                    "output": {"type": "object", "required": ["comments", "known"], "properties": {"comments": {"type": "array", "items": one}, "known": {"type": "boolean"}, "next": maybe("string")}}},
                 "comments.counts": {"kind": "query", "permission": "comments.read", "description": "How many comments, without their answers, each part of an item has",
                     "input": {"type": "object", "required": ["on"], "additionalProperties": false, "properties": {"on": on}}, "output": {"type": "object", "required": ["counts"], "properties": {"counts": {"type": "object"}}}},
                 "comments.remove": {"kind": "command", "permission": "comments.write", "description": "Remove a comment and its answers (whoever wrote it, or whoever looks after the item)", "output": {"type": "object", "required": ["on"], "properties": {"on": on}},
@@ -219,52 +275,36 @@ impl Plugin for Comments {
         });
         b.op("comments.list", |tx, i| {
             let it = item(tx, &i["on"])?;
-            let limit = i["limit"].as_u64().unwrap_or(200) as usize;
-            let mut q = Query::new().eq("on", key(&i["on"]).as_str());
-            if i["roots"] == true {
-                q = q.eq("parent", Value::Null);
-            }
-            for k in ["parent", "place"] {
-                if let Some(v) = i[k].as_str() {
-                    q = q.eq(k, v);
-                }
-            }
-            // the rest of the moment the page before stopped in, then what lies beyond it
-            let mut rows: Vec<Doc> = vec![];
-            let mut moment = |tx: &Tx, q: &Query, at: i64, id: &str| -> Result<()> {
-                rows = all(tx, q.clone().eq("at", at))?;
-                rows.retain(|d| d.id.as_str() > id);
-                rows.sort_by(|a, b| a.id.cmp(&b.id));
-                Ok(())
+            listed(tx, &it, &i)
+        });
+        // Everybody's right is asked for all the items together: a project of a thousand tasks is one question for every two hundred.
+        b.op("comments.each", |tx, i| {
+            let on = i["on"].as_array().cloned().unwrap_or_default();
+            on.iter().try_for_each(check_kind)?;
+            // where the page before stopped: at which of the items, and how far into its comments
+            let (from, mut after) = match i["after"].as_str() {
+                Some(c) => c.split_once('|').and_then(|(n, c)| Some((n.parse::<usize>().ok()?, Some(c.to_string()).filter(|c| !c.is_empty())))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))?,
+                None => (0, None),
             };
-            let mut next = Value::Null;
-            if i["newest"] == true {
-                let before = i["before"].as_i64().unwrap_or(i64::MAX);
-                if let Some(tie) = i["tie"].as_str() {
-                    moment(tx, &q, before, tie)?;
+            let limit = i["limit"].as_u64().unwrap_or(500) as usize;
+            let (mut out, mut known) = (vec![], false);
+            let rest = on.get(from..).unwrap_or_default();
+            let rights = if rest.is_empty() { vec![] } else { nuah_access::may_each(tx, rest)? };
+            for (n, (on, rights)) in rest.iter().zip(rights).enumerate() {
+                let page = |out: Vec<Value>, c: &str| Ok(json!({"comments": out, "known": true, "next": format!("{}|{c}", from + n)}));
+                if out.len() == limit {
+                    return page(out, "");
                 }
-                rows.extend(tx.query(COMMENTS, &q.lt("at", before).desc("at").limit(limit))?.items);
-            } else {
-                if let Some(b) = i["before"].as_i64() {
-                    q = q.lt("at", b);
-                }
-                if let Some(c) = i["after"].as_str() {
-                    let (at, id) = place_of(c.into())?;
-                    moment(tx, &q, at, &id)?;
-                    q = q.gt("at", at);
-                }
-                rows.extend(tx.query(COMMENTS, &q.asc("at").limit(limit + 1))?.items);
-                if rows.len() > limit {
-                    next = json!(format!("{}:{}", rows[limit - 1].body["at"].as_i64().unwrap_or(0), rows[limit - 1].id));
+                let after = after.take(); // belongs to this item only, also when it was closed since
+                let Some(it) = said(tx, on, rights)? else { continue };
+                known = true;
+                let got = listed(tx, &it, &json!({"on": on, "limit": limit - out.len(), "after": after}))?;
+                out.extend(got["comments"].as_array().into_iter().flatten().cloned());
+                if let Some(c) = got["next"].as_str() {
+                    return page(out, c);
                 }
             }
-            rows.truncate(limit);
-            let me = tx.who().subject.clone();
-            Ok(json!({"next": next, "comments": rows.iter().map(|d| {
-                let mut v = view(d);
-                v["can_remove"] = json!(it.may("write") && (it.may("manage") || text(&d.body, "author") == me));
-                v
-            }).collect::<Vec<_>>()}))
+            Ok(json!({"comments": out, "known": known, "next": null}))
         });
         // The comments on an item, for a feed about it: the answers to one are told by how many there are.
         b.provide("activity.source", |tx, i| {
@@ -284,34 +324,19 @@ impl Plugin for Comments {
             if i["of"].as_str().is_some_and(|p| p != ID) {
                 return Ok(Value::Null);
             }
-            // where the page before stopped: at which of the items, and how far into its comments
-            let (from, mut after) = match i["after"].as_str() {
-                Some(c) => c.split_once('|').and_then(|(n, c)| Some((n.parse::<usize>().ok()?, Some(c.to_string()).filter(|c| !c.is_empty())))).ok_or_else(|| Error::invalid("after", "is not a place in this list"))?,
-                None => (0, None),
-            };
-            let limit = i["limit"].as_u64().unwrap_or(500).clamp(1, 500) as usize;
-            let (mut items, mut known) = (vec![], i["after"].is_string());
-            for (n, on) in i["on"].as_array().into_iter().flatten().enumerate().skip(from) {
-                let page = |items: Vec<Value>, c: &str| Ok(json!({"name": "comments", "items": items, "next": format!("{n}|{c}")}));
-                if items.len() == limit {
-                    return page(items, "");
-                }
-                let mut ask = json!({"on": on, "limit": limit - items.len()});
-                if let Some(c) = after.take() {
-                    ask["after"] = json!(c);
-                }
-                let Some(got) = open(tx.call("comments.list", ask))? else { continue };
-                known = true;
-                for c in got["comments"].as_array().into_iter().flatten() {
-                    let mut c = c.clone();
-                    c.as_object_mut().map(|c| c.remove("can_remove"));
-                    items.push(c);
-                }
-                if let Some(c) = got["next"].as_str() {
-                    return page(items, c);
-                }
+            let mut ask = json!({"on": i["on"], "limit": i["limit"].as_u64().unwrap_or(500).clamp(1, 500)});
+            if i["after"].is_string() {
+                ask["after"] = i["after"].clone();
             }
-            Ok(if known { json!({"name": "comments", "items": items}) } else { Value::Null })
+            let Some(got) = open(tx.call("comments.each", ask))? else { return Ok(Value::Null) };
+            if got["known"] != true && !i["after"].is_string() {
+                return Ok(Value::Null);
+            }
+            let mut items = got["comments"].as_array().cloned().unwrap_or_default();
+            items.iter_mut().filter_map(Value::as_object_mut).for_each(|c| {
+                c.remove("can_remove");
+            });
+            Ok(json!({"name": "comments", "items": items, "next": got["next"]}))
         });
         b.op("comments.counts", |tx, i| {
             item(tx, &i["on"])?;
@@ -329,7 +354,7 @@ impl Plugin for Comments {
             let c = tx.get(COMMENTS, text(&i, "id"))?.filter(|c| i["on"].is_null() || c.body["on"] == key(&i["on"]).as_str()).ok_or_else(gone)?;
             // one on an item this person cannot see is one they cannot see
             let it = writable(tx, &view(&c)["on"]).map_err(|e| if e.category == Category::NotFound { gone() } else { e })?;
-            if !it.may("manage") && text(&c.body, "author") != tx.who().subject {
+            if !it.rights.may("manage") && text(&c.body, "author") != tx.who().subject {
                 return Err(Error::reason(Category::Denied, "comments.not_yours", "Only who wrote it, or who looks after the item, can remove a comment"));
             }
             for r in all(tx, Query::new().eq("parent", c.id.as_str()))? {

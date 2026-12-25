@@ -2,9 +2,9 @@
 //! Any item shown by link to people who do not use the app. A **link** says what is shown, to whom (anyone, anyone with a PIN, anyone
 //! signed in, named people) and which version: **live**, or **pinned** to a **release**, a copy made by "publish". Reading only.
 //!
-//! This plugin knows no item. Whoever keeps one answers the point `sharing.item`: may this person share it, does the right of whoever
-//! shared it still stand, what does a reader see of it. That is asked at every opening, so a link never outlives the right it was made
-//! with. An item that was deleted is not a right that was lost: a release of it stays.
+//! This plugin knows no item. Who may share one, `@nuah/access` says: about the person asking, and at every opening about whoever made the
+//! link, so a link never outlives the right it was made with. Whoever keeps the item answers the point `sharing.item`: what a reader sees
+//! of it, and what a link to it stands on. An item that was deleted is not a right that was lost: a release of it stays.
 
 #![recursion_limit = "256"]
 
@@ -111,8 +111,8 @@ fn fresh_pin() -> String {
 
 // ---- what the keeper of an item says -------------------------------------------------------------------
 
-fn ask(tx: &mut Tx, what: &str, on: &Value, by: &str, options: &Value) -> Result<Value> {
-    tx.extension_call(POINT, json!({"ask": what, "on": on, "by": by, "options": options}))
+fn ask(tx: &mut Tx, what: &str, on: &Value, options: &Value) -> Result<Value> {
+    tx.extension_call(POINT, json!({"ask": what, "on": on, "options": options}))
 }
 
 /// What the person asking may do with the links to an item.
@@ -127,10 +127,18 @@ struct May {
 }
 
 fn may(tx: &mut Tx, on: &Value, options: &Value) -> Result<May> {
-    let me = tx.who().subject.clone();
-    let got = ask(tx, "may", on, &me, options)?;
-    let can = |w: &str| got["can"].as_array().is_some_and(|c| c.iter().any(|x| x == w));
-    Ok(May { title: got["title"].clone(), share: can("share"), manage: can("manage"), see: can("see"), one: got["one"] == true, gone: got["gone"] == true })
+    let Some(can) = nuah_access::may(tx, on)? else {
+        // one that is gone is not told apart from one that is hidden there, so its keeper says it; whoever may not see where it was has lost it
+        let got = ask(tx, "stands", on, options)?;
+        let gone = got["gone"] == true && (!got["in"].is_object() || nuah_access::may(tx, &got["in"])?.is_some());
+        return Ok(May { gone, ..May::default() });
+    };
+    let got = ask(tx, "about", on, options)?;
+    if got.is_null() {
+        return Ok(May::default());
+    }
+    let all = got["common"] == true;
+    Ok(May { title: got["title"].clone(), share: can.may("share"), manage: all && can.may("manage"), see: all, one: got["one"] == true, gone: false })
 }
 
 /// What a link shows: its parts, the one that opens first, and the items whose files belong to it.
@@ -149,10 +157,10 @@ fn maker_is_here(tx: &Tx, link: &Doc) -> Result<bool> {
 
 /// An item as it is now, by the right of whoever shared it; none when that right or the item is gone.
 fn copy(tx: &mut Tx, link: &Doc) -> Result<Option<Copy>> {
-    if !maker_is_here(tx, link)? {
+    if !stands(tx, link)? {
         return Ok(None);
     }
-    let mut got = ask(tx, "copy", &item_of(link), text(&link.body, "created_by"), &link.body["options"])?;
+    let mut got = ask(tx, "copy", &item_of(link), &link.body["options"])?;
     let Value::Array(parts) = got["parts"].take() else { return Ok(None) };
     // more than a link may hold is refused, so nobody takes a part for the whole
     if parts.len() > MAX_PARTS {
@@ -163,8 +171,21 @@ fn copy(tx: &mut Tx, link: &Doc) -> Result<Option<Copy>> {
     Ok(Some(Copy { parts, home: got["home"].take(), shows, about }))
 }
 
+/// Whether whoever made a link may still share its item. Asked at every opening, whoever opens it.
 fn stands(tx: &mut Tx, link: &Doc) -> Result<bool> {
-    Ok(maker_is_here(tx, link)? && !ask(tx, "stands", &item_of(link), text(&link.body, "created_by"), &link.body["options"])?.is_null())
+    if !maker_is_here(tx, link)? {
+        return Ok(false);
+    }
+    let (on, by) = (item_of(link), text(&link.body, "created_by"));
+    let got = ask(tx, "stands", &on, &link.body["options"])?;
+    Ok(match () {
+        _ if got.is_null() => false,
+        // it belongs to the item and those who look after it, not to who made it
+        _ if got["common"] == true => true,
+        // nobody lost a right to what was deleted, unless they lost the place it was in
+        _ if got["gone"] == true => !got["in"].is_object() || nuah_access::may_for(tx, by, &got["in"])?.is_some(),
+        _ => nuah_access::may_for(tx, by, &on)?.is_some_and(|r| r.may("share")),
+    })
 }
 
 // ---- links ---------------------------------------------------------------------------------------------
@@ -392,7 +413,7 @@ fn file(tx: &mut Tx, pins: &Pins, i: &Value, signed: bool) -> Result<Value> {
     };
     let mut got = Value::Null;
     if shows.contains(&i["item"]) {
-        got = ask(tx, "file", &i["item"], text(&link.body, "created_by"), &json!({}))?;
+        got = ask(tx, "file", &i["item"], &json!({}))?;
     }
     if got["data"].is_null() { Err(Error::not_found("file")) } else { Ok(got) }
 }
@@ -491,14 +512,14 @@ impl Plugin for Sharing {
             "sharing.not_for_you": "This was not shared with you", "sharing.too_big": "A link shows at most 2,000 parts"});
         serde_json::from_value(json!({
             "id": "@nuah/sharing", "version": "0.1.0", "name": "Sharing", "namespaces": ["sharing"],
-            "description": "Share any item by link: with anyone, with a PIN, with people who are signed in or with named people; pinned to a release or kept live. Whoever keeps the item says who may, and what is shown",
-            "requires": {"capabilities": ["emit"], "extension_points": ["sharing.item@^1"]},
+            "description": "Share any item by link: with anyone, with a PIN, with people who are signed in or with named people; pinned to a release or kept live. Who may share the item may, for as long as they may",
+            "requires": {"plugins": [nuah_access::ID], "capabilities": ["emit", "call:@nuah/access:access.may"], "extension_points": ["sharing.item@^1", "access.may_for@^1"]},
             "defines": {"extension_points": {"sharing.item": {"policy": "first", "version": "1.0.0", "on_failure": "stop",
-                "description": "An item that can be shared, from whoever keeps it. A plugin answers for the items it keeps and null for any other. `may`: may the person `by`, who is the one asking, share it: `can` holds `share`, `manage` (look after every link to it) or `see` (know of them); `one` if it may have only one link. `stands`: is `by`, who shared it and is not there, still allowed to: `{}`, or null, and then the link shows nothing. `copy`: the same question, answered with what a reader sees now: `parts` (`about` is listed, `data` is shown when the part is opened; `rev` tells a change), the `home` part, the items it `shows` files of, and what is told `about` it with events. `file`: the bytes of one of those. `gone: true` says that this plugin keeps such items and this one is no more, and that nobody lost a right to it",
-                "input": {"type": "object", "required": ["ask", "on", "by", "options"], "additionalProperties": false, "properties": {"ask": {"type": "string", "enum": ["may", "stands", "copy", "file"]}, "on": item, "by": {"type": "string"}, "options": options}},
+                "description": "An item that can be shared, from whoever keeps it. A plugin answers for the items it keeps and null for any other. Who may share it is not asked here (`access.item` says it, about the person asking and at every opening about whoever made the link); an answer here can only take away. `about`, for somebody who may see it: its `title`, `one` if it may have only one link, and `common` if links to it belong to it and not to who made them: whoever may manage it looks after all of them, and whoever may see it knows of them. Null when it cannot be shared in this way now. `stands`, while nobody may be signed in: what a link to it stands on: `{}`, the right of whoever made it; `common`, the item alone; `gone`, for a kind this plugin keeps, that this one is no more and nobody lost a right to it, with `in`, what it was in, when that is still there, and then its maker must still see that. Null, and the link shows nothing. `copy`: what a reader sees now, asked only when the link stands: `parts` (`about` is listed, `data` is shown when the part is opened; `rev` tells a change), the `home` part, the items it `shows` files of, and what is told `about` it with events. `file`: the bytes of one of those",
+                "input": {"type": "object", "required": ["ask", "on", "options"], "additionalProperties": false, "properties": {"ask": {"type": "string", "enum": ["about", "stands", "copy", "file"]}, "on": item, "options": options}},
                 "data": {"type": "object", "required": ["types"], "additionalProperties": false, "properties": {"types": {"type": "array", "items": kind, "description": "The kinds of items that can be shared"},
                     "ends": {"type": "array", "description": "Events that end an item together with its links: the `path` in what the event says names it", "items": {"type": "object", "required": ["kind", "type", "path"], "additionalProperties": false, "properties": {"kind": {"type": "string"}, "type": kind, "path": {"type": "string"}}}}}},
-                "output": {"type": ["object", "null"], "properties": {"title": maybe("string"), "can": {"type": "array", "items": {"type": "string", "enum": ["share", "manage", "see"]}}, "one": {"type": "boolean"}, "gone": {"type": "boolean"},
+                "output": {"type": ["object", "null"], "additionalProperties": false, "properties": {"title": maybe("string"), "one": {"type": "boolean"}, "common": {"type": "boolean"}, "gone": {"type": "boolean"}, "in": item,
                     "parts": {"type": "array", "items": part}, "home": maybe("string"), "shows": {"type": "array", "items": item}, "about": {"type": "object"},
                     "name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "data": {"type": "string"}}}}}},
             "permissions": {

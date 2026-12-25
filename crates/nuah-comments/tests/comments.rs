@@ -12,21 +12,29 @@ struct Pictures;
 impl Plugin for Pictures {
     fn manifest(&self) -> Manifest {
         serde_json::from_value(json!({"id": "@test/pictures", "version": "1", "namespaces": ["pictures"], "scopes": ["pictures.friends"],
-            "requires": {"capabilities": ["emit"], "extension_points": ["comments.item@^1"]}, "provides": [{"extension_point": "comments.item"}],
+            "requires": {"capabilities": ["emit"], "extension_points": ["comments.item@^1", "access.item@^1"]}, "provides": [{"extension_point": "comments.item"}, {"extension_point": "access.item", "data": {"types": ["pictures.picture"]}}],
             "events": {"pictures.updated": {}, "pictures.removed": {}},
             "operations": {"pictures.tell": {"kind": "command", "input": {"type": "object"}, "output": {"type": "object"}}}}))
         .unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         b.scope("pictures.friends", |_, _, who| Ok(["ada", "ben", "cy"].contains(&who)));
-        b.provide("comments.item", |tx, i| {
-            let can = match (i["on"]["type"].as_str().unwrap(), tx.who().subject.as_str()) {
-                ("pictures.picture", "ada") => json!(["write", "manage"]),
-                ("pictures.picture", "ben") => json!(["write"]),
-                ("pictures.picture", "cy") => json!([]),
-                _ => return Ok(Value::Null),
+        b.provide("comments.item", |_, i| {
+            // it does not say who may read: that was asked before
+            if i["on"]["type"] != "pictures.picture" || i["on"]["id"] == "closed" {
+                return Ok(Value::Null);
+            }
+            Ok(json!({"audience": Audience::scope("pictures.friends", "all"), "about": {"album": "summer", "comment": "not mine to say"}}))
+        });
+        b.provide("access.item", |tx, i| {
+            let can = match tx.who().subject.as_str() {
+                "ada" => json!({"can": ["see", "change", "manage"]}),
+                "ben" => json!({"can": ["see", "change"]}),
+                "cy" => json!({"can": ["see"]}),
+                _ => Value::Null,
             };
-            Ok(json!({"audience": Audience::scope("pictures.friends", "all"), "can": can, "about": {"album": "summer", "comment": "not mine to say"}}))
+            let items = i["items"].as_array().unwrap();
+            Ok(if items[0]["type"] == "pictures.picture" { json!({"items": vec![can; items.len()]}) } else { Value::Null })
         });
         b.op("pictures.tell", |tx, i| {
             tx.emit(i["kind"].as_str().unwrap(), Audience::scope("pictures.friends", "all"), i["data"].clone())?;
@@ -63,14 +71,14 @@ impl World {
         World::with(true)
     }
     fn with(pictures: bool) -> World {
-        let mut on = vec!["@nuah/db-memory", "@test/everybody", "@nuah/policy-roles", "@nuah/clock-fixed", "@nuah/ids-random", "@nuah/comments"];
+        let mut on = vec!["@nuah/db-memory", "@test/everybody", "@nuah/policy-roles", "@nuah/clock-fixed", "@nuah/ids-random", "@nuah/access", "@nuah/comments"];
         if pictures {
             on.push("@test/pictures");
         }
         let clock = FixedClock::at(1_800_000_000_000);
-        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Comments), Arc::new(Pictures)]);
+        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(Comments), Arc::new(Pictures)]);
         let mut p = Profile { name: "t".into(), enabled: on.iter().map(|s| s.to_string()).collect(), ..Default::default() };
-        p.grants.insert("@nuah/comments".into(), vec!["emit".into(), "event:@test/pictures:pictures.updated".into(), "event:@test/pictures:pictures.removed".into()]);
+        p.grants.insert("@nuah/comments".into(), vec!["emit".into(), "call:@nuah/access:access.may".into(), "event:@test/pictures:pictures.updated".into(), "event:@test/pictures:pictures.removed".into()]);
         p.grants.insert("@test/pictures".into(), vec!["emit".into()]);
         p.permissions.insert("comments.import".into(), vec!["mover".into()]);
         World(Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>())), clock)
@@ -244,4 +252,34 @@ fn an_empty_or_endless_comment_is_refused() {
     for body in [json!("  "), json!("x".repeat(5001)), json!({"type": "nonsense"})] {
         assert_eq!(w.why("ada", "comments.add", json!({"on": on("p1"), "body": body})), "Invalid");
     }
+}
+
+/// Many items at once, as an export asks: pages that fit the limit, in order, and nothing of an item that is closed or not there.
+#[test]
+fn the_comments_of_several_items_come_in_pages_and_only_from_open_ones() {
+    let w = World::new();
+    for (pic, n) in [("p1", 3), ("p2", 1), ("p3", 2)] {
+        (0..n).for_each(|k| drop(w.say("ben", pic, &format!("{pic} {k}"))));
+    }
+    let items = json!([on("p1"), on("closed"), {"type": "songs.song", "id": "p1"}, on("p2"), on("p4"), on("p3")]);
+    for limit in 1..=7 {
+        let (mut got, mut after) = (vec![], Value::Null);
+        loop {
+            let mut ask = json!({"on": items, "limit": limit});
+            if after.is_string() {
+                ask["after"] = after;
+            }
+            let page = w.ok("cy", "comments.each", ask);
+            let page_of = page["comments"].as_array().unwrap();
+            assert!(page_of.len() <= limit && page["known"] == true);
+            got.extend(page_of.iter().map(|c| c["body"].as_str().unwrap().to_string()));
+            after = page["next"].clone();
+            if after.is_null() {
+                break;
+            }
+        }
+        assert_eq!(got, ["p1 0", "p1 1", "p1 2", "p2 0", "p3 0", "p3 1"], "{limit} at a time");
+    }
+    assert_eq!(w.ok("eve", "comments.each", json!({"on": items})), json!({"comments": [], "known": false, "next": null}));
+    assert_eq!(w.why("cy", "comments.each", json!({"on": items, "after": "x"})), "Invalid");
 }
