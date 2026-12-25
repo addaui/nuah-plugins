@@ -4,6 +4,12 @@
 //!
 //! Without limits installed, or with them switched off, work goes on: that is what the operator chose. With limits that are switched on and
 //! cannot answer, it stops, because the operator wants a limit and it does not hold.
+//!
+//! [`ask`] only looks. A plugin whose work costs money keeps it aside instead, with [`reserve`]: only then do limits hold when two call at
+//! the same moment.
+
+mod reserve;
+pub use reserve::{imports, reserve, Most, Reserved, Spend, Stopped, Used};
 
 use nuah_kernel::telemetry::Level;
 use nuah_kernel::*;

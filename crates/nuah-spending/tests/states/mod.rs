@@ -25,7 +25,6 @@ enum Is {
     WrongVersion,
     WithoutTheOperation,
     NotGranted,
-    /// It refuses to answer this person, as it would fail for any other reason.
     Failing,
     Unclear,
 }
@@ -40,7 +39,11 @@ impl Plugin for Other {
             Is::WithoutTheOperation => {
                 return serde_json::from_value(json!({"id": m.id, "version": m.version, "namespaces": ["budgets"], "operations": {"budgets.ask": {"kind": "query"}}})).unwrap()
             }
-            _ => m.operations.get_mut("budgets.check").unwrap().output = json!({"type": "object"}),
+            _ => {
+                for op in ["budgets.check", "budgets.reserve"] {
+                    m.operations.get_mut(op).unwrap().output = json!({"type": "object"});
+                }
+            }
         }
         m
     }
@@ -48,9 +51,11 @@ impl Plugin for Other {
         match self.0 {
             Is::WithoutTheOperation => b.op("budgets.ask", |_, _| Ok(json!({"allowed": true}))),
             Is::WrongVersion => Budgets.bind(b),
-            _ => {
+            is => {
                 Budgets.bind(b);
-                b.op("budgets.check", |_, _| Ok(json!({"maybe": 1})));
+                for op in ["budgets.check", "budgets.reserve"] {
+                    b.op(op, move |_, _| if is == Is::Failing { Err(Error::internal("cannot count")) } else { Ok(json!({"maybe": 1})) });
+                }
             }
         }
     }
@@ -73,10 +78,7 @@ fn start(is: Is, p: &Product) -> Core {
     }
     match is {
         Is::NotInstalled | Is::SwitchedOff => profile.enabled.retain(|id| id != "@nuah/budgets"),
-        Is::NotGranted => profile.grants.values_mut().for_each(|g| g.retain(|g| !g.contains("budgets.check"))),
-        Is::Failing => {
-            profile.permissions.insert("budgets.use".into(), vec!["admin".into()]);
-        }
+        Is::NotGranted => profile.grants.values_mut().for_each(|g| g.retain(|g| !g.starts_with("call:@nuah/budgets:"))),
         Is::WithoutTheOperation => {
             profile.grants.remove("@nuah/budgets");
         }
@@ -84,7 +86,7 @@ fn start(is: Is, p: &Product) -> Core {
     }
     match is {
         Is::NotInstalled => {}
-        Is::WrongVersion | Is::WithoutTheOperation | Is::Unclear => plugins.push(Arc::new(Other(is))),
+        Is::WrongVersion | Is::WithoutTheOperation | Is::Failing | Is::Unclear => plugins.push(Arc::new(Other(is))),
         _ => plugins.push(Arc::new(Budgets)),
     }
     let core = Core::start(&Distribution { name: "t".into(), catalog: Catalog(plugins), profile }).unwrap_or_else(|p| panic!("{is:?}: {:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()));

@@ -9,6 +9,8 @@
       "properties": {
         "person": {"type": "string", "description": "Whose spending it limits; without it everybody's together"},
         "source": {"type": "string", "description": "Which source it limits; without it all of them"},
+        "what": {"type": "string", "description": "Which kind of use it limits; without it every kind"},
+        "item": {"type": "object", "description": "Which one thing it limits, such as one connection", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}},
         "period": {"type": "string", "enum": ["day", "month"]},
         "amount": {"type": "integer", "description": "In billionths"},
         "currency": {"type": "string"},
@@ -24,13 +26,35 @@
       "type": "object",
       "x-refs": "complete",
       "description": "Money kept aside for work that has started and is not recorded yet",
-      "required": ["person", "source", "currency", "cost", "until", "by"],
+      "required": ["person", "source", "until", "by"],
       "properties": {
         "person": {"type": "string"},
         "source": {"type": "string"},
+        "what": {"type": "string"},
+        "part": {"type": "string", "description": "Worked out from the item's type and id, as the sums of Usage are"},
+        "item": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}},
         "currency": {"type": "string", "index": true},
-        "cost": {"type": "integer"},
+        "cost": {"type": "integer", "description": "Without it nobody knows what it can cost"},
         "until": {"type": "integer", "index": true},
+        "day": {"type": "integer", "description": "The day the money was spent, once that is known; then it counts in the periods of that day only"},
+        "unwritten": {"type": "boolean", "index": true, "description": "The work is done and could not be written down"},
+        "use": {"type": "object", "description": "What was to be written down, to try again"},
+        "why": {"type": "string"},
+        "by": {"type": "string"}
+      }
+    },
+    "budgets.prices": {
+      "type": "object",
+      "x-refs": "complete",
+      "x-most": [{"name": "prices", "most": 500}],
+      "description": "The most one use costs, said by an administrator where the one who spends does not know it. Zero is free",
+      "required": ["source", "amount", "currency", "by"],
+      "properties": {
+        "source": {"type": "string"},
+        "what": {"type": "string"},
+        "item": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}},
+        "amount": {"type": "integer", "description": "In billionths"},
+        "currency": {"type": "string"},
         "by": {"type": "string"}
       }
     }
