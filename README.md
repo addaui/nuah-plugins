@@ -14,6 +14,15 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-schedule` | `schedule` | Does one of those things at a time a person sets, by the clock of their city |
 | `nuah-comments` | `comments` | Comments and answers on anything; whoever keeps the item says at the point `comments.item` who may read and write them |
 | `nuah-activity` | `activity` | One feed about any item, newest first: its comments, its history and what other plugins tell (`activity.source`) |
+| `nuah-connections` | `connections` | The services a person connected, in one list; each kind keeps its own key (`connections.kind`) |
+| `nuah-connection-web-address` | `connection-web-address` | A web address with an optional key, as a connection |
+| `nuah-github` | `github` | Read your repositories, files, issues and pull requests at GitHub, with a token of your own |
+| `nuah-telegram` | `telegram` | One Telegram bot of your own: it tells you things and passes on what you write to it |
+| `nuah-usage` | `usage, budgets` | What was used of anything, and limits that stop spending; two plugins |
+| `nuah-websearch` | `websearch` | Ask the web, get links, from the providers an administrator chose (`websearch.provider`); Tavily, Brave, Exa and Parallel as plugins |
+| `nuah-ai-accounts` | `aiaccounts` | AI accounts, shared or private, and one way to ask a model (`aiaccounts.vendor`) |
+| `nuah-pictures` | `pictures, studio` | Make a picture (`pictures.maker`), and a studio that keeps pictures and their versions |
+| `nuah-speech` | `speak, transcribe` | Read text aloud (`speak.voice`), and turn speech into text (`transcribe.engine`); two plugins |
 | `nuah-history` | `history` | What happened to any item, by whom and when; plugins say which events count (`history.event`) and who may read (`history.item`) |
 | `nuah-triggers` | `triggers` | Does one of those things when something happens; plugins offer what can happen at the point `triggers.event` |
 | `nuah-avatars` | `avatars` | Each person's saved avatars and the point `avatars.generator`; a Face draws them with `packages/avatar-engine` |

@@ -269,6 +269,17 @@ fn another_person_sees_neither_the_use_nor_a_total_that_tells_it() {
 }
 
 #[test]
+fn what_it_was_used_on_is_told_to_its_person_only() {
+    let w = plain(vec![Arc::new(Usage)]);
+    w.used("ada", json!({"source": "speak", "what": "voice", "units": {"letters": 9}, "shared": true, "item": {"type": "files.file", "id": "f-7"}}));
+    let list = |n: &str| w.ok(n, "usage.list", ever(json!({})));
+    let by_item = |n: &str| w.ok(n, "usage.summary", ever(json!({"by": "item"})));
+    assert!(list("ada").to_string().contains("f-7") && by_item("ada").to_string().contains("f-7"));
+    assert_eq!(list("root")["records"].as_array().unwrap().len(), 1);
+    assert!(!list("root").to_string().contains("f-7") && !by_item("root").to_string().contains("f-7"));
+}
+
+#[test]
 fn who_looks_after_it_sees_what_is_shared_and_nothing_private() {
     let w = plain(vec![Arc::new(Usage)]);
     w.used("ada", json!({"source": "printer", "what": "A4", "units": {"pages": 1}, "cost": usd(2.0), "shared": true}));

@@ -58,6 +58,126 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-ai-accounts",
+      "defines": [
+        "aiaccounts.vendor"
+      ],
+      "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
+      "fills": null,
+      "id": "@nuah/ai-accounts",
+      "kind": "plugin",
+      "name": "AI accounts",
+      "operations": [
+        "aiaccounts.ask",
+        "aiaccounts.check",
+        "aiaccounts.choose",
+        "aiaccounts.connect",
+        "aiaccounts.enable",
+        "aiaccounts.kinds",
+        "aiaccounts.list",
+        "aiaccounts.mine.forget",
+        "aiaccounts.mine.keep",
+        "aiaccounts.mine.target",
+        "aiaccounts.models",
+        "aiaccounts.pick",
+        "aiaccounts.prepare",
+        "aiaccounts.remove",
+        "aiaccounts.shared.forget",
+        "aiaccounts.shared.keep",
+        "aiaccounts.shared.run",
+        "aiaccounts.shared.target",
+        "aiaccounts.update"
+      ],
+      "provides": [
+        {
+          "data": {
+            "description": "Any service or model server that speaks the common chat format",
+            "fields": [
+              {
+                "hint": "For example https://api.example.com/v1",
+                "key": "address",
+                "kind": "text",
+                "required": true,
+                "title": "Address"
+              },
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": false,
+                "title": "Key"
+              }
+            ],
+            "id": "compatible",
+            "title": "Any compatible service",
+            "wire": "openai"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets",
+          "emit"
+        ],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": [
+          "secrets",
+          "net"
+        ]
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-ai-accounts",
+      "defines": [],
+      "description": "Anthropic as a vendor for AI accounts",
+      "fills": null,
+      "id": "@nuah/ai-vendor-anthropic",
+      "kind": "plugin",
+      "name": "Anthropic",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "address": "https://api.anthropic.com/v1",
+            "fields": [
+              {
+                "hint": "Kept sealed and never shown again",
+                "key": "key",
+                "kind": "secret",
+                "required": true,
+                "title": "Key"
+              }
+            ],
+            "id": "anthropic",
+            "title": "Anthropic",
+            "wire": "anthropic"
+          },
+          "extension_point": "aiaccounts.vendor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "aiaccounts.vendor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-appearance",
       "defines": [
         "appearance.items"
@@ -365,6 +485,96 @@
       "version": "0.2.0"
     },
     {
+      "crate": "nuah-usage",
+      "defines": [],
+      "description": "Limits on what is spent in a day or a month: a warning on the way, and a stop when it is used up",
+      "fills": null,
+      "id": "@nuah/budgets",
+      "kind": "plugin",
+      "name": "Budgets",
+      "operations": [
+        "budgets.check",
+        "budgets.lift",
+        "budgets.list",
+        "budgets.remove",
+        "budgets.reserve",
+        "budgets.set",
+        "budgets.settle",
+        "budgets.status"
+      ],
+      "provides": [
+        {
+          "data": {
+            "events": [
+              {
+                "fields": [
+                  {
+                    "name": "percent",
+                    "path": "percent",
+                    "title": "Percent"
+                  },
+                  {
+                    "name": "amount",
+                    "path": "amount",
+                    "title": "Limit"
+                  },
+                  {
+                    "name": "currency",
+                    "path": "currency",
+                    "title": "Currency"
+                  },
+                  {
+                    "name": "period",
+                    "path": "period",
+                    "title": "Period"
+                  },
+                  {
+                    "name": "source",
+                    "path": "source",
+                    "title": "Source"
+                  }
+                ],
+                "icon": "gauge",
+                "id": "budgets.reached",
+                "kind": "budgets.reached",
+                "title": "A spending limit is nearly or fully used",
+                "to": "to"
+              }
+            ]
+          },
+          "extension_point": "triggers.event",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [],
+        "plugins": [
+          "@nuah/usage"
+        ],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "hold_minutes": {
+            "default": 15,
+            "maximum": 1440,
+            "minimum": 1,
+            "title": "Minutes money is kept aside for work that never says how it ended",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-channels",
       "defines": [],
       "description": "A message to a Discord channel through a webhook",
@@ -520,20 +730,32 @@
       "version": "0.2.0"
     },
     {
-      "crate": "nuah-channels",
+      "crate": "nuah-telegram",
       "defines": [],
-      "description": "A message from your own Telegram bot to a chat",
+      "description": "Your own Telegram bot: it writes to you and to chats you linked, and what you write to it reaches your apps",
       "fills": null,
       "id": "@nuah/channel-telegram",
       "kind": "plugin",
       "name": "Telegram",
       "operations": [
         "telegram.add",
-        "telegram.cursor",
+        "telegram.check",
+        "telegram.connect",
+        "telegram.drop",
+        "telegram.keep",
+        "telegram.link",
+        "telegram.list",
+        "telegram.look",
+        "telegram.messages",
+        "telegram.next",
         "telegram.poll",
         "telegram.remove",
         "telegram.send",
+        "telegram.settle",
+        "telegram.take",
         "telegram.target",
+        "telegram.trouble",
+        "telegram.unlink",
         "telegram.update",
         "telegram.watching"
       ],
@@ -543,7 +765,109 @@
           "operations": [
             "telegram.send"
           ],
-          "optional": false,
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "data": {
+            "actions": [
+              {
+                "fields": [
+                  {
+                    "name": "text",
+                    "required": true,
+                    "title": "Message",
+                    "type": "long"
+                  },
+                  {
+                    "choices": {
+                      "at": "connections",
+                      "operation": "telegram.list",
+                      "title": "label",
+                      "value": "id"
+                    },
+                    "name": "id",
+                    "title": "Bot",
+                    "type": "choice"
+                  }
+                ],
+                "icon": "telegram",
+                "id": "telegram.send",
+                "operation": "telegram.send",
+                "title": "Send me a Telegram message"
+              }
+            ]
+          },
+          "extension_point": "actions.action",
+          "operations": [
+            "telegram.send"
+          ],
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "data": {
+            "abilities": [
+              "send",
+              "receive"
+            ],
+            "check_op": "telegram.check",
+            "connect_op": "telegram.connect",
+            "description": {
+              "ar": "روبوتك أنت: يكتب إليك، وما تكتبه له يصل إلى تطبيقاتك",
+              "en": "Your own bot: it writes to you, and what you write to it reaches your apps"
+            },
+            "disconnect_op": "telegram.remove",
+            "docs": {
+              "text": {
+                "ar": "افتح @BotFather",
+                "en": "Open @BotFather"
+              },
+              "url": "https://t.me/BotFather"
+            },
+            "fields": [
+              {
+                "hint": {
+                  "ar": "من @BotFather: افتحه وأرسل ‎/newbot واختر اسمًا ثم الصق الرمز الذي يعطيك إياه.",
+                  "en": "From @BotFather: open it, send /newbot, choose a name, and paste the token it gives you."
+                },
+                "key": "token",
+                "kind": "secret",
+                "required": true,
+                "title": {
+                  "ar": "رمز الروبوت",
+                  "en": "Bot token"
+                }
+              },
+              {
+                "hint": {
+                  "ar": "إن تركته فارغًا يُستخدم اسم الروبوت.",
+                  "en": "Left empty, the bot's own name is used."
+                },
+                "key": "label",
+                "kind": "text",
+                "required": false,
+                "title": {
+                  "ar": "سمّه",
+                  "en": "Name it"
+                }
+              }
+            ],
+            "icon": "telegram",
+            "id": "telegram",
+            "order": 20,
+            "title": {
+              "ar": "تلغرام",
+              "en": "Telegram"
+            }
+          },
+          "extension_point": "connections.kind",
+          "operations": [
+            "telegram.connect",
+            "telegram.check",
+            "telegram.remove"
+          ],
+          "optional": true,
           "priority": 0
         }
       ],
@@ -551,21 +875,27 @@
         "capabilities": [
           "net",
           "secrets",
-          "call:@nuah/channels:channels.receive",
           "serve",
-          "delegate"
+          "delegate",
+          "emit"
         ],
-        "extension_points": [
-          "channels.kind@^1"
-        ],
-        "plugins": [
-          "@nuah/channels"
-        ],
+        "extension_points": [],
+        "plugins": [],
         "ports": []
       },
       "settings_schema": {
         "additionalProperties": false,
         "properties": {
+          "api": {
+            "default": "https://api.telegram.org",
+            "description": "Change it only for a bot server of your own: every bot token is sent there",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "Address of the bot service",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
           "poll_seconds": {
             "default": 3,
             "maximum": 60,
@@ -576,9 +906,10 @@
             "x-tier": "operator"
           }
         },
+        "required": [],
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-channels",
@@ -756,6 +1087,132 @@
         ],
         "extension_points": [
           "comments.item@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-connection-web-address",
+      "defines": [],
+      "description": "Connect a web address of your own, with a key when it asks for one. It is checked with a request",
+      "fills": null,
+      "id": "@nuah/connection-web-address",
+      "kind": "plugin",
+      "name": "Web address",
+      "operations": [
+        "webaddress.check",
+        "webaddress.connect",
+        "webaddress.disconnect",
+        "webaddress.get",
+        "webaddress.keep"
+      ],
+      "provides": [
+        {
+          "data": {
+            "abilities": [
+              "web"
+            ],
+            "check_op": "webaddress.check",
+            "connect_op": "webaddress.connect",
+            "description": {
+              "ar": "عنوان خاص بك، مع مفتاح إن طلبه",
+              "en": "An address of your own, with a key when it asks for one"
+            },
+            "disconnect_op": "webaddress.disconnect",
+            "fields": [
+              {
+                "hint": {
+                  "ar": "يبدأ بـ https://",
+                  "en": "Starts with https://"
+                },
+                "key": "address",
+                "kind": "text",
+                "required": true,
+                "title": {
+                  "ar": "العنوان",
+                  "en": "Address"
+                }
+              },
+              {
+                "hint": {
+                  "ar": "يُرسل رمزًا حاملًا إلى هذا العنوان فقط",
+                  "en": "Sent as a bearer token, only to this address"
+                },
+                "key": "key",
+                "kind": "secret",
+                "title": {
+                  "ar": "المفتاح",
+                  "en": "Key"
+                }
+              }
+            ],
+            "icon": "globe",
+            "id": "web-address",
+            "order": 200,
+            "title": {
+              "ar": "عنوان ويب",
+              "en": "Web address"
+            }
+          },
+          "extension_point": "connections.kind",
+          "operations": [
+            "webaddress.connect",
+            "webaddress.check",
+            "webaddress.disconnect"
+          ],
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-connections",
+      "defines": [
+        "connections.kind"
+      ],
+      "description": "The services a person connected, as one list: how each is, until when, and what it can do. A kind of service is a plugin, and keeps the key itself",
+      "fills": null,
+      "id": "@nuah/connections",
+      "kind": "plugin",
+      "name": "Connections",
+      "operations": [
+        "connections.begin",
+        "connections.check",
+        "connections.connect",
+        "connections.disconnect",
+        "connections.for",
+        "connections.get",
+        "connections.kinds",
+        "connections.list",
+        "connections.rename",
+        "connections.settle",
+        "connections.touch"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "emit",
+          "call:connections.kind"
+        ],
+        "extension_points": [
+          "connections.kind@^1"
+        ],
+        "optional": [
+          "call:connections.kind"
         ],
         "plugins": [],
         "ports": []
@@ -1685,7 +2142,9 @@
     },
     {
       "crate": "nuah-entities",
-      "defines": [],
+      "defines": [
+        "entities.shown"
+      ],
       "description": "One index of everything that can be found or referred to; plugins announce their entities in their events",
       "fills": null,
       "id": "@nuah/entities",
@@ -1693,18 +2152,21 @@
       "name": "Entities",
       "operations": [
         "entities.backlinks",
+        "entities.find",
         "entities.get",
         "entities.search"
       ],
       "provides": [],
       "requires": {
         "capabilities": [],
-        "extension_points": [],
+        "extension_points": [
+          "entities.shown@^1"
+        ],
         "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-excalidraw",
@@ -1832,6 +2294,7 @@
       "kind": "plugin",
       "name": "Files",
       "operations": [
+        "files.announce",
         "files.append",
         "files.delete",
         "files.delete_source",
@@ -1846,11 +2309,27 @@
         "files.start",
         "files.usage"
       ],
-      "provides": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              "files.file"
+            ]
+          },
+          "extension_point": "entities.shown",
+          "optional": true,
+          "priority": 0
+        }
+      ],
       "requires": {
-        "capabilities": [],
+        "capabilities": [
+          "emit"
+        ],
         "extension_points": [
           "files.store@^1"
+        ],
+        "optional": [
+          "emit"
         ],
         "plugins": [],
         "ports": []
@@ -1878,7 +2357,7 @@
         },
         "type": "object"
       },
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-files",
@@ -2056,6 +2535,105 @@
         "type": "object"
       },
       "version": "0.2.0"
+    },
+    {
+      "crate": "nuah-github",
+      "defines": [],
+      "description": "Read your repositories, files, issues and pull requests at GitHub, with a token of your own",
+      "fills": null,
+      "id": "@nuah/github",
+      "kind": "plugin",
+      "name": "GitHub",
+      "operations": [
+        "github.check",
+        "github.connect",
+        "github.disconnect",
+        "github.file",
+        "github.issues",
+        "github.keep",
+        "github.pulls",
+        "github.repos",
+        "github.search"
+      ],
+      "provides": [
+        {
+          "data": {
+            "abilities": [
+              "repositories",
+              "issues"
+            ],
+            "check_op": "github.check",
+            "connect_op": "github.connect",
+            "description": {
+              "ar": "مستودعاتك ومشكلاتك وطلبات الدمج، للقراءة فقط",
+              "en": "Your repositories, issues and pull requests, only to read"
+            },
+            "disconnect_op": "github.disconnect",
+            "docs": {
+              "text": {
+                "ar": "أنشئ رمزًا",
+                "en": "Create a token"
+              },
+              "url": "https://github.com/settings/personal-access-tokens/new"
+            },
+            "fields": [
+              {
+                "hint": {
+                  "ar": "أنشئه في غيت هاب بصلاحية قراءة ما تريد قراءته هنا فقط.",
+                  "en": "Create one at GitHub that may read only what you want read here."
+                },
+                "key": "token",
+                "kind": "secret",
+                "required": true,
+                "title": {
+                  "ar": "رمز وصول دقيق",
+                  "en": "Fine-grained token"
+                }
+              }
+            ],
+            "icon": "github",
+            "id": "github",
+            "order": 10,
+            "title": {
+              "ar": "غيت هاب",
+              "en": "GitHub"
+            }
+          },
+          "extension_point": "connections.kind",
+          "operations": [
+            "github.connect",
+            "github.check",
+            "github.disconnect"
+          ],
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "wait_seconds": {
+            "default": 20,
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Seconds to wait for GitHub",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
     },
     {
       "crate": "nuah-history",
@@ -2436,6 +3014,199 @@
         "ports": []
       },
       "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-pictures",
+      "defines": [],
+      "description": "Your pictures as projects and versions: made here or added, starred, chosen, never overwritten. The pictures themselves are your files",
+      "fills": null,
+      "id": "@nuah/picture-studio",
+      "kind": "plugin",
+      "name": "Picture studio",
+      "operations": [
+        "studio.accept",
+        "studio.add",
+        "studio.begin",
+        "studio.create",
+        "studio.delete",
+        "studio.favourite",
+        "studio.get",
+        "studio.list",
+        "studio.make",
+        "studio.note",
+        "studio.rename",
+        "studio.revision",
+        "studio.runs"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-pictures",
+      "defines": [
+        "pictures.maker"
+      ],
+      "description": "Make or edit a picture with whichever maker is installed. Keeps nothing",
+      "fills": null,
+      "id": "@nuah/pictures",
+      "kind": "plugin",
+      "name": "Pictures",
+      "operations": [
+        "pictures.make",
+        "pictures.makers",
+        "pictures.models"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:pictures.maker"
+        ],
+        "extension_points": [
+          "pictures.maker@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-pictures",
+      "defines": [],
+      "description": "Makes pictures at a service that speaks the common images format, with an administrator's address and key",
+      "fills": null,
+      "id": "@nuah/pictures-vendor",
+      "kind": "plugin",
+      "name": "Pictures from a service",
+      "operations": [
+        "pictures-vendor.make",
+        "pictures-vendor.models"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "vendor",
+            "make_op": "pictures-vendor.make",
+            "models_op": "pictures-vendor.models",
+            "runs_as": "plugin",
+            "title": {
+              "ar": "خدمة الصور",
+              "en": "Picture service"
+            }
+          },
+          "extension_point": "pictures.maker",
+          "operations": [
+            "pictures-vendor.models",
+            "pictures-vendor.make"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [
+          "pictures.maker@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "description": "Where the service is, up to /v1. Only https",
+            "maxLength": 300,
+            "title": "Address",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "currency": {
+            "default": "USD",
+            "maxLength": 3,
+            "title": "Currency of the costs it reports",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "key": {
+            "maxLength": 500,
+            "title": "Key",
+            "type": "string",
+            "x-apply": "live",
+            "x-secret": true,
+            "x-tier": "owner"
+          },
+          "models": {
+            "description": "The common format has no list of picture models, so name them here",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "max_count": {
+                  "maximum": 8,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "max_from": {
+                  "maximum": 16,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "name": {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                "sizes": {
+                  "items": {
+                    "maxLength": 40,
+                    "type": "string"
+                  },
+                  "maxItems": 30,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "title": "Models",
+            "type": "array",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "picture_hosts": {
+            "description": "When the service answers with links to another host, name it here (pictures.example.com)",
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Other hosts of its pictures",
+            "type": "array",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.1.0"
     },
     {
@@ -2873,6 +3644,137 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-speech",
+      "defines": [
+        "speak.voice"
+      ],
+      "description": "Reads any text aloud, with a voice of whichever plugin has one",
+      "fills": null,
+      "id": "@nuah/speak",
+      "kind": "plugin",
+      "name": "Reading aloud",
+      "operations": [
+        "speak.pick",
+        "speak.read",
+        "speak.voices"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:speak.voice"
+        ],
+        "extension_points": [
+          "speak.voice@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "voice": {
+            "description": "The id of a voice, as speak.voices lists it. Needed when several plugins have voices",
+            "maxLength": 300,
+            "title": "Voice for whoever chose none",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-speech",
+      "defines": [],
+      "description": "Voices of any vendor that speaks the common speech format",
+      "fills": null,
+      "id": "@nuah/speak-compat",
+      "kind": "plugin",
+      "name": "Voice (compatible endpoint)",
+      "operations": [
+        "speak-compat.run"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "compat",
+            "op": "speak-compat.run",
+            "title": {
+              "ar": "خدمة متوافقة",
+              "en": "Compatible endpoint"
+            }
+          },
+          "extension_point": "speak.voice",
+          "operations": [
+            "speak-compat.run"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [
+          "speak.voice@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "description": "The key the vendor gave you. Kept secret",
+            "maxLength": 1000,
+            "title": "Key",
+            "type": "string",
+            "x-apply": "live",
+            "x-secret": true,
+            "x-tier": "operator"
+          },
+          "base_url": {
+            "description": "For example https://api.example.com/v1",
+            "maxLength": 500,
+            "title": "Address",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "model": {
+            "description": "As the vendor names it",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "timeout_seconds": {
+            "default": 120,
+            "maximum": 600,
+            "minimum": 1,
+            "title": "Wait at most (seconds)",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "voice": {
+            "description": "As the vendor names it (for example alloy). Several, with commas between, let people choose",
+            "maxLength": 1000,
+            "title": "Voice",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-tasks",
       "defines": [
         "tasks.project"
@@ -3196,6 +4098,129 @@
       "version": "0.3.0"
     },
     {
+      "crate": "nuah-speech",
+      "defines": [
+        "transcribe.engine"
+      ],
+      "description": "Turns a sound into text, with whichever plugin can",
+      "fills": null,
+      "id": "@nuah/transcribe",
+      "kind": "plugin",
+      "name": "Speech to text",
+      "operations": [
+        "transcribe.engines",
+        "transcribe.pick",
+        "transcribe.text"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:transcribe.engine"
+        ],
+        "extension_points": [
+          "transcribe.engine@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "description": "The id of one, as transcribe.engines lists it. Needed when there are several",
+            "maxLength": 300,
+            "title": "Which one to use",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-speech",
+      "defines": [],
+      "description": "Speech to text by any vendor that speaks the common transcription format",
+      "fills": null,
+      "id": "@nuah/transcribe-compat",
+      "kind": "plugin",
+      "name": "Speech to text (compatible endpoint)",
+      "operations": [
+        "transcribe-compat.run"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "compat",
+            "op": "transcribe-compat.run",
+            "title": {
+              "ar": "خدمة متوافقة",
+              "en": "Compatible endpoint"
+            }
+          },
+          "extension_point": "transcribe.engine",
+          "operations": [
+            "transcribe-compat.run"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [
+          "transcribe.engine@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "api_key": {
+            "description": "The key the vendor gave you. Kept secret",
+            "maxLength": 1000,
+            "title": "Key",
+            "type": "string",
+            "x-apply": "live",
+            "x-secret": true,
+            "x-tier": "operator"
+          },
+          "base_url": {
+            "description": "For example https://api.example.com/v1",
+            "maxLength": 500,
+            "title": "Address",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "model": {
+            "description": "As the vendor names it",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          },
+          "timeout_seconds": {
+            "default": 120,
+            "maximum": 600,
+            "minimum": 1,
+            "title": "Wait at most (seconds)",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-triggers",
       "defines": [
         "triggers.event"
@@ -3256,6 +4281,262 @@
         },
         "type": "object"
       },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-usage",
+      "defines": [],
+      "description": "What was used, by whom, and what it cost: for anything that is counted. What was asked or answered is never kept",
+      "fills": null,
+      "id": "@nuah/usage",
+      "kind": "plugin",
+      "name": "Usage",
+      "operations": [
+        "usage.list",
+        "usage.record",
+        "usage.summary"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-websearch",
+      "defines": [
+        "websearch.provider"
+      ],
+      "description": "Ask the web and get links. An administrator chooses which providers are asked, and in what order",
+      "fills": null,
+      "id": "@nuah/websearch",
+      "kind": "plugin",
+      "name": "Web search",
+      "operations": [
+        "websearch.find",
+        "websearch.key",
+        "websearch.order",
+        "websearch.providers",
+        "websearch.test"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:websearch.provider"
+        ],
+        "extension_points": [
+          "websearch.provider@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "seconds": {
+            "default": 45,
+            "description": "After this many seconds no further provider is asked",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Patience",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-websearch",
+      "defines": [],
+      "description": "Search the web through the Brave Search API, with a key from Brave",
+      "fills": null,
+      "id": "@nuah/websearch-brave",
+      "kind": "plugin",
+      "name": "Web search: Brave",
+      "operations": [
+        "websearch-brave.find",
+        "websearch-brave.key"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "brave",
+            "key_op": "websearch-brave.key",
+            "needs_key": true,
+            "op": "websearch-brave.find",
+            "price": {
+              "amount": 0.005,
+              "currency": "USD"
+            },
+            "title": "Brave"
+          },
+          "extension_point": "websearch.provider",
+          "operations": [
+            "websearch-brave.find",
+            "websearch-brave.key"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets"
+        ],
+        "extension_points": [
+          "websearch.provider@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-websearch",
+      "defines": [],
+      "description": "Search the web through Exa's public server: no key, limited in how often",
+      "fills": null,
+      "id": "@nuah/websearch-exa",
+      "kind": "plugin",
+      "name": "Web search: Exa (free server)",
+      "operations": [
+        "websearch-exa.find"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "exa",
+            "needs_key": false,
+            "op": "websearch-exa.find",
+            "price": {
+              "amount": 0.0,
+              "currency": "USD"
+            },
+            "title": "Exa (free server)"
+          },
+          "extension_point": "websearch.provider",
+          "operations": [
+            "websearch-exa.find"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [
+          "websearch.provider@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-websearch",
+      "defines": [],
+      "description": "Search the web through Parallel's public server: no key, limited in how often",
+      "fills": null,
+      "id": "@nuah/websearch-parallel",
+      "kind": "plugin",
+      "name": "Web search: Parallel (free server)",
+      "operations": [
+        "websearch-parallel.find"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "parallel",
+            "needs_key": false,
+            "op": "websearch-parallel.find",
+            "price": {
+              "amount": 0.0,
+              "currency": "USD"
+            },
+            "title": "Parallel (free server)"
+          },
+          "extension_point": "websearch.provider",
+          "operations": [
+            "websearch-parallel.find"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net"
+        ],
+        "extension_points": [
+          "websearch.provider@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-websearch",
+      "defines": [],
+      "description": "Search the web through Tavily, with a key from Tavily",
+      "fills": null,
+      "id": "@nuah/websearch-tavily",
+      "kind": "plugin",
+      "name": "Web search: Tavily",
+      "operations": [
+        "websearch-tavily.find",
+        "websearch-tavily.key"
+      ],
+      "provides": [
+        {
+          "data": {
+            "id": "tavily",
+            "key_op": "websearch-tavily.key",
+            "needs_key": true,
+            "op": "websearch-tavily.find",
+            "price": {
+              "amount": 0.008,
+              "currency": "USD"
+            },
+            "title": "Tavily"
+          },
+          "extension_point": "websearch.provider",
+          "operations": [
+            "websearch-tavily.find",
+            "websearch-tavily.key"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets"
+        ],
+        "extension_points": [
+          "websearch.provider@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
       "version": "0.1.0"
     }
   ]

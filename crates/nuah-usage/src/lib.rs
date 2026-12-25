@@ -91,6 +91,14 @@ fn seen(tx: &Tx, i: &Value) -> Result<Vec<Query>> {
     Ok(out)
 }
 
+/// What somebody used something on is theirs to know: a file or a chat of theirs is not named to who looks after the costs.
+fn only_own_items(tx: &Tx, docs: &mut [Doc]) {
+    let me = on_behalf(tx.who()).0;
+    for d in docs.iter_mut().filter(|d| d.body["person"] != me.as_str()) {
+        d.body["item"] = Value::Null;
+    }
+}
+
 fn group_of(b: &Value, by: &str) -> String {
     match by {
         "day" => day::name(day::of(b["at"].as_i64().unwrap_or(0))),
@@ -220,6 +228,7 @@ impl Plugin for Usage {
             for q in seen(tx, &i)? {
                 docs.extend(all(tx, RECORDS, &q)?);
             }
+            only_own_items(tx, &mut docs);
             Ok(json!({"rows": rows(&docs, text(&i, "by")), "totals": rows(&docs, "")}))
         });
         b.op("usage.list", |tx, i| {
@@ -231,6 +240,7 @@ impl Plugin for Usage {
                 }
                 docs.extend(tx.query(RECORDS, &q.desc("order").limit(limit + 1))?.items);
             }
+            only_own_items(tx, &mut docs);
             docs.sort_by(|a, b| text(&b.body, "order").cmp(text(&a.body, "order")));
             let more = docs.len() > limit;
             docs.truncate(limit);

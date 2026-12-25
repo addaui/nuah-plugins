@@ -31,6 +31,15 @@ nuah-brands = { path = "../nuah-brands" }
 nuah-actions = { path = "../nuah-actions" }
 nuah-comments = { path = "../nuah-comments" }
 nuah-activity = { path = "../nuah-activity" }
+nuah-github = { path = "../nuah-github" }
+nuah-connections = { path = "../nuah-connections" }
+nuah-connection-web-address = { path = "../nuah-connection-web-address" }
+nuah-telegram = { path = "../nuah-telegram" }
+nuah-websearch = { path = "../nuah-websearch" }
+nuah-usage = { path = "../nuah-usage" }
+nuah-ai-accounts = { path = "../nuah-ai-accounts" }
+nuah-pictures = { path = "../nuah-pictures" }
+nuah-speech = { path = "../nuah-speech" }
 nuah-history = { path = "../nuah-history" }
 nuah-schedule = { path = "../nuah-schedule" }
 nuah-triggers = { path = "../nuah-triggers" }

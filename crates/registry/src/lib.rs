@@ -37,6 +37,22 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-comments", Arc::new(nuah_comments::Comments)),
         ("nuah-history", Arc::new(nuah_history::History)),
         ("nuah-activity", Arc::new(nuah_activity::Activity)),
+        ("nuah-github", Arc::new(nuah_github::Github)),
+        ("nuah-connections", Arc::new(nuah_connections::Connections)),
+        ("nuah-connection-web-address", Arc::new(nuah_connection_web_address::WebAddress)),
+        ("nuah-telegram", Arc::new(nuah_telegram::Telegram)),
+        ("nuah-usage", Arc::new(nuah_usage::Usage)),
+        ("nuah-usage", Arc::new(nuah_usage::Budgets)),
+        ("nuah-ai-accounts", Arc::new(nuah_ai_accounts::AiAccounts)),
+        ("nuah-ai-accounts", Arc::new(nuah_ai_accounts::VendorAnthropic)),
+        ("nuah-pictures", Arc::new(nuah_pictures::Pictures)),
+        ("nuah-pictures", Arc::new(nuah_pictures::PicturesVendor::default())),
+        ("nuah-pictures", Arc::new(nuah_pictures::PictureStudio)),
+        ("nuah-speech", Arc::new(nuah_speech::Speak)),
+        ("nuah-speech", Arc::new(nuah_speech::Transcribe)),
+        ("nuah-speech", Arc::new(nuah_speech::SpeakCompat)),
+        ("nuah-speech", Arc::new(nuah_speech::TranscribeCompat)),
+        ("nuah-websearch", Arc::new(nuah_websearch::WebSearch)),
         ("nuah-features", Arc::new(nuah_features::Features)),
         ("nuah-mcp", Arc::new(nuah_mcp::Mcp)),
         ("nuah-previews", Arc::new(nuah_previews::Previews::default())),
@@ -49,6 +65,9 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));
+    }
+    for p in nuah_websearch::provider_plugins() {
+        v.push(("nuah-websearch", p));
     }
     for t in nuah_appearance::themes() {
         v.push(("nuah-appearance", Arc::new(t)));
