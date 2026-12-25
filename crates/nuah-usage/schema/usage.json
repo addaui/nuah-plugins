@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "collections": {
+    "usage.records": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One use of something. It names the item it was for and holds nothing of it, so it stays when the item is gone",
+      "required": ["order", "at", "person", "source", "what", "units", "ok", "shared"],
+      "properties": {
+        "order": {"type": "string", "index": true, "description": "The time and the id, so that no two are equal"},
+        "at": {"type": "integer", "index": true},
+        "person": {"type": "string", "index": true, "description": "Whose use it is, as the Core knows them"},
+        "by": {"type": "string", "description": "The plugin that wrote it as itself; without it the person's own call did"},
+        "source": {"type": "string", "index": true},
+        "what": {"type": "string"},
+        "units": {"type": "object", "additionalProperties": {"type": "number"}},
+        "cost": {"type": "integer", "description": "In billionths, so sums are exact"},
+        "currency": {"type": "string"},
+        "item": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}},
+        "ok": {"type": "boolean"},
+        "shared": {"type": "boolean", "index": true}
+      }
+    },
+    "usage.days": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "What a person spent on a source in a day and a currency. It is written together with the record, so it is never behind",
+      "required": ["day", "person", "source", "currency", "cost"],
+      "properties": {
+        "day": {"type": "integer", "index": true, "description": "Days since 1970, UTC"},
+        "person": {"type": "string", "index": true},
+        "source": {"type": "string", "index": true},
+        "currency": {"type": "string"},
+        "cost": {"type": "integer"}
+      }
+    }
+  }
+}

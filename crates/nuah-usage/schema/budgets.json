@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "collections": {
+    "budgets.limits": {
+      "type": "object",
+      "x-refs": "complete",
+      "x-most": [{"name": "limits", "most": 500}],
+      "required": ["period", "amount", "currency", "stop", "by"],
+      "properties": {
+        "person": {"type": "string", "description": "Whose spending it limits; without it everybody's together"},
+        "source": {"type": "string", "description": "Which source it limits; without it all of them"},
+        "period": {"type": "string", "enum": ["day", "month"]},
+        "amount": {"type": "integer", "description": "In billionths"},
+        "currency": {"type": "string"},
+        "stop": {"type": "boolean"},
+        "note": {"type": "string", "maxLength": 200},
+        "by": {"type": "string"},
+        "lifted": {"type": "integer", "description": "The first day of the period it is lifted for"},
+        "lifted_by": {"type": "string"},
+        "told": {"type": "object", "description": "The highest step told of, and the first day of the period it was in", "properties": {"from": {"type": "integer"}, "percent": {"type": "integer"}}}
+      }
+    },
+    "budgets.holds": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Money kept aside for work that has started and is not recorded yet",
+      "required": ["person", "source", "currency", "cost", "until", "by"],
+      "properties": {
+        "person": {"type": "string"},
+        "source": {"type": "string"},
+        "currency": {"type": "string", "index": true},
+        "cost": {"type": "integer"},
+        "until": {"type": "integer", "index": true},
+        "by": {"type": "string"}
+      }
+    }
+  }
+}
