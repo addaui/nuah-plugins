@@ -20,11 +20,18 @@ pub struct Vendor {
 impl Vendor {
     /// Answers everything the same way.
     pub fn new(status: u16, kind: &str, body: &[u8]) -> Vendor {
+        Vendor::with_header(status, kind, body, "")
+    }
+    /// Says it has moved to `to`.
+    pub fn moved(status: u16, to: &str) -> Vendor {
+        Vendor::with_header(status, "text/plain", b"", &format!("Location: {to}\r\n"))
+    }
+    fn with_header(status: u16, kind: &str, body: &[u8], more: &str) -> Vendor {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", l.local_addr().unwrap());
         let asked = Asked::default();
         let (seen, body) = (asked.clone(), body.to_vec());
-        let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let head = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n{more}\r\n", body.len());
         std::thread::spawn(move || {
             for mut s in l.incoming().flatten() {
                 let (mut got, mut buf) = (vec![], [0u8; 65536]);
@@ -63,9 +70,15 @@ impl Vendor {
     }
 }
 
+/// The key as an administrator writes it: the host it was given for, then the key.
+pub fn key_of(url: &str) -> String {
+    let host = url.split("//").nth(1).unwrap_or(url).split('/').next().unwrap_or("");
+    format!("{host} {KEY}")
+}
+
 /// Settings for an address on this machine.
 pub fn set_up(url: &str, more: Value) -> Value {
-    let mut s = json!({"base_url": url, "model": "m-1", "api_key": KEY});
+    let mut s = json!({"base_url": url, "model": "m-1", "api_key": key_of(url)});
     s.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
     s
 }

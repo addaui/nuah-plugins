@@ -75,6 +75,7 @@ pub(crate) fn reasons(ns: &str, more: &[(&str, &str)]) -> Value {
         ("choose", "There are several; choose one"),
         ("over_budget", "The budget for this is used up"),
         ("budget_unknown", "Whether the budget allows this could not be checked"),
+        ("key_elsewhere", "The key was not given for this address"),
         ("unreachable", "The service cannot be reached; it may have done the work"),
         ("refused", "The service refused"),
         ("bad_answer", "The service answered something unusable"),
@@ -102,14 +103,20 @@ pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Val
     done.map_err(|e| told(ns, &e))
 }
 
-/// The vendor refused before it did anything. After a timeout, a failure of its own or an answer nobody can read it may have been paid.
+/// Nothing was done: it was never sent, or the vendor refused or pointed elsewhere. After a timeout, a failure of its own or an answer nobody
+/// can read it may have been paid.
 fn clearly_refused(e: &Error) -> bool {
-    e.reason.as_deref().is_some_and(|r| r.ends_with(".refused")) && e.params["status"].as_u64().is_some_and(|s| (400..500).contains(&s) && s != 408)
+    let is = |end: &str| e.reason.as_deref().is_some_and(|r| r.ends_with(end));
+    is(".key_elsewhere") || is(".not_set_up") || is(".refused") && e.params["status"].as_u64().is_some_and(|s| (300..500).contains(&s) && s != 408)
 }
 
 /// A vendor's plugin failed: said in this plugin's own words, so nothing of an address, a key or a vendor's text gets through.
 fn told(ns: &str, e: &Error) -> Error {
     let code = e.reason.as_deref().and_then(|r| r.rsplit('.').next()).unwrap_or("");
+    // the two that only an administrator can mend keep their own words
+    if matches!(code, "key_elsewhere" | "not_set_up") {
+        return refuse(Category::Invalid, ns, code, &e.message);
+    }
     let (code, message) = match code {
         "unreachable" => (code, "the service cannot be reached"),
         "refused" => (code, "the service refused"),

@@ -36,6 +36,10 @@ struct World {
     rude: bool,
     /// Hand over what was handed over already, whatever offset is asked for.
     forgetful: bool,
+    /// Every request that arrived.
+    hits: usize,
+    /// Send every request on to the same path there, with this status.
+    moved: Option<(u16, String)>,
 }
 
 #[derive(Clone)]
@@ -85,6 +89,11 @@ fn answer(mut s: std::net::TcpStream, w: &Mutex<World>) {
     let (token, rest) = path.trim_start_matches("/bot").split_once('/').unwrap_or(("", ""));
     let (method, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut w = w.lock();
+    w.hits += 1;
+    if let Some((status, to)) = &w.moved {
+        let _ = write!(s, "HTTP/1.1 {status} X\r\nlocation: {to}{path}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        return;
+    }
     let (status, v) = if w.silent {
         return;
     } else if w.revoked {
@@ -232,7 +241,41 @@ impl Plugin for Connections {
     }
 }
 
+/// The network, writing down where each request was meant to go. What is not on this machine is answered by the pretend service.
+#[derive(Clone)]
+struct Relay {
+    to: String,
+    meant: Arc<Mutex<Vec<String>>>,
+}
+struct Wire(Relay, Arc<dyn Net>);
+impl Net for Wire {
+    fn name(&self) -> &str {
+        "relay"
+    }
+    fn fetch(&self, req: &NetRequest) -> Result<NetResponse> {
+        self.0.meant.lock().push(req.url.clone());
+        let path = req.url.splitn(4, '/').nth(3).unwrap_or("");
+        let here = req.url.starts_with("http://127.0.0.1");
+        let url = if here { req.url.clone() } else { format!("{}/{path}", self.0.to) };
+        let mut r = self.1.fetch(&NetRequest { url, ..req.clone() })?;
+        r.url = req.url.clone();
+        Ok(r)
+    }
+}
+impl Plugin for Relay {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/relay", "version": "1.0.0", "fills": "net"})).unwrap()
+    }
+    fn fill(&self, v: &Value) -> Result<Option<PortImpl>> {
+        let Some(PortImpl::Net(under)) = NetPublic { allow_private: true }.fill(v)? else { panic!("a network") };
+        Ok(Some(PortImpl::Net(Arc::new(Wire(self.clone(), under)))))
+    }
+}
+
 struct Setup {
+    /// The setting `api`, when it is not the pretend service's address; `Null` leaves the setting unset.
+    api: Option<Value>,
+    relay: Option<Relay>,
     pretend: Pretend,
     clock: Arc<FixedClock>,
     gone: Everybody,
@@ -246,14 +289,18 @@ impl Setup {
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("nuah-telegram-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
-        Setup { pretend: Pretend::start(), clock: FixedClock::at(START), gone: Default::default(), lines: Default::default(), ear: Default::default(), dir }
+        Setup { api: None, relay: None, pretend: Pretend::start(), clock: FixedClock::at(START), gone: Default::default(), lines: Default::default(), ear: Default::default(), dir }
     }
     /// An instance on this setup's own database file, with these plugins beside the bot.
     fn with(&self, beside: &[&str]) -> Core {
         self.with_bot(Arc::new(Telegram), beside)
     }
     fn with_bot(&self, bot: Arc<dyn Plugin>, beside: &[&str]) -> Core {
-        let mut cat: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterSqlite), Arc::new(self.gone.clone()), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(TestClock(self.clock.clone())), Arc::new(StdIds), Arc::new(NetPublic { allow_private: true }), Arc::new(self.lines.clone()), bot];
+        let mut cat: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterSqlite), Arc::new(self.gone.clone()), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(TestClock(self.clock.clone())), Arc::new(StdIds), Arc::new(self.lines.clone()), bot];
+        cat.push(match &self.relay {
+            Some(r) => Arc::new(r.clone()),
+            None => Arc::new(NetPublic { allow_private: true }),
+        });
         for b in beside {
             cat.push(match *b {
                 "channels" => Arc::new(Channels),
@@ -273,7 +320,12 @@ impl Setup {
         }
         p.settings.insert("@nuah/db-sqlite".into(), json!({"path": self.dir.join("test.db")}));
         p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": self.dir.join("key")}));
-        p.settings.insert(ID.into(), json!({"api": self.pretend.url, "poll_seconds": 1}));
+        let mut set = json!({"poll_seconds": 1});
+        let api = self.api.clone().unwrap_or_else(|| json!(self.pretend.url));
+        if !api.is_null() {
+            set["api"] = api;
+        }
+        p.settings.insert(ID.into(), set);
         Core::start(&Distribution { name: "test".into(), catalog: Catalog(cat), profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}"))
     }
 }
@@ -752,7 +804,10 @@ impl Plugin for Before {
 
 #[test]
 fn a_bot_from_the_older_plugin_keeps_its_token_and_chat_writes_at_once_and_reads_after_one_check() {
-    let s = Setup::new();
+    let mut s = Setup::new();
+    // it kept no address beside a token: that one was given for the usual service
+    s.api = Some(Value::Null);
+    s.relay = Some(Relay { to: s.pretend.url.clone(), meant: Default::default() });
     let old = s.with_bot(Arc::new(Before), &["channels", "shopping"]);
     let id = ok(&old, "ada", "telegram.add", json!({}))["id"].clone();
     drop(old);
@@ -853,4 +908,123 @@ fn a_stranger_or_an_unlinked_chat_leaves_nothing_stored() {
             assert!(!bytes.windows(words.len()).any(|w| w == words.as_bytes()), "{words}");
         }
     }
+}
+
+// ---- the token goes only where it was given for --------------------------------------------------------------------------
+
+const CHANGED: &str = "The address of the bot service changed. Give the bot's token again.";
+
+fn hits(p: &Pretend) -> usize {
+    p.world.lock().hits
+}
+
+#[test]
+fn another_address_gets_nothing_until_the_person_gives_the_token_again() {
+    let mut s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, said(2, -7, "not linked"));
+    drop(c);
+    let old = std::mem::replace(&mut s.pretend, Pretend::start());
+    let before = hits(&old);
+    let c = s.with(&[]);
+    let v = view(&c, "ada");
+    assert_eq!((&v["state"], &v["message"], &v["chats"][0]["id"]), (&json!("needs_key"), &json!(CHANGED), &json!("42")));
+    let e = call(&c, "ada", "telegram.send", json!({"text": "hi"})).unwrap_err();
+    assert_eq!((e.reason.as_deref(), e.message.as_str()), (Some("telegram.api_changed"), CHANGED));
+    assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"id": id, "text": "hi"}))), "telegram.api_changed");
+    assert_eq!(ok(&c, "ada", "telegram.poll", json!({"id": id}))["received"], 0);
+    let checked = ok(&c, "ada", "telegram.check", json!({"id": id}));
+    assert_eq!((&checked["status"], &checked["message"], &checked["account"]), (&json!("needs_key"), &json!(CHANGED), &json!("@bot1001")));
+    assert_eq!((hits(&s.pretend), hits(&old)), (0, before), "nothing is sent");
+    // given again, for the new address, and what was linked is still there
+    assert_eq!(ok(&c, "ada", "telegram.connect", json!({"id": id, "fields": {"token": TOKEN}}))["status"], "active");
+    ok(&c, "ada", "telegram.send", json!({"text": "back"}));
+    assert_eq!(s.pretend.sent(), ["back"]);
+    // a new server may count from the start
+    s.pretend.says(TOKEN, said(1, 42, "hello again"));
+    assert_eq!(ok(&c, "ada", "telegram.poll", json!({"id": id}))["received"], 1);
+    assert_eq!(hits(&old), before);
+}
+
+#[test]
+fn the_clock_stops_quietly_tells_the_list_and_goes_on_when_the_address_is_back() {
+    let mut s = Setup::new();
+    let c = s.with(&["list"]);
+    let id = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"]["id"].as_str().unwrap().to_string();
+    let code = ok(&c, "ada", "telegram.link", json!({"id": id}))["code"].as_str().unwrap().to_string();
+    s.pretend.says(TOKEN, said(1, 42, &format!("/start {code}")));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(listed(&c, "ada")["status"], "active");
+    drop(c);
+    let old = std::mem::replace(&mut s.pretend, Pretend::start());
+    let before = hits(&old);
+    let c = s.with(&["list"]);
+    s.lines.0.lock().clear();
+    let services = c.start_services().unwrap();
+    until("the list hears of it", || listed(&c, "ada")["status"] == "needs_key");
+    assert_eq!(listed(&c, "ada")["message"], CHANGED);
+    std::thread::sleep(Duration::from_millis(2300));
+    drop(services);
+    assert_eq!((hits(&s.pretend), hits(&old)), (0, before));
+    let failed: Vec<String> = s.lines.0.lock().iter().filter(|l| l.contains("operation.failed")).cloned().collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    drop(c);
+    s.pretend = old;
+    let c = s.with(&["list"]);
+    let _services = c.start_services().unwrap();
+    until("read again with the token that is kept", || listed(&c, "ada")["status"] == "active");
+    assert_eq!(view(&c, "ada")["state"], "active");
+}
+
+#[test]
+fn a_bot_kept_without_an_address_goes_to_the_usual_service_only() {
+    let mut s = Setup::new();
+    let old = s.with_bot(Arc::new(Before), &["channels", "shopping"]);
+    ok(&old, "ada", "telegram.add", json!({}));
+    drop(old);
+    let c = s.with(&["channels", "shopping"]);
+    assert_eq!(view(&c, "ada")["message"], CHANGED);
+    assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"text": "hi"}))), "telegram.api_changed");
+    assert_eq!(hits(&s.pretend), 0);
+    drop(c);
+    let meant = Arc::new(Mutex::new(vec![]));
+    s.api = Some(Value::Null);
+    s.relay = Some(Relay { to: s.pretend.url.clone(), meant: meant.clone() });
+    let c = s.with(&["channels", "shopping"]);
+    ok(&c, "ada", "telegram.send", json!({"text": "hi"}));
+    assert_eq!(*meant.lock(), [format!("https://api.telegram.org/bot{TOKEN}/sendMessage")]);
+}
+
+#[test]
+fn plain_http_goes_no_further_than_this_machine_and_https_to_a_server_of_ones_own_is_fine() {
+    let mut s = Setup::new();
+    let meant = Arc::new(Mutex::new(vec![]));
+    s.relay = Some(Relay { to: s.pretend.url.clone(), meant: meant.clone() });
+    for api in ["http://bots.example:8081", "http://192.168.1.5:8081", "ftp://bots.example", "https://ada:x@bots.example", "https://bots.example?a=1", "not an address"] {
+        s.api = Some(json!(api));
+        let c = s.with(&[]);
+        assert_eq!(reason(call(&c, "ada", "telegram.add", json!({"fields": {"token": TOKEN}}))), "telegram.bad_api", "{api}");
+    }
+    assert!(meant.lock().is_empty(), "nothing is sent");
+    s.api = Some(json!("https://bots.lan:8443/"));
+    let c = s.with(&[]);
+    ok(&c, "ada", "telegram.add", json!({"fields": {"token": TOKEN}}));
+    assert_eq!(*meant.lock(), [format!("https://bots.lan:8443/bot{TOKEN}/getMe")]);
+}
+
+#[test]
+fn an_address_that_sends_on_is_not_followed() {
+    let s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let elsewhere = Pretend::start();
+    for status in [301, 302, 307, 308] {
+        s.pretend.world.lock().moved = Some((status, elsewhere.url.clone()));
+        assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"text": "hi"}))), "telegram.send_failed");
+        assert_eq!(reason(call(&c, "ada", "telegram.check", json!({"id": id}))), "telegram.refused");
+        assert_eq!(reason(call(&c, "ada", "telegram.poll", json!({"id": id}))), "telegram.refused");
+        assert_eq!(reason(call(&c, "ada", "telegram.add", json!({"fields": {"token": "1002:pretend-token-of-ada"}}))), "telegram.refused");
+    }
+    assert_eq!(hits(&elsewhere), 0);
 }

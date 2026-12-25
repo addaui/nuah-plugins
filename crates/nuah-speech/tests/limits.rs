@@ -79,7 +79,7 @@ fn a_timeout_counts_in_full() {
             }
         });
         let mut p = speak();
-        (p.settings[0].1["base_url"], p.settings[0].1["timeout_seconds"]) = (json!(url), json!(1));
+        (p.settings[0].1["api_key"], p.settings[0].1["base_url"], p.settings[0].1["timeout_seconds"]) = (json!(common::key_of(&url)), json!(url), json!(1));
         p.asked = Box::new(move || times.load(std::sync::atomic::Ordering::SeqCst));
         p
     };
