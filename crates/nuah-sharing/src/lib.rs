@@ -14,7 +14,7 @@ use nuah_kernel::*;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub const LINKS: &str = "sharing.links";
@@ -128,7 +128,8 @@ impl Tries {
 /// program runs, as a hash together with the stored one, so a changed PIN is not.
 #[derive(Default)]
 struct Checked {
-    right: HashSet<[u8; 32]>,
+    /// With the pass that goes with it.
+    right: HashMap<[u8; 32], Option<String>>,
     tries: Tries,
 }
 
@@ -136,7 +137,7 @@ struct Checked {
 struct Pins(Arc<Mutex<Checked>>);
 
 enum Try {
-    Right,
+    Right(Option<String>),
     Wrong,
     Wait(i64),
 }
@@ -151,43 +152,61 @@ impl Pins {
             if let Err(wait) = c.tries.start(link, now) {
                 return Try::Wait(wait);
             }
-            if c.right.contains(&known) {
+            if let Some(pass) = c.right.get(&known).cloned() {
                 c.tries.was_right(&link, now);
-                return Try::Right;
+                return Try::Right(pass);
             }
         }
-        if !PasswordHash::new(stored).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok()) {
+        let (hash, salt) = (stored.split('|').next().unwrap_or(""), stored.split('|').nth(1));
+        if !PasswordHash::new(hash).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok()) {
             return Try::Wrong;
         }
+        let pass = salt.and_then(|s| pass_of(pin, s).ok());
         let mut c = self.0.lock();
         c.tries.was_right(&link, now);
         if c.right.len() >= 1000 {
             c.right.clear();
         }
-        c.right.insert(known);
-        Try::Right
+        c.right.insert(known, pass.clone());
+        Try::Right(pass)
     }
 }
 
-/// What a reader who had the right PIN asks with from then on. It is how they are told from someone guessing while a link waits. It
-/// comes from the stored hash, so it ends with the PIN, and it says nothing about it.
-fn pass_of(stored: &str) -> String {
-    let hex: String = Sha256::digest(format!("pass\n{stored}")).iter().map(|b| format!("{b:02x}")).collect();
-    format!("{PASS}{}", &hex[..PASS_LEN - PASS.len()])
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// What a reader who had the right PIN asks with from then on. It is how they are told from someone guessing while a link waits. It is
+/// worked out from the PIN itself, as slowly as the PIN is checked, and only its digest is kept: what is stored lets nobody in.
+fn pass_of(pin: &str, salt: &str) -> Result<String> {
+    let mut out = [0u8; 32];
+    Argon2::default().hash_password_into(pin.as_bytes(), salt.as_bytes(), &mut out).map_err(|e| Error::internal(e.to_string()))?;
+    Ok(format!("{PASS}{}", &hex(&out)[..PASS_LEN - PASS.len()]))
+}
+
+fn opens(stored: &str, pass: &str) -> bool {
+    stored.split('|').nth(2).is_some_and(|kept| kept == hex(&Sha256::digest(pass)))
 }
 
 fn is_pass(s: &str) -> bool {
     s.len() == PASS_LEN && s.strip_prefix(PASS).is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// What is kept of a PIN: its hash, the salt of its pass and the digest of that pass.
 fn hashed(pin: &str) -> Result<String> {
-    Argon2::default().hash_password(pin.as_bytes(), &SaltString::generate(&mut OsRng)).map(|h| h.to_string()).map_err(|e| Error::internal(e.to_string()))
+    let own = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default().hash_password(pin.as_bytes(), &own).map_err(|e| Error::internal(e.to_string()))?;
+    let mut b = [0u8; 16];
+    OsRng.fill_bytes(&mut b);
+    let salt = hex(&b);
+    let pass = pass_of(pin, &salt)?;
+    Ok(format!("{hash}|{salt}|{}", hex(&Sha256::digest(pass))))
 }
 
 fn fresh_pin() -> String {
     let mut b = [0u8; 5];
     OsRng.fill_bytes(&mut b);
-    b.iter().map(|x| format!("{x:02x}")).collect()
+    hex(&b)
 }
 
 // ---- what the keeper of an item says -------------------------------------------------------------------
@@ -300,11 +319,11 @@ fn admit(tx: &mut Tx, pins: &Pins, link: &Doc, signed: bool, pin: Option<&str>) 
         ("anyone", _) => Ok(()),
         ("pin", _) => match pin {
             None | Some("") => refuse("sharing.pin_required", "This needs a PIN"),
-            Some(p) if is_pass(p) && p == pass_of(text(b, "pin")) => return Ok(Some(p.to_string())),
+            Some(p) if is_pass(p) && opens(text(b, "pin"), p) => return Ok(Some(p.to_string())),
             // a pass of an earlier PIN: ask for the PIN, and do not count it as a guess
             Some(p) if is_pass(p) => refuse("sharing.pin_required", "This needs a PIN"),
             Some(p) => match pins.check(text(b, "pin"), p, now) {
-                Try::Right => return Ok(Some(pass_of(text(b, "pin")))),
+                Try::Right(pass) => return Ok(pass),
                 Try::Wrong => refuse("sharing.bad_pin", "That PIN is not right"),
                 Try::Wait(s) => Err(Error::reason(Category::Denied, "sharing.too_many_tries", "Too many wrong tries. Wait and try again.").with_params(json!({"retry_after": s}))),
             },
@@ -784,6 +803,27 @@ mod tests {
         assert!(!t.0.contains_key(&link(0)) && t.0.contains_key(&link(TRIED_LINKS + 49)), "the longest ago goes first");
         t.start(link(0), TRY_WINDOW * 3).unwrap();
         assert_eq!(t.0.len(), 1, "what is past the window goes all at once");
+    }
+
+    /// Whoever reads the database, or an old copy of it, must not be let in by it.
+    #[test]
+    fn what_is_stored_does_not_open_the_link() {
+        let stored = hashed("open-sesame").unwrap();
+        let pins = Pins::default();
+        let Try::Right(Some(pass)) = pins.check(&stored, "open-sesame", 0) else { panic!("the right PIN") };
+        assert!(is_pass(&pass) && opens(&stored, &pass));
+        assert!(!stored.contains(&pass[PASS.len()..]) && !stored.contains("open-sesame"));
+        let mut from_it: Vec<String> = stored.split('|').map(String::from).collect();
+        from_it.push(stored.clone());
+        for part in from_it {
+            for made in [part.clone(), hex(&Sha256::digest(part.as_bytes())), hex(&Sha256::digest(format!("pass\n{part}")))] {
+                let made: String = made.chars().take(PASS_LEN - PASS.len()).collect();
+                assert!(!opens(&stored, &format!("{PASS}{made}")), "a pass made from what is stored");
+            }
+        }
+        let Try::Right(Some(again)) = Pins::default().check(&stored, "open-sesame", 0) else { panic!("after a restart") };
+        assert_eq!(again, pass, "the same after a restart and in another copy of the program");
+        assert!(!opens(&hashed("open-sesame").unwrap(), &pass), "set again, the same PIN gives another pass");
     }
 
     #[test]

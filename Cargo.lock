@@ -1691,6 +1691,8 @@ version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
+ "nuah-spending",
+ "nuah-usage",
  "parking_lot 0.12.5",
  "serde_json",
 ]
@@ -2069,6 +2071,8 @@ dependencies = [
  "nuah-adapters",
  "nuah-files",
  "nuah-kernel",
+ "nuah-spending",
+ "nuah-usage",
  "serde_json",
  "url",
 ]
@@ -2179,6 +2183,18 @@ dependencies = [
  "nuah-files",
  "nuah-kernel",
  "nuah-prefs",
+ "nuah-spending",
+ "nuah-usage",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-spending"
+version = "0.23.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "nuah-usage",
  "serde_json",
 ]
 
@@ -2246,6 +2262,8 @@ version = "0.23.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
+ "nuah-spending",
+ "nuah-usage",
  "serde_json",
  "url",
 ]

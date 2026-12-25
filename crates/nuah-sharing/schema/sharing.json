@@ -10,7 +10,7 @@
         "title": {"type": ["string", "null"], "description": "What the item was called when it was shared"},
         "name": {"type": ["string", "null"], "index": true, "description": "A readable address, one link's own"},
         "audience": {"type": "string", "enum": ["anyone", "pin", "accounts", "people"]},
-        "pin": {"type": ["string", "null"], "x-secret": true, "description": "A salted hash; the PIN itself is not kept"},
+        "pin": {"type": ["string", "null"], "x-secret": true, "description": "Salted hashes; neither the PIN nor what stands for it is kept"},
         "people": {"type": "array", "items": {"type": "object", "required": ["subject"], "properties": {"subject": {"type": "string"}, "display": {"type": ["string", "null"]}}}},
         "mode": {"type": "string", "enum": ["pinned", "live"]},
         "release": {"type": "integer", "minimum": 0},
