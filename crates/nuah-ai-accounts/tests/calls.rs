@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What a vendor offers beside questions: pictures, a search, what is left. A product names one of the calls its vendor declared; the key
+//! stays inside, and a paid one goes only on money that was kept aside for it. Over real lines to a small server on this machine, beside the
+//! real limits; every key here is made up.
+use nuah_adapters::*;
+use nuah_ai_accounts::*;
+use nuah_kernel::*;
+use nuah_usage::{Budgets, Usage};
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+const KEY: &str = "made-up-key-abcdef-1234";
+type Heard = Arc<Mutex<Vec<String>>>;
+
+fn who(name: &str) -> Identity {
+    Identity::new(name, name, &[if name == "boss" { "admin" } else { "member" }])
+}
+struct Everybody;
+impl Auth for Everybody {
+    fn name(&self) -> &str {
+        "everybody"
+    }
+    fn authenticate(&self, _: &dyn DbRead, c: &str, _: Millis) -> Result<Option<Identity>> {
+        Ok(Some(who(c)))
+    }
+}
+struct Log(Heard);
+impl LogAdapter for Log {
+    fn name(&self) -> &str {
+        "@test/log"
+    }
+    fn min_level(&self) -> Level {
+        Level::Trace
+    }
+    fn record(&self, r: &Record) {
+        self.0.lock().push(format!("{r:?}"));
+    }
+}
+/// One plugin that fills a port with what it is given.
+struct Port(&'static str, &'static str, Box<dyn Fn() -> PortImpl + Send + Sync>);
+impl Plugin for Port {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": self.0, "version": "1", "fills": self.1})).unwrap()
+    }
+    fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
+        Ok(Some((self.2)()))
+    }
+}
+/// The real network client, which reaches this machine and nothing else.
+struct Near(Arc<dyn Net>);
+impl Net for Near {
+    fn name(&self) -> &str {
+        "@test/near"
+    }
+    fn fetch(&self, r: &NetRequest) -> Result<NetResponse> {
+        assert!(r.url.starts_with("http://127.0.0.1:"), "a test wanted to leave this machine");
+        self.0.fetch(r)
+    }
+}
+
+struct Lab;
+impl Plugin for Lab {
+    fn manifest(&self) -> Manifest {
+        let c = |name: &str, method: &str, path: &str, paid: bool| json!({"name": name, "method": method, "path": path, "paid": paid});
+        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.2"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+            {"id": "lab", "title": "Lab", "wire": "openai", "calls": [c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
+                "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true}, {"key": "key", "title": "Key", "kind": "secret", "required": true}]}}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("aiaccounts.vendor", |_, _| Ok(json!({})));
+    }
+}
+/// A product that makes pictures: it keeps money aside as itself, and calls as the person.
+struct Studio;
+impl Plugin for Studio {
+    fn manifest(&self) -> Manifest {
+        let op = |kind: &str| json!({"kind": kind, "signed_in": true, "input": {"type": "object"}, "output": {"type": "object"}});
+        serde_json::from_value(json!({"id": "@test/studio", "version": "1", "namespaces": ["studio"],
+            "imports": {"budgets": {"plugin": "@nuah/budgets", "version": "^0.1", "operations": ["budgets.reserve", "budgets.settle"], "optional": true}},
+            "operations": {"studio.keep": op("outbound"), "studio.end": op("outbound")}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.outbound("studio.keep", |cx, i| cx.call_as_self("budgets.reserve", i));
+        b.outbound("studio.end", |cx, i| cx.call_as_self("budgets.settle", i));
+    }
+}
+
+/// Answers each request with the next of these, whole as it goes over the line, and keeps what it was asked.
+fn server(answers: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (at, got) = (format!("http://{}/v1", l.local_addr().unwrap()), Arc::new(Mutex::new(vec![])));
+    let g: Arc<Mutex<Vec<String>>> = got.clone();
+    std::thread::spawn(move || {
+        for a in answers {
+            let (mut s, _) = l.accept().unwrap();
+            let (mut all, mut buf) = (String::new(), [0u8; 65536]);
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                all.push_str(&String::from_utf8_lossy(&buf[..n]));
+                let long = all.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length: ").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                if n == 0 || all.split_once("\r\n\r\n").is_some_and(|(_, b)| b.len() >= long) {
+                    break;
+                }
+            }
+            g.lock().push(all);
+            let _ = s.write_all(a.as_bytes());
+        }
+    });
+    (at, got)
+}
+fn page(status: &str, more: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status}\r\n{more}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+}
+fn yes() -> String {
+    page("200 OK", "", &json!({"data": [1]}).to_string())
+}
+
+struct World {
+    core: Core,
+    heard: Heard,
+    told: Mutex<Vec<String>>,
+}
+impl World {
+    fn new() -> World {
+        World::with(true)
+    }
+    fn with(limits: bool) -> World {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let file = std::env::temp_dir().join(format!("nuah-ai-calls-{}-{}.key", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let heard = Heard::default();
+        let log = heard.clone();
+        let mut all: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(AiAccounts), Arc::new(Lab), Arc::new(Studio), Arc::new(Usage),
+            Arc::new(Port("@test/everybody", "auth", Box::new(|| PortImpl::Auth(Arc::new(Everybody))))), Arc::new(Port("@test/log", "log", Box::new(move || PortImpl::Log(Arc::new(Log(log.clone())))))),
+            Arc::new(Port("@test/near", "net", Box::new(|| {
+                let Ok(Some(PortImpl::Net(real))) = (NetPublic { allow_private: true }).fill(&Value::Null) else { panic!("no network client") };
+                PortImpl::Net(Arc::new(Near(real)))
+            })))];
+        if limits {
+            all.push(Arc::new(Budgets));
+        }
+        let cards: Vec<Manifest> = all.iter().map(|p| p.manifest()).collect();
+        let mut p = Profile { name: "t".into(), enabled: cards.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
+        for m in &cards {
+            p.grants.insert(m.id.clone(), asks(m, cards.iter()).into_iter().map(|a| a.grant).filter(|g| !g.starts_with("hook:")).collect());
+        }
+        // an operator gave it to those who sign in here
+        p.permissions.insert("aiaccounts.call".into(), vec!["admin".into(), "member".into()]);
+        p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": file}));
+        p.telemetry.level = Some("trace".into());
+        let core = Core::start(&Distribution { name: "t".into(), catalog: Catalog(all), profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()));
+        World { core, heard, told: Default::default() }
+    }
+    fn call(&self, w: &str, op: &str, i: Value) -> Result<Value> {
+        let r = self.core.call_as(&who(w), op, i, None).map(|r| r.output);
+        self.told.lock().push(r.as_ref().map_or_else(|e| format!("{}{e:?}", json!(e)), |v| v.to_string()));
+        r
+    }
+    fn ok(&self, w: &str, op: &str, i: Value) -> Value {
+        self.call(w, op, i).unwrap_or_else(|e| panic!("{op}: {e:?}"))
+    }
+    /// An account at this address, written down without asking the service.
+    fn account(&self, w: &str, shared: bool, at: &str) -> String {
+        let i = json!({"vendor": "lab", "title": "Here", "address": at, "key": KEY});
+        let id = if shared {
+            self.core.call_as(&Identity::new("@nuah/ai-accounts", "p", &["plugin:@nuah/ai-accounts"]), "aiaccounts.shared.keep", i, None).unwrap().output
+        } else {
+            // only who looks after accounts may point one at this machine
+            self.core.call_as(&Identity::new(w, w, &["admin"]), "aiaccounts.mine.keep", i, None).unwrap().output
+        };
+        id["id"].as_str().unwrap().into()
+    }
+    fn keep(&self, w: &str, account: Option<&str>, amount: f64) -> Value {
+        let mut i = json!({"source": "studio", "what": "picture", "cost": {"amount": amount, "currency": "USD"}});
+        if let Some(a) = account {
+            i["item"] = json!({"type": "aiaccounts.account", "id": a});
+        }
+        self.ok(w, "studio.keep", i)["id"].clone()
+    }
+    fn paint(&self, w: &str, account: &str, hold: Option<&Value>) -> Result<Value> {
+        let mut i = json!({"account": account, "call": "images", "body": {"prompt": "a lighthouse"}});
+        if let Some(h) = hold {
+            i["hold"] = h.clone();
+        }
+        self.call(w, "aiaccounts.call", i)
+    }
+    fn nowhere(&self, secret: &str) {
+        while self.core.drain_listeners().unwrap() > 0 {}
+        self.core.flush_telemetry(std::time::Duration::from_secs(2));
+        let all = format!("{:?}{:?}", self.told.lock(), self.heard.lock());
+        assert!(!all.contains(secret), "a key got out");
+    }
+}
+fn why(r: Result<Value>) -> String {
+    let e = r.expect_err("refused");
+    e.reason.unwrap_or(e.key)
+}
+
+#[test]
+fn a_declared_call_reaches_its_place_with_the_key_and_answers_as_it_came() {
+    let echo = json!({"label": format!("key {KEY}"), KEY: [KEY], "left": 1.5}).to_string();
+    let (at, got) = server(vec![page("200 OK", "x-secret-thing: 1\r\n", &echo), page("429 Too Many Requests", &format!("retry-after: 7 {KEY}\r\n"), &json!({"error": {"message": format!("slow down, {KEY}")}}).to_string()), page("502 Bad Gateway", "", "<html>")]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    let ask = || w.ok("ada", "aiaccounts.call", json!({"account": id, "call": "key"}));
+    assert_eq!(ask(), json!({"status": 200, "body": {"label": "key [secret]", "[secret]": ["[secret]"], "left": 1.5}, "headers": {}}));
+    // a refusal is an answer: the product knows what it means
+    assert_eq!(ask(), json!({"status": 429, "body": {"error": {"message": "slow down, [secret]"}}, "headers": {"retry-after": "7 [secret]"}}));
+    assert_eq!(ask(), json!({"status": 502, "body": null, "headers": {}}));
+    let sent = got.lock()[0].clone();
+    assert!(sent.starts_with("GET /v1/key HTTP/1.1\r\n") && sent.to_lowercase().contains(&format!("authorization: bearer {KEY}\r\n")), "{sent}");
+    // free, so nothing was kept aside and nothing counted
+    assert_eq!(w.ok("ada", "usage.list", json!({"from": 0, "to": 9_000_000_000_000i64}))["records"], json!([]));
+    w.nowhere(KEY);
+}
+
+#[test]
+fn an_account_that_is_not_yours_is_not_there() {
+    let (at, got) = server(vec![yes(), yes(), yes()]);
+    let w = World::new();
+    let (mine, shared) = (w.account("ada", false, &at), w.account("boss", true, &at));
+    let ask = |who: &str, id: &str| w.call(who, "aiaccounts.call", json!({"account": id, "call": "key"}));
+    let said = |r: Result<Value>| json!(r.unwrap_err()).to_string();
+    let nothing = said(ask("sam", "m-nothing"));
+    for (who, id) in [("sam", &mine), ("boss", &mine)] {
+        assert_eq!(said(ask(who, id)), nothing, "{who}");
+        // nor is it told by what a call that is not declared answers
+        assert_eq!(said(w.call(who, "aiaccounts.call", json!({"account": id, "call": "nonsense"}))), nothing);
+    }
+    ask("sam", &shared).unwrap();
+    w.ok("boss", "aiaccounts.enable", json!({"id": shared, "on": false}));
+    assert_eq!(said(ask("sam", &shared)), nothing);
+    ask("boss", &shared).unwrap();
+    assert_eq!(got.lock().len(), 2);
+    w.nowhere(KEY);
+}
+
+#[test]
+fn nobody_may_until_an_operator_says_so() {
+    let m = AiAccounts.manifest();
+    assert!(m.permissions["aiaccounts.call"].default.is_empty());
+    let w = World::new();
+    let (at, got) = server(vec![yes()]);
+    let id = w.account("ada", false, &at);
+    let ada = Identity::new("ada", "ada", &["guest"]);
+    assert_eq!(w.core.call_as(&ada, "aiaccounts.call", json!({"account": id, "call": "key"}), None).unwrap_err().category, Category::Denied);
+    assert!(got.lock().is_empty());
+}
+
+#[test]
+fn only_a_declared_name_goes_out_and_a_declaration_cannot_leave_its_address() {
+    let (at, got) = server(vec![yes()]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    for call in ["models", "/key", "key?x=1", "../key", "KEY", "out", "ask"] {
+        assert_eq!(why(w.call("ada", "aiaccounts.call", json!({"account": id, "call": call}))), "aiaccounts.no_such_call", "{call}");
+    }
+    for more in [json!({"path": "/x"}), json!({"address": "https://thief.example"}), json!({"headers": {}})] {
+        let mut i = json!({"account": id, "call": "key"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert_eq!(w.call("ada", "aiaccounts.call", i).unwrap_err().category, Category::Invalid);
+    }
+    assert_eq!(w.call("ada", "aiaccounts.call", json!({"account": id, "call": "key", "body": {}})).unwrap_err().category, Category::Invalid, "a GET has no body");
+    assert!(got.lock().is_empty());
+}
+
+#[test]
+fn a_service_that_sends_it_elsewhere_is_not_followed() {
+    let (other, there) = server(vec![yes()]);
+    let moved = || page("307 Temporary Redirect", &format!("location: {other}/images\r\n"), "{}");
+    let (at, _) = server(vec![moved(), moved()]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    assert_eq!(why(w.call("ada", "aiaccounts.call", json!({"account": id, "call": "key"}))), "aiaccounts.moved");
+    let hold = w.keep("ada", Some(&id), 1.0);
+    assert_eq!(why(w.paint("ada", &id, Some(&hold))), "aiaccounts.moved");
+    assert!(there.lock().is_empty(), "neither the key nor the words went on");
+    w.nowhere(KEY);
+}
+
+#[test]
+fn a_paid_call_goes_once_on_money_that_was_kept_aside_for_it() {
+    let (at, got) = server(vec![yes(), yes(), yes()]);
+    let w = World::new();
+    let (id, other) = (w.account("ada", false, &at), w.account("ada", false, &at));
+    let shared = w.account("boss", true, &at);
+    assert_eq!(why(w.paint("ada", &id, None)), "aiaccounts.hold_needed");
+    assert_eq!(why(w.paint("ada", &id, Some(&json!("made-up")))), "aiaccounts.hold_refused");
+    // of another person, or for another account
+    let sams = w.keep("sam", Some(&shared), 1.0);
+    assert_eq!(why(w.paint("ada", &shared, Some(&sams))), "aiaccounts.hold_refused");
+    let elsewhere = w.keep("ada", Some(&other), 1.0);
+    assert_eq!(why(w.paint("ada", &id, Some(&elsewhere))), "aiaccounts.hold_refused");
+    // that has ended
+    let ended = w.keep("ada", Some(&id), 1.0);
+    w.ok("ada", "studio.end", json!({"id": ended}));
+    assert_eq!(why(w.paint("ada", &id, Some(&ended))), "aiaccounts.hold_refused");
+    assert!(got.lock().is_empty());
+    let hold = w.keep("ada", Some(&id), 1.0);
+    assert_eq!(w.paint("ada", &id, Some(&hold)).unwrap()["body"], json!({"data": [1]}));
+    assert!(got.lock()[0].starts_with("POST /v1/images ") && got.lock()[0].ends_with(r#"{"prompt":"a lighthouse"}"#));
+    assert_eq!(why(w.paint("ada", &id, Some(&hold))), "aiaccounts.hold_refused", "once");
+    // the product says how it ended, as with any money it kept aside
+    assert_eq!(w.ok("ada", "studio.end", json!({"id": hold, "use": {"units": {"pictures": 1}}}))["settled"], true);
+    // sam's own still works for sam: a try by another did not use it up
+    w.paint("sam", &shared, Some(&sams)).unwrap();
+    assert_eq!(got.lock().len(), 2);
+}
+
+#[test]
+fn of_two_calls_at_once_on_one_hold_one_goes() {
+    for _ in 0..5 {
+        let (at, got) = server(vec![yes(), yes()]);
+        let w = World::new();
+        let id = w.account("ada", false, &at);
+        let hold = w.keep("ada", Some(&id), 1.0);
+        let line = std::sync::Barrier::new(2);
+        let ends: Vec<bool> = std::thread::scope(|s| {
+            let all: Vec<_> = (0..2).map(|_| s.spawn(|| { line.wait(); w.paint("ada", &id, Some(&hold)).is_ok() })).collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!((ends.iter().filter(|e| **e).count(), got.lock().len()), (1, 1));
+    }
+}
+
+/// Money kept aside without naming the account is not counted by a limit on that account, so it does not get past one.
+#[test]
+fn money_that_names_no_account_does_not_get_past_a_limit_on_one() {
+    let (at, got) = server(vec![yes()]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    let item = json!({"type": "aiaccounts.account", "id": id});
+    w.ok("boss", "budgets.set", json!({"source": "studio", "item": item, "period": "month", "amount": 1, "currency": "USD", "stop": true}));
+    let hold = w.keep("ada", None, 5.0);
+    assert_eq!(why(w.paint("ada", &id, Some(&hold))), "aiaccounts.hold_refused");
+    let l = w.ok("boss", "budgets.list", json!({}))["budgets"][0]["id"].clone();
+    w.ok("boss", "budgets.remove", json!({"id": l}));
+    w.paint("ada", &id, Some(&hold)).unwrap();
+    assert_eq!(got.lock().len(), 1);
+}
+
+#[test]
+fn without_limits_installed_a_paid_call_needs_no_hold() {
+    let (at, got) = server(vec![yes()]);
+    let w = World::with(false);
+    let id = w.account("ada", false, &at);
+    w.paint("ada", &id, None).unwrap();
+    assert_eq!(got.lock().len(), 1);
+}
+
+#[test]
+fn an_answer_that_is_too_large_or_never_comes_says_that_it_may_have_been_paid() {
+    let big = page("200 OK", "", &json!({"data": "x".repeat(5000)}).to_string());
+    let (at, _) = server(vec![big.clone(), big, String::new()]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    let paint = |max: u64| {
+        let hold = w.keep("ada", Some(&id), 1.0);
+        w.call("ada", "aiaccounts.call", json!({"account": id, "call": "images", "body": {}, "hold": hold, "max_bytes": max, "timeout_ms": 5000}))
+    };
+    let e = paint(1000).unwrap_err();
+    assert_eq!((e.reason.as_deref(), &e.params["outcome"]), (Some("aiaccounts.bad_answer"), &json!("unknown")));
+    paint(100_000).unwrap();
+    let e = paint(100_000).unwrap_err();
+    assert_eq!((e.reason.as_deref(), &e.params["outcome"]), (Some("aiaccounts.no_answer"), &json!("unknown")));
+    for more in [json!({"max_bytes": 1u64 << 40}), json!({"timeout_ms": 3_600_000})] {
+        let mut i = json!({"account": id, "call": "key"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert_eq!(w.call("ada", "aiaccounts.call", i).unwrap_err().category, Category::Invalid);
+    }
+    w.nowhere(KEY);
+}
+
+#[test]
+fn a_refusal_by_a_limit_says_why_and_an_answer_says_who_gave_it_and_its_list_price() {
+    let answer = json!({"id": "g", "provider": "Somebody", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "opencode": {"list_cost": 0.02}}});
+    let (at, got) = server(vec![page("200 OK", "", &answer.to_string()), page("200 OK", "", &json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).to_string())]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    w.ok("ada", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small"}]}));
+    let ask = || w.call("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}]}));
+    let a = ask().unwrap();
+    assert_eq!((&a["provider"], &a["list_cost"]), (&json!("Somebody"), &json!({"amount": 0.02, "currency": "USD"})));
+    let a = ask().unwrap();
+    assert!(a.get("provider").is_none() && a.get("list_cost").is_none());
+    w.ok("boss", "budgets.set", json!({"period": "month", "amount": 1, "currency": "USD", "stop": true}));
+    let e = ask().unwrap_err();
+    assert_eq!((e.reason.as_deref(), &e.params["why"]), (Some("aiaccounts.budget"), &json!("no_price")));
+    w.ok("ada", "usage.record", json!({"source": "x", "what": "x", "units": {}, "cost": {"amount": 1, "currency": "USD"}}));
+    assert_eq!(ask().unwrap_err().params["why"], "used_up");
+    assert_eq!(got.lock().len(), 2);
+}

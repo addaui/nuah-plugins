@@ -93,10 +93,6 @@ pub struct Reserved {
 /// Keep money aside before anything is sent. Without limits installed, or with them switched off, that is always possible.
 /// After this, every way out of the work says how it ended.
 pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped> {
-    let unsure = |why: Value| {
-        cx.log(Level::Error, &format!("{}.budget_unknown", s.source), why);
-        Err(Stopped::Unknown)
-    };
     let most = match s.most {
         Most::Free { currency } => Some(json!({"amount": 0, "currency": currency})),
         Most::UpTo { amount, currency } if amount.is_finite() && amount > 0.0 => Some(json!({"amount": amount, "currency": currency})),
@@ -109,10 +105,8 @@ pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped
     if let Most::Free { .. } = s.most {
         return Ok(Reserved { id: None, entry, most });
     }
-    match cx.partner(ALIAS) {
-        Partner::Absent => return Ok(Reserved { id: None, entry, most }),
-        Partner::Unfit(u) => return unsure(json!({"why": u.why, "message": u.message})),
-        Partner::Ready(_) => {}
+    if let Partner::Absent = cx.partner(ALIAS) {
+        return Ok(Reserved { id: None, entry, most });
     }
     let mut question = entry.clone();
     if s.times > 1 {
@@ -121,9 +115,22 @@ pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped
     if let Some(m) = &most {
         question["cost"] = m.clone();
     }
+    let id = keep(cx, s.source, question)?;
+    Ok(Reserved { id, entry, most })
+}
+
+/// Ask for the money, once the limits are known to be there.
+fn keep(cx: &Outbound, source: &str, question: Value) -> std::result::Result<Option<String>, Stopped> {
+    let unsure = |why: Value| {
+        cx.log(Level::Error, &format!("{source}.budget_unknown"), why);
+        Err(Stopped::Unknown)
+    };
+    if let Partner::Unfit(u) = cx.partner(ALIAS) {
+        return unsure(json!({"why": u.why, "message": u.message}));
+    }
     // as this plugin: a person may not keep money aside, or anybody could use up what is there for everybody
     match cx.call_as_self("budgets.reserve", question) {
-        Ok(a) if a["allowed"] == true && a["id"].is_string() => Ok(Reserved { id: a["id"].as_str().map(String::from), entry, most }),
+        Ok(a) if a["allowed"] == true && a["id"].is_string() => Ok(a["id"].as_str().map(String::from)),
         Ok(a) if a["allowed"] == false => Err(Stopped::Refused { reason: a["reason"].clone(), why: a["why"].clone() }),
         Ok(_) => unsure(json!({"why": "no_clear_answer"})),
         Err(e) => unsure(json!({"why": "failed", "category": e.category, "reason": e.reason})),
@@ -131,6 +138,17 @@ pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped
 }
 
 impl Reserved {
+    /// The id of the reservation, for a paid call another plugin makes for this one (`hold` of `aiaccounts.call`). None when no limits are
+    /// installed. What is free was not reserved yet, so that is done now, for nothing. Ask it before the work and settle as always.
+    pub fn hold(&mut self, cx: &Outbound) -> std::result::Result<Option<&str>, Stopped> {
+        if self.id.is_none() && !matches!(cx.partner(ALIAS), Partner::Absent) {
+            let mut question = self.entry.clone();
+            question["cost"] = self.most.clone().unwrap_or(Value::Null);
+            self.id = keep(cx, self.entry["source"].as_str().unwrap_or("spending"), question)?;
+        }
+        Ok(self.id.as_deref())
+    }
+
     /// Nothing was sent, or the service clearly said that it costs nothing.
     pub fn nothing_spent(self, cx: &Outbound) {
         if let Some(id) = &self.id {

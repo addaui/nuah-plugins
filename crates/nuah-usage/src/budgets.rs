@@ -308,6 +308,8 @@ impl Plugin for Budgets {
                 "budgets.settle": {"kind": "command", "signed_in": true, "description": "End what you kept aside. With `use` the work was done, and it is written down in Usage in the same step: without a `cost` there, what was kept aside counts, as an estimate. Without `use` nothing was spent, or it is written down already. When it cannot be written down, `written` is false, and limits that stop let nothing more through until it is",
                     "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "use": {"type": "object", "required": ["units"], "additionalProperties": false, "properties": {"units": {"type": "object", "maxProperties": 20, "additionalProperties": {"type": "number", "minimum": 0}}, "cost": cost(json!(["amount", "currency"])), "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}},
                     "output": {"type": "object", "required": ["settled"], "properties": {"settled": {"type": "boolean"}, "written": {"type": "boolean"}, "entry": {"type": "string", "description": "The entry in Usage, to correct when the service tells the cost later"}}}},
+                "budgets.claim": {"kind": "command", "signed_in": true, "description": "For a plugin that makes paid calls for others, calling as itself: whether this reservation of the caller stands for one call, and use it up for that. It must be open, of the person this is for, and not claimed before. `item` is what the call is paid with: a reservation for another item does not stand for it, and one that names none does not where a limit that stops is on that item. Whoever made the reservation still settles it",
+                    "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "item": item}}, "output": {"type": "object", "required": ["claimed"], "properties": {"claimed": {"type": "boolean"}, "why": {"type": "string", "description": "not_open, claimed or other_item. One of another person is not_open"}}}},
                 "budgets.unwritten": {"kind": "query", "permission": MANAGE, "description": "Money that is gone, or most likely is, and is not in Usage. One that `stops` could not be written down, and lets no paid work through that its limits cover. The others were never said the end of, as after a crash, and only count",
                     "output": {"type": "object", "required": ["unwritten"], "properties": {"unwritten": {"type": "array", "items": {"type": "object", "required": ["id", "at", "source", "by", "why", "stops"], "properties": {"id": {"type": "string"}, "at": {"type": "integer"}, "source": {"type": "string"}, "by": {"type": "string"}, "why": {"type": "string"}, "stops": {"type": "boolean"}, "cost": cost(json!(["amount", "currency"]))}}}}}},
                 "budgets.release": {"kind": "command", "permission": MANAGE, "description": "Let go of one of budgets.unwritten. With `nothing_spent` its money is given back: only when you know that. Without it, one that stops paid work stops it no longer, and what it cost, as far as it is known, still counts in its day and month",
@@ -463,6 +465,26 @@ impl Plugin for Budgets {
             h.body["why"] = json!(e.reason.as_deref().unwrap_or(&e.key));
             tx.put(HOLDS, &h.id, h.body, Expect::Any)?;
             Ok(json!({"settled": false, "written": false}))
+        });
+        b.op("budgets.claim", |tx, i| {
+            admit(tx, "budgets.reserve")?;
+            let (person, no) = (on_behalf(tx.who()).0, |why: &str| Ok(json!({"claimed": false, "why": why})));
+            let Some(mut h) = tx.get(HOLDS, text(&i, "id"))?.filter(|h| h.body["person"] == person.as_str() && going_on(tx, &h.body)) else { return no("not_open") };
+            if h.body["claimed_by"].is_string() {
+                return no("claimed");
+            }
+            if i["item"].is_object() {
+                let (asked, kept) = (part(&item_of(&i)?), text(&h.body, "part").to_string());
+                // a limit on the item did not count this money
+                let missed = kept.is_empty() && limits(tx)?.iter().any(|l| l.body["stop"] == true && part(&l.body["item"]) == asked && l.body["person"].as_str().is_none_or(|p| p == person) && !lifted(tx, &l.body));
+                if missed || (!kept.is_empty() && kept != asked) {
+                    return no("other_item");
+                }
+            }
+            h.body["claimed_by"] = json!(tx.who().subject);
+            // two at the same moment: one of them finds it changed
+            tx.put(HOLDS, &h.id, h.body, Expect::Rev(h.rev))?;
+            Ok(json!({"claimed": true}))
         });
         b.op("budgets.unwritten", |tx, _| {
             let month = day::period("month", day::of(tx.now())).0;

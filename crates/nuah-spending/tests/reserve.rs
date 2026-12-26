@@ -41,11 +41,17 @@ impl Plugin for Shop {
             if let Some(g) = &me.gate {
                 g.wait();
             }
-            let kept = match kept {
+            let mut kept = match kept {
                 Ok(k) => k,
                 Err(Stopped::Refused { reason, why }) => return Err(Error::reason(Category::Denied, "shop.over", "no").with_params(json!({"reason": reason, "why": why}))),
                 Err(Stopped::Unknown) => return Err(nuah_spending::unknown("shop")),
             };
+            if i["hand"] == true {
+                let held = kept.hold(cx).map(|id| id.map(String::from)).map_err(|s| Error::internal(&format!("{s:?}")))?;
+                let again = kept.hold(cx).map(|id| id.map(String::from)).ok().flatten();
+                let end = kept.spent(cx, Used { units: json!({}), cost: None, ok: true, shared: false });
+                return Ok(json!({"held": held, "same": held == again, "written": end.is_some()}));
+            }
             me.sold.fetch_add(1, Ordering::SeqCst);
             let cost = i["cost"].as_f64().map(|n| json!({"amount": n, "currency": "USD"}));
             Ok(match i["end"].as_str() {
@@ -278,6 +284,22 @@ fn a_call_with_an_unknown_end_counts_in_full_until_its_cost_is_known() {
             assert_eq!(w.state(), (8.5, 0.0));
         }
     }
+}
+
+/// Another plugin makes the call, and wants to see what was kept aside for it. What is free has to have something to show too.
+#[test]
+fn what_was_kept_aside_can_be_named_to_who_makes_the_call() {
+    let dir = Dir::new();
+    let w = start(&dir, NOW, None, both(), |_| {});
+    w.limit(json!({}));
+    for (i, spent) in [(json!({"most": 2, "hand": true}), 2.0), (json!({"free": true, "hand": true}), 2.0)] {
+        let a = w.buy("ada", i);
+        assert!(a["held"].is_string() && a["same"] == true && a["written"] == true, "{a}");
+        assert_eq!(w.state(), (spent, 0.0));
+    }
+    let dir = Dir::new();
+    let w = start(&dir, NOW, None, vec![Arc::new(Usage)], |_| {});
+    assert_eq!(w.buy("ada", json!({"most": 2, "hand": true})), json!({"held": null, "same": true, "written": true}));
 }
 
 #[test]

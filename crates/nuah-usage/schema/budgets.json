@@ -38,6 +38,7 @@
         "cost": {"type": "integer", "description": "Without it nobody knows what it can cost"},
         "at": {"type": "integer", "description": "When the money was spent, as well as that is known. Once the work is over it counts in the day and month of this"},
         "until": {"type": "integer", "index": true, "description": "Until then the work may still be going on, and it counts in every period"},
+        "claimed_by": {"type": "string", "description": "The plugin that let one paid call go out on it"},
         "unwritten": {"type": "boolean", "index": true, "description": "The work is done and could not be written down; false once an administrator let work go on without it"},
         "use": {"type": "object", "description": "What was to be written down, to try again"},
         "why": {"type": "string"},

@@ -19,6 +19,9 @@ const MOST_SENT: usize = 40 << 20;
 /// A long answer is written word by word, and the network knows only one limit for all of it.
 const PATIENCE: u64 = 120_000;
 const PATIENCE_STREAMED: u64 = 600_000;
+/// The most a declared call may ask for: a few large pictures in base64, and the time it takes to make them.
+pub const MOST_CALLED: usize = 72 << 20;
+pub const PATIENCE_CALLED: u64 = 300_000;
 /// Whoever follows hears of news this often, and is asked this often whether to go on when there is none.
 const PACE: Duration = Duration::from_millis(100);
 const ASK_AGAIN: Duration = Duration::from_secs(1);
@@ -69,6 +72,11 @@ pub struct Line<'a> {
     pub tell: bool,
     /// What the vendor's description says of its ways: `key_in`, `cache_marks`, `charges`, `charge_path`, `session_header`.
     pub ways: &'a Value,
+}
+
+/// A name a service gave, short enough to keep.
+fn named(v: &Value) -> Option<String> {
+    v.as_str().filter(|n| !n.is_empty()).map(|n| n.chars().take(200).collect())
 }
 
 /// Hears the answer while it is written, and says whether to go on.
@@ -187,6 +195,10 @@ pub struct Answer {
     charged: Option<f64>,
     /// The service's own name for this work.
     id: Option<String>,
+    /// Who gave the answer, when the service passes questions on to others.
+    provider: Option<String>,
+    /// What it would have cost outside the plan, in dollars.
+    list_cost: Option<f64>,
     end: Option<End>,
     /// The kind and the words of an error the service sent instead of the rest.
     error: Option<(String, String)>,
@@ -252,6 +264,12 @@ impl Answer {
         }
         if let Some(id) = self.id {
             out["request"] = json!(id);
+        }
+        if let Some(p) = self.provider {
+            out["provider"] = json!(p);
+        }
+        if let Some(c) = self.list_cost {
+            out["list_cost"] = json!({"amount": c, "currency": "USD"});
         }
         if let Some(why) = cut {
             out["cut"] = json!(true);
@@ -501,6 +519,33 @@ impl Line<'_> {
         Ok(out)
     }
 
+    /// A call the vendor declared: `{status, body, headers}`, also when the service refused, because only the caller knows what its refusal
+    /// means. Sent once, and never on to another address.
+    pub fn call(&self, method: &str, path: &str, body: Option<&Value>, most: Option<u64>, patience: Option<u64>) -> Result<Value> {
+        let none = json!({});
+        let mut req = self.request(path, (method == "POST").then_some(body.unwrap_or(&none)));
+        if req.body.as_ref().is_some_and(|b| b.len() > MOST_SENT) {
+            return Err(refusal(Category::Invalid, "aiaccounts.too_large", "The question is too large to send, so nothing was sent", "no"));
+        }
+        req.follow = false;
+        req.max_bytes = most.map_or(MOST_WHOLE, |n| n as usize).min(MOST_CALLED);
+        req.timeout_ms = patience.unwrap_or(PATIENCE).min(PATIENCE_CALLED);
+        let r = self.net.fetch(&req).map_err(|_| no_answer(req.body.is_some()))?;
+        if origin(&r.url) != origin(&req.url) || (300..400).contains(&r.status) {
+            self.accept(&req, &r)?;
+        }
+        let said = self.hush(&r.body).filter(|_| !r.truncated);
+        if said.is_none() && (200..300).contains(&r.status) && !r.body.is_empty() {
+            return Err(unreadable());
+        }
+        let mut headers = json!({});
+        if let Some(wait) = r.header("retry-after") {
+            let wait = self.key.filter(|k| !k.is_empty()).map_or(wait.to_string(), |k| wait.replace(k, "[secret]"));
+            headers["retry-after"] = json!(wait.chars().take(100).collect::<String>());
+        }
+        Ok(json!({"status": r.status, "body": said, "headers": headers}))
+    }
+
     /// One question: `{text, usage, tool_calls?, state?, thoughts?, cut?, cut_by?, charged?, request?, guess?}`. With somebody who follows, the
     /// answer is told while it is written. It is asked once: nothing here tries again.
     pub fn ask(&self, q: &Value, session: Option<&str>, follower: Option<Follower>) -> Result<Value> {
@@ -546,6 +591,7 @@ impl Line<'_> {
                 c.input = c.input.replace(k, "[secret]");
             }
             a.parts.iter_mut().for_each(|(_, p)| hushed(p, k));
+            a.provider = a.provider.map(|p| p.replace(k, "[secret]"));
         }
         if let Some((kind, words)) = a.error.take() {
             if a.silent() {
@@ -595,6 +641,9 @@ impl Line<'_> {
             std::thread::sleep(Duration::from_millis(wait));
             let Some(d) = self.charged(&id) else { continue };
             out["charged"] = d["total_cost"].clone();
+            if let Some(p) = named(&d["provider_name"]) {
+                out["provider"] = json!(p);
+            }
             for (k, of) in [("input", "tokens_prompt"), ("output", "tokens_completion")] {
                 if d[of].is_u64() {
                     out["usage"][k] = d[of].clone();

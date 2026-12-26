@@ -9,10 +9,15 @@ fn key() -> Value {
     json!({"key": "key", "title": "Key", "kind": "secret", "required": true, "hint": "Kept sealed and never shown again"})
 }
 
+fn call(name: &str, method: &str, path: &str, paid: bool) -> Value {
+    json!({"name": name, "method": method, "path": path, "paid": paid})
+}
+
 fn described(id: &str, name: &str, description: &str, data: Value) -> Manifest {
+    let point = if data["calls"].is_array() { "aiaccounts.vendor@^1.2" } else { "aiaccounts.vendor@^1" };
     serde_json::from_value(json!({
         "id": id, "version": "0.1.0", "name": name, "description": description,
-        "requires": {"extension_points": ["aiaccounts.vendor@^1"]},
+        "requires": {"extension_points": [point]},
         "provides": [{"extension_point": POINT, "data": data}]
     }))
     .expect("a valid manifest")
@@ -57,13 +62,15 @@ vendor!(
     /// OpenRouter: many companies' models behind one key. It says what each answer cost, also afterwards.
     VendorOpenRouter, "@nuah/ai-vendor-openrouter", "OpenRouter", "OpenRouter as a vendor for AI accounts",
     json!({"id": "openrouter", "title": "OpenRouter", "wire": "openai", "address": "https://openrouter.ai/api/v1", "charges": true, "charge_path": "generation?id=",
-        "cache_marks": ["anthropic/", "~anthropic/"], "fields": [key()]})
+        "cache_marks": ["anthropic/", "~anthropic/"],
+        "calls": [call("images", "POST", "/images", true), call("image_models", "GET", "/images/models", false), call("key", "GET", "/key", false), call("search", "POST", "/chat/completions", true)], "fields": [key()]})
 );
 
 vendor!(
     /// OpenCode Go: a plan with limits of its own. Past them it can spend the owner's balance, which only the owner can switch off.
     VendorOpenCodeGo, "@nuah/ai-vendor-opencode-go", "OpenCode Go", "OpenCode Go as a vendor for AI accounts",
     json!({"id": "opencode-go", "title": "OpenCode Go", "wire": "openai", "address": "https://opencode.ai/inference/go/v1", "also": ["https://opencode.ai/inference/go", "https://opencode.ai/zen/go"], "session_header": "x-opencode-session",
+        "calls": [call("usage", "GET", "/usage", false)],
         "fields": [key(), {"key": "confirmed", "title": "I turned off Use balance in my OpenCode account", "kind": "confirm", "required": true,
             "hint": "Use balance spends your money once a limit of the plan is reached. Switch it off on the Go page of the OpenCode console first"}]})
 );

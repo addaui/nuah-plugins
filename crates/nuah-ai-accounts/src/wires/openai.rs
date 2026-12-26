@@ -62,6 +62,10 @@ fn common(a: &mut Answer, v: &Value) {
     if let Some(id) = v["id"].as_str().filter(|i| !i.is_empty()) {
         a.id = Some(id.into());
     }
+    // a router names who it chose outright, or in its own notes
+    let chosen = list(&v["openrouter_metadata"]["endpoints"], "available").iter().find(|e| e["selected"] == true);
+    a.provider = named(&v["provider"]).or_else(|| named(&chosen?["provider"])).or(a.provider.take());
+    a.list_cost = u["opencode"]["list_cost"].as_f64().filter(|c| *c >= 0.0).or(a.list_cost);
     a.end = match v["choices"][0]["finish_reason"].as_str() {
         Some("length") => Some(End::Limit),
         Some("content_filter") => Some(End::Filter),
