@@ -94,6 +94,19 @@ fn asks_for<'a>(vendor: &'a Value, field: &str) -> Option<&'a Value> {
     vendor["fields"].as_array().into_iter().flatten().find(|f| f["key"] == field)
 }
 
+/// What the person chose for the header the key goes in, if that is one the vendor offers. The address stays the same, so a key that is kept
+/// already may go on in another header.
+fn key_in<'a>(vendor: &Value, i: &'a Value) -> Result<Option<&'a str>> {
+    let Some(way) = given(i, "key_in") else { return Ok(None) };
+    let offered = asks_for(vendor, "key_in").and_then(|f| f["options"].as_array()).into_iter().flatten().any(|o| o["value"] == way);
+    offered.then_some(Some(way)).ok_or_else(|| Error::invalid("key_in", "is not a way this vendor offers"))
+}
+/// The header it goes in: as chosen, else as the vendor says, else the first of those it offers. Null is the usual one of the format.
+fn header_of(vendor: &Value, chosen: &Value) -> Value {
+    let first = asks_for(vendor, "key_in").map_or(&Value::Null, |f| &f["options"][0]["value"]);
+    [chosen, &vendor["key_in"], first].into_iter().find(|v| !v.is_null()).cloned().unwrap_or(Value::Null)
+}
+
 /// A key goes to this address, so it is a secure one with nothing hidden in it; plain http only to this very machine, and only when `local`.
 fn address_ok(address: &str, local: bool) -> bool {
     if address.len() > 300 || address.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#%\\".contains(c)) || address.split('/').any(|s| s == "." || s == "..") {
@@ -210,6 +223,10 @@ fn keep(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
             body["title"] = v["title"].clone();
         }
     }
+    if given(i, "key_in").is_some() {
+        let v = vendor_of(tx, &body)?.ok_or_else(no_vendor)?;
+        body["key_in"] = json!(key_in(&v, i)?);
+    }
     if let Some(t) = given(i, "title") {
         body["title"] = json!(t);
     }
@@ -253,6 +270,9 @@ fn bring(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     }
     let title = given(i, "title").unwrap_or(text(&v, "title"));
     let mut body = json!({"vendor": v["id"], "by": v["by"], "title": title, "address": address, "on": i["on"] != false, "models": models, "secret": null});
+    if let Some(way) = key_in(&v, i)? {
+        body["key_in"] = json!(way);
+    }
     if i["confirmed"] == true {
         body["confirmed"] = json!(tx.now());
     }
@@ -387,6 +407,7 @@ fn target(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
             out["ways"][k] = v[k].clone();
         }
     }
+    out["ways"]["key_in"] = header_of(&v, &d.body["key_in"]);
     if let Some(c) = given(i, "call") {
         let c = declared(&v, c)?;
         out["method"] = c["method"].clone();
@@ -429,6 +450,9 @@ fn view(tx: &mut Tx, d: &Doc, shared: bool, full: bool) -> Result<Value> {
     if full {
         for k in ["vendor", "address", "hint", "checked"] {
             out[k] = b[k].clone();
+        }
+        if let Some(v) = vendor_of(tx, b)?.filter(|v| asks_for(v, "key_in").is_some()) {
+            out["key_in"] = header_of(&v, &b["key_in"]);
         }
         out["has_key"] = json!(b["secret"].is_string());
         out["confirmed"] = json!(b["confirmed"].is_i64());
@@ -684,7 +708,8 @@ impl Plugin for AiAccounts {
         let confirmed = json!({"type": "boolean", "description": "The person confirmed what the vendor asks for"});
         let mut secret = word(500);
         secret["x-secret"] = json!(true);
-        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": secret, "confirmed": confirmed}});
+        let way = json!({"type": "string", "maxLength": 40, "description": "The header the key goes in: one of the `options` of the vendor's field of this name"});
+        let fields = json!({"type": "object", "additionalProperties": false, "properties": {"address": word(300), "key": secret, "key_in": way, "confirmed": confirmed}});
         let tokens = json!({"type": "integer"});
         let answer = json!({"type": "object", "required": ["text", "usage"], "properties": {"text": {"type": "string"},
             "tool_calls": {"type": "array", "description": "Never run one marked `invalid`: it did not come whole", "items": called(json!({"invalid": {"type": "boolean"}}))},
@@ -707,9 +732,9 @@ impl Plugin for AiAccounts {
         let mut ask = op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
             "properties": {"model": word(300), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item}}), &answer);
         ask["hooks"] = json!({"before": {"reads": ["model", "max"], "veto": true}});
-        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "confirmed": confirmed}});
+        let keep = json!({"type": "object", "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "key_in": way, "confirmed": confirmed}});
         let bring = |more: Value| {
-            let mut b = json!({"type": "object", "required": ["id", "vendor", "models"], "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "on": {"type": "boolean"}, "confirmed": confirmed, "models": brought}});
+            let mut b = json!({"type": "object", "required": ["id", "vendor", "models"], "additionalProperties": false, "properties": {"id": id, "vendor": word(40), "title": word(80), "address": word(300), "key": secret, "key_in": way, "on": {"type": "boolean"}, "confirmed": confirmed, "models": brought}});
             if let Some(permit) = more.as_str() {
                 b["properties"][permit] = id.clone();
                 b["required"] = json!(["id", "vendor", "models", permit]);
@@ -741,8 +766,8 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked about every second, also while the service is silent, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
                     "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
-                "aiaccounts.vendor": {"policy": "many", "version": "1.2.0", "input": {"type": "object"},
-                "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
+                "aiaccounts.vendor": {"policy": "many", "version": "1.3.0", "input": {"type": "object"},
+                "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. A field `key_in` of the kind `choice` lets the person say in which header the key goes, the first of its `options` when they say nothing. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
                     "also": {"type": "array", "maxItems": 10, "items": word(300), "description": "Other addresses of the same service"},
@@ -752,8 +777,9 @@ impl Plugin for AiAccounts {
                         "name": {"type": "string", "minLength": 1, "maxLength": 40}, "method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "minLength": 2, "maxLength": 100, "description": "Below the address, such as /images: letters, digits, - _ . and slashes"},
                         "paid": {"type": "boolean", "description": "Whether it can cost money. It then goes only on money that was kept aside"}}}},
                     "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
-                    "fields": {"type": "array", "maxItems": 3, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
-                        "key": {"type": "string", "enum": ["address", "key", "confirmed"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret", "confirm"]}, "required": {"type": "boolean"}, "hint": word(300)}}}}}}}},
+                    "fields": {"type": "array", "maxItems": 4, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
+                        "key": {"type": "string", "enum": ["address", "key", "key_in", "confirmed"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret", "confirm", "choice"]}, "required": {"type": "boolean"}, "hint": word(300),
+                        "options": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "object", "required": ["value", "title"], "additionalProperties": false, "properties": {"value": {"type": "string", "enum": ["authorization", "x-api-key", "x-goog-api-key"]}, "title": word(80)}}}}}}}}}}},
             "provides": [{"extension_point": POINT, "data": {"id": "compatible", "title": "Any compatible service", "wire": "openai", "description": "Any service or model server that speaks the common chat format",
                 "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true, "hint": "For example https://api.example.com/v1"},
                     {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"}]}}],
@@ -788,7 +814,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower.of": op("query", "aiaccounts.self", "Who follows answers for a type of thing", &json!({"type": "object", "required": ["type"], "additionalProperties": false, "properties": {"type": word(100)}}), &json!({"type": "object"})),
                 "aiaccounts.pick": op("query", "aiaccounts.use", "Whether you may use a model now, and whose account it is (used by ask)", &json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"model": word(300)}}), &json!({"type": "object", "required": ["id", "shared", "model"]})),
                 "aiaccounts.prepare": op("query", "aiaccounts.use", "Whether you may make or change an account like this, and where its key would go (used before anything is sent)", &json!({"type": "object", "additionalProperties": false,
-                    "properties": {"id": id, "vendor": word(40), "shared": {"type": "boolean"}, "address": word(300), "has_key": {"type": "boolean"}, "confirmed": confirmed}}), &json!({"type": "object", "required": ["shared"]})),
+                    "properties": {"id": id, "vendor": word(40), "shared": {"type": "boolean"}, "address": word(300), "has_key": {"type": "boolean"}, "key_in": way, "confirmed": confirmed}}), &json!({"type": "object", "required": ["shared"]})),
                 "aiaccounts.mine.keep": op("command", "aiaccounts.use", "Write your own account down (used once the service has accepted it)", &keep, &connected),
                 "aiaccounts.mine.forget": op("command", "aiaccounts.use", "Forget your own account and its key", &only_id, &done),
                 "aiaccounts.mine.target": op("query", "aiaccounts.use", "Where a call on your own account goes", &aim, &aimed),
@@ -857,6 +883,10 @@ impl Plugin for AiAccounts {
             if shared && !tx.holds(MANAGE)? {
                 return Err(Error::denied(MANAGE));
             }
+            if let (Some((_, d)), true) = (&old, given(&i, "key_in").is_some()) {
+                let v = vendor_of(tx, &d.body)?.ok_or_else(no_vendor)?;
+                key_in(&v, &i)?;
+            }
             // only the right to, for work that changes neither key nor address
             if old.is_some() && given(&i, "address").is_none() && i["has_key"] != true {
                 return Ok(json!({"shared": shared}));
@@ -865,21 +895,24 @@ impl Plugin for AiAccounts {
             if i["has_key"] == true && asks_for(&v, "confirmed").is_some() && i["confirmed"] != true {
                 return Err(not_confirmed());
             }
-            Ok(json!({"shared": shared, "address": address, "wire": v["wire"], "ways": v}))
+            let chosen = key_in(&v, &i)?.map_or_else(|| old.as_ref().map_or(Value::Null, |(_, d)| d.body["key_in"].clone()), |w| json!(w));
+            let mut ways = v.clone();
+            ways["key_in"] = header_of(&v, &chosen);
+            Ok(json!({"shared": shared, "address": address, "wire": v["wire"], "ways": ways}))
         });
         b.outbound("aiaccounts.connect", |cx, i| {
             let (f, key) = (&i["fields"], given(&i["fields"], "key"));
-            let asked = json!({"vendor": i["vendor"], "shared": i["shared"] == true, "address": text(f, "address"), "has_key": key.is_some(), "confirmed": f["confirmed"] == true});
+            let asked = json!({"vendor": i["vendor"], "shared": i["shared"] == true, "address": text(f, "address"), "has_key": key.is_some(), "key_in": text(f, "key_in"), "confirmed": f["confirmed"] == true});
             let p = cx.call("aiaccounts.prepare", asked.clone())?;
             let models = try_out(cx, &p, key)?;
-            let kept = save(cx, p["shared"] == true, &asked, json!({"vendor": i["vendor"], "title": text(&i, "title"), "address": p["address"], "key": key.unwrap_or(""), "confirmed": f["confirmed"] == true}))?;
+            let kept = save(cx, p["shared"] == true, &asked, json!({"vendor": i["vendor"], "title": text(&i, "title"), "address": p["address"], "key": key.unwrap_or(""), "key_in": text(f, "key_in"), "confirmed": f["confirmed"] == true}))?;
             Ok(json!({"id": kept["id"], "models": models}))
         });
         b.outbound("aiaccounts.update", |cx, i| {
             let (f, key) = (&i["fields"], given(&i["fields"], "key"));
-            let asked = json!({"id": i["id"], "address": text(f, "address"), "has_key": key.is_some(), "confirmed": f["confirmed"] == true});
+            let asked = json!({"id": i["id"], "address": text(f, "address"), "has_key": key.is_some(), "key_in": text(f, "key_in"), "confirmed": f["confirmed"] == true});
             let p = cx.call("aiaccounts.prepare", asked.clone())?;
-            let mut keep = json!({"id": i["id"], "title": text(&i, "title"), "confirmed": f["confirmed"] == true});
+            let mut keep = json!({"id": i["id"], "title": text(&i, "title"), "key_in": text(f, "key_in"), "confirmed": f["confirmed"] == true});
             let mut out = json!({"id": i["id"]});
             // the same address given again changes nothing, and has nothing to try without its key
             if let Some(k) = key {

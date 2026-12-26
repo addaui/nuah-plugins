@@ -14,7 +14,12 @@ fn call(name: &str, method: &str, path: &str, paid: bool) -> Value {
 }
 
 fn described(id: &str, name: &str, description: &str, data: Value) -> Manifest {
-    let point = if data["calls"].is_array() { "aiaccounts.vendor@^1.2" } else { "aiaccounts.vendor@^1" };
+    let chooses = data["fields"].as_array().into_iter().flatten().any(|f| f["kind"] == "choice");
+    let point = match data["calls"].is_array() {
+        _ if chooses => "aiaccounts.vendor@^1.3",
+        true => "aiaccounts.vendor@^1.2",
+        false => "aiaccounts.vendor@^1",
+    };
     serde_json::from_value(json!({
         "id": id, "version": "0.1.0", "name": name, "description": description,
         "requires": {"extension_points": [point]},
@@ -49,7 +54,9 @@ vendor!(
     VendorAnthropicCompatible, "@nuah/ai-vendor-anthropic-compatible", "Anthropic-compatible services", "Services that speak Anthropic's format as a vendor for AI accounts",
     json!({"id": "anthropic-compatible", "title": "Any service that speaks Anthropic's format", "wire": "anthropic", "fields": [
         {"key": "address", "title": "Address", "kind": "text", "required": true, "hint": "For example https://api.example.com, with or without /v1"},
-        {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"}]})
+        {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"},
+        {"key": "key_in", "title": "How the service takes the key", "kind": "choice", "required": false, "hint": "Its instructions name one of these two. If the key is refused, try the other",
+            "options": [{"value": "authorization", "title": "As a bearer token (Authorization)"}, {"value": "x-api-key", "title": "As an API key (x-api-key)"}]}]})
 );
 
 vendor!(

@@ -65,9 +65,10 @@ struct Lab;
 impl Plugin for Lab {
     fn manifest(&self) -> Manifest {
         let c = |name: &str, method: &str, path: &str, paid: bool| json!({"name": name, "method": method, "path": path, "paid": paid});
-        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.2"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.3"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
             {"id": "lab", "title": "Lab", "wire": "openai", "calls": [c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
-                "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true}, {"key": "key", "title": "Key", "kind": "secret", "required": true}]}}]})).unwrap()
+                "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true}, {"key": "key", "title": "Key", "kind": "secret", "required": true},
+                    {"key": "key_in", "title": "Where", "kind": "choice", "required": false, "options": [{"value": "authorization", "title": "A"}, {"value": "x-api-key", "title": "B"}]}]}}]})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         b.provide("aiaccounts.vendor", |_, _| Ok(json!({})));
@@ -132,7 +133,7 @@ impl World {
         let file = std::env::temp_dir().join(format!("nuah-ai-calls-{}-{}.key", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let heard = Heard::default();
         let log = heard.clone();
-        let mut all: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(AiAccounts), Arc::new(Lab), Arc::new(Studio), Arc::new(Usage),
+        let mut all: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(SecretsFile), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(AiAccounts), Arc::new(Lab), Arc::new(VendorAnthropic), Arc::new(VendorAnthropicCompatible), Arc::new(Studio), Arc::new(Usage),
             Arc::new(Port("@test/everybody", "auth", Box::new(|| PortImpl::Auth(Arc::new(Everybody))))), Arc::new(Port("@test/log", "log", Box::new(move || PortImpl::Log(Arc::new(Log(log.clone())))))),
             Arc::new(Port("@test/near", "net", Box::new(|| {
                 let Ok(Some(PortImpl::Net(real))) = (NetPublic { allow_private: true }).fill(&Value::Null) else { panic!("no network client") };
@@ -391,4 +392,69 @@ fn a_refusal_by_a_limit_says_why_and_an_answer_says_who_gave_it_and_its_list_pri
     w.ok("ada", "usage.record", json!({"source": "x", "what": "x", "units": {}, "cost": {"amount": 1, "currency": "USD"}}));
     assert_eq!(ask().unwrap_err().params["why"], "used_up");
     assert_eq!(got.lock().len(), 2);
+}
+
+/// Some services that speak Anthropic's format take the key in the one header, some in the other.
+#[test]
+fn an_account_says_in_which_header_its_key_goes() {
+    let listed = || page("200 OK", "", &json!({"data": [{"id": "small"}]}).to_string());
+    let said = || page("200 OK", "", &json!({"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}).to_string());
+    let (at, got) = server(vec![listed(), said(), listed(), listed(), said(), listed()]);
+    let w = World::new();
+    let in_header = |n: usize| {
+        let r = got.lock()[n].to_lowercase();
+        (r.contains(&format!("\r\nauthorization: bearer {KEY}\r\n")), r.contains(&format!("\r\nx-api-key: {KEY}\r\n")))
+    };
+    let (bearer, own) = ((true, false), (false, true));
+    let connect = |way: Option<&str>| {
+        let mut f = json!({"address": at, "key": KEY});
+        if let Some(way) = way {
+            f["key_in"] = json!(way);
+        }
+        w.call("boss", "aiaccounts.connect", json!({"vendor": "anthropic-compatible", "fields": f}))
+    };
+    let ask = |id: &str| {
+        w.ok("boss", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small"}]}));
+        w.ok("boss", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}], "max": 5}))
+    };
+    let shown = |id: &str| w.ok("boss", "aiaccounts.list", json!({}))["accounts"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap()["key_in"].clone();
+    // nothing said: as it always was
+    let old = connect(None).unwrap()["id"].as_str().unwrap().to_string();
+    ask(&old);
+    assert_eq!((in_header(0), in_header(1), shown(&old)), (bearer, bearer, json!("authorization")));
+    // changed later: the address is the same, so the key is not needed again
+    w.ok("boss", "aiaccounts.update", json!({"id": old, "fields": {"key_in": "x-api-key"}}));
+    w.ok("boss", "aiaccounts.models", json!({"id": old}));
+    assert_eq!((in_header(2), shown(&old)), (own, json!("x-api-key")));
+    let id = connect(Some("x-api-key")).unwrap()["id"].as_str().unwrap().to_string();
+    ask(&id);
+    assert_eq!((in_header(3), in_header(4)), (own, own));
+    // a new key is tried in the header that was chosen before
+    w.ok("boss", "aiaccounts.update", json!({"id": id, "fields": {"key": KEY}}));
+    assert_eq!((in_header(5), shown(&id)), (own, json!("x-api-key")));
+    // only what the vendor offers, and only where it offers it
+    assert_eq!(connect(Some("x-goog-api-key")).unwrap_err().category, Category::Invalid);
+    assert_eq!(w.call("boss", "aiaccounts.update", json!({"id": id, "fields": {"key_in": "x-goog-api-key"}})).unwrap_err().category, Category::Invalid);
+    assert_eq!(w.call("boss", "aiaccounts.connect", json!({"vendor": "anthropic", "fields": {"key": KEY, "key_in": "x-api-key"}})).unwrap_err().category, Category::Invalid);
+    assert_eq!(got.lock().len(), 6);
+    w.nowhere(KEY);
+}
+
+#[test]
+fn a_declared_call_and_an_account_that_is_moved_keep_to_the_chosen_header() {
+    let (at, got) = server(vec![yes(), yes()]);
+    let w = World::new();
+    let i = json!({"id": "s-old", "vendor": "lab", "address": at, "key": KEY, "key_in": "x-api-key", "models": []});
+    let me = Identity::new("@nuah/ai-accounts", "p", &["plugin:@nuah/ai-accounts"]);
+    w.core.call_as(&me, "aiaccounts.shared.import", i.clone(), None).unwrap();
+    let mut other = i;
+    (other["id"], other["key_in"]) = (json!("s-other"), json!("x-goog-api-key"));
+    assert_eq!(w.core.call_as(&me, "aiaccounts.shared.import", other, None).unwrap_err().category, Category::Invalid);
+    w.ok("sam", "aiaccounts.call", json!({"account": "s-old", "call": "key"}));
+    w.ok("boss", "aiaccounts.update", json!({"id": "s-old", "fields": {"key_in": "authorization"}}));
+    w.ok("sam", "aiaccounts.call", json!({"account": "s-old", "call": "key"}));
+    let sent: Vec<String> = got.lock().iter().map(|r| r.to_lowercase()).collect();
+    assert!(sent[0].contains(&format!("x-api-key: {KEY}")) && !sent[0].contains("authorization:"));
+    assert!(sent[1].contains(&format!("authorization: bearer {KEY}")) && !sent[1].contains("x-api-key:"));
+    w.nowhere(KEY);
 }
