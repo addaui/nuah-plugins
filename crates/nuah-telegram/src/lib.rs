@@ -594,9 +594,12 @@ impl Plugin for Telegram {
                 list.push(json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false && !home(&d).is_empty()}));
             }
             Ok(json!({"kind": "telegram", "title": "Telegram", "description": "Your own Telegram bot writes to you, and you can answer it", "inbound": true, "connections": list,
+                "words": {"title": {"en": "Telegram", "ar": "تلغرام"}, "description": {"en": "Your own Telegram bot writes to you, and you can answer it", "ar": "روبوتك في تلغرام يكتب إليك، ويمكنك أن تجيبه"}},
                 "fields": [
-                    {"name": "token", "label": "Bot token", "secret": true, "required": true, "help": "From @BotFather when you create the bot"},
-                    {"name": "chat_id", "label": "Chat id", "secret": false, "required": false, "help": "Leave it empty and press Start in your bot, or give your chat's number"}],
+                    {"name": "token", "label": "Bot token", "secret": true, "required": true, "help": "From @BotFather when you create the bot",
+                        "words": {"label": {"en": "Bot token", "ar": "رمز الروبوت"}, "help": {"en": "From @BotFather when you create the bot", "ar": "من @BotFather عندما تنشئ الروبوت"}}},
+                    {"name": "chat_id", "label": "Chat id", "secret": false, "required": false, "help": "Leave it empty and press Start in your bot, or give your chat's number",
+                        "words": {"label": {"en": "Chat id", "ar": "رقم المحادثة"}, "help": {"en": "Leave it empty and press Start in your bot, or give your chat's number", "ar": "اتركه فارغًا واضغط «ابدأ» في روبوتك، أو أعطِ رقم محادثتك"}}}],
                 "ops": {"add": "telegram.add", "update": "telegram.update", "remove": "telegram.remove", "send": "telegram.send"}}))
         });
         b.provide("actions.action", |_, _| Ok(json!({})));

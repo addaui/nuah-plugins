@@ -165,6 +165,50 @@ pub static SPECS: [Spec; 5] = [
     },
 ];
 
+/// The same words in Arabic, by namespace: title, description, and each field's name, label and help. A kind that is not here has English only.
+type Arabic = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str, &'static str)]);
+static ARABIC: [Arabic; 5] = [
+    ("whatsapp", "واتساب", "رسالة واتساب عبر Cloud API من ميتا", &[
+        ("token", "رمز الوصول", "رمز دائم من تطبيق واتساب للأعمال"),
+        ("phone_number_id", "معرّف رقم الهاتف", "معرّف الرقم التجاري الذي يرسل"),
+        ("to", "أرسل إلى", "رقمك مع رمز الدولة، أرقام فقط. تصلك الرسالة الحرة فقط خلال 24 ساعة من آخر رسالة منك إلى الرقم التجاري")]),
+    ("slack", "سلاك", "رسالة إلى قناة سلاك عبر webhook وارد", &[
+        ("url", "عنوان webhook", "عنوان webhook وارد من تطبيق سلاك")]),
+    ("discord", "ديسكورد", "رسالة إلى قناة ديسكورد عبر webhook", &[
+        ("url", "عنوان webhook", "عنوان webhook من إعدادات القناة")]),
+    ("sms", "رسائل SMS (Twilio)", "رسالة نصية إلى هاتفك عبر حسابك في Twilio", &[
+        ("sid", "معرّف الحساب", "من لوحة Twilio"),
+        ("token", "رمز المصادقة", "من لوحة Twilio"),
+        ("from", "من رقم", "رقم Twilio مع + ورمز الدولة"),
+        ("to", "رقمك", "مع + ورمز الدولة")]),
+    ("webhook", "عنوان ويب", "عنوانك الذي يستقبل كل رسالة بصيغة JSON (العنوان والنص والرابط)", &[
+        ("url", "عنوان الويب", "عنوان https يقبل POST بصيغة JSON"),
+        ("bearer", "رمز الحامل", "يُرسل في ترويسة التفويض إن أعطيته")]),
+];
+fn both(en: &str, ar: &str) -> Value {
+    json!({"en": en, "ar": ar})
+}
+/// What a screen shows of a kind, with its words in both languages where there are any.
+fn shown(sp: &Spec) -> Value {
+    let ar = ARABIC.iter().find(|a| a.0 == sp.ns);
+    let fields: Vec<Value> = sp
+        .fields
+        .iter()
+        .map(|f| {
+            let mut v = json!({"name": f.name, "label": f.label, "secret": f.secret, "required": f.required, "help": f.help});
+            if let Some((_, label, help)) = ar.and_then(|a| a.3.iter().find(|x| x.0 == f.name)) {
+                v["words"] = json!({"label": both(f.label, label), "help": both(f.help, help)});
+            }
+            v
+        })
+        .collect();
+    let mut v = json!({"title": sp.title, "description": sp.description, "fields": fields});
+    if let Some((_, title, description, _)) = ar {
+        v["words"] = json!({"title": both(sp.title, title), "description": both(sp.description, description)});
+    }
+    v
+}
+
 fn conns(ns: &str) -> String {
     format!("{ns}.connections")
 }
@@ -203,9 +247,12 @@ impl Plugin for Kind {
         let (c1, c2, c3, c4, c5) = (conns(sp.ns), conns(sp.ns), conns(sp.ns), conns(sp.ns), conns(sp.ns));
         b.provide("channels.kind", move |tx, _| {
             let list: Vec<Value> = tx.query(&c1, &Query::new().limit(100))?.items.iter().map(|d| json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false})).collect();
-            let fields: Vec<Value> = sp.fields.iter().map(|f| json!({"name": f.name, "label": f.label, "secret": f.secret, "required": f.required, "help": f.help})).collect();
-            Ok(json!({"kind": sp.ns, "title": sp.title, "description": sp.description, "fields": fields,
-                "inbound": false, "ops": {"add": format!("{}.add", sp.ns), "update": format!("{}.update", sp.ns), "remove": format!("{}.remove", sp.ns), "send": format!("{}.send", sp.ns)}, "connections": list}))
+            let mut out = shown(sp);
+            out["kind"] = json!(sp.ns);
+            out["inbound"] = json!(false);
+            out["ops"] = json!({"add": format!("{}.add", sp.ns), "update": format!("{}.update", sp.ns), "remove": format!("{}.remove", sp.ns), "send": format!("{}.send", sp.ns)});
+            out["connections"] = json!(list);
+            Ok(out)
         });
         b.op(&format!("{}.add", sp.ns), move |tx, i| {
             let reason = |e: Error| e.with_reason(&format!("{}.bad_field", sp.ns));

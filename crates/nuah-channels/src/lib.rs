@@ -73,12 +73,12 @@ impl Plugin for Channels {
                 {"id": "channels.message", "operation": "channels.message", "title": "Send me a message", "icon": "send", "fields": [
                     {"name": "text", "title": "Message", "type": "long", "required": true}, {"name": "title", "title": "Title", "type": "text"}]}]}}],
             "defines": {"extension_points": {
-                "channels.kind": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                    "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
+                "channels.kind": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                    "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. A kind and a field may add `words`, the same words by language: {title: {en, ar?}, description: {en, ar?}} and {label: {en, ar?}, help: {en, ar?}}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
                 "channels.inbound": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection"},
-                "channels.topic": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                    "description": "What a product can tell a person about. Input {}; each provider answers {topics: [{topic, title, description, default}]}"}}},
+                "channels.topic": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                    "description": "What a product can tell a person about. Input {}; each provider answers {topics: [{topic, title, description, default, words?}]}; `words` says the same by language: {title: {en, ar?}, description: {en, ar?}}"}}},
             "permissions": {"channels.use": {"description": "Manage your own channels and be notified through them", "default": ["admin", "member"]}},
             "data": {"schema": {"version": 1, "collections": {
                 "channels.routes": {"type": "object", "per_subject": true, "properties": {"enabled": {"type": "boolean"}, "connections": {"type": "array", "items": {"type": "string"}, "maxItems": 50}}},
@@ -112,11 +112,15 @@ impl Plugin for Channels {
         b.op("channels.kinds", |tx, _| Ok(json!({"kinds": kinds_of(tx)})));
         b.op("channels.topics", |tx, _| {
             let mut out = vec![];
-            for t in answers(tx, "channels.topic", "topics") {
+            for mut t in answers(tx, "channels.topic", "topics") {
                 let route = tx.get(ROUTES, text(&t, "topic"))?.map(|d| d.body);
                 let default = t["default"] != false;
-                out.push(json!({"topic": t["topic"], "title": t["title"], "description": t["description"],
-                    "enabled": route.as_ref().and_then(|r| r["enabled"].as_bool()).unwrap_or(default), "connections": route.as_ref().map(|r| r["connections"].clone()).unwrap_or(json!([]))}));
+                let mut told = json!({"topic": t["topic"], "title": t["title"], "description": t["description"],
+                    "enabled": route.as_ref().and_then(|r| r["enabled"].as_bool()).unwrap_or(default), "connections": route.as_ref().map(|r| r["connections"].clone()).unwrap_or(json!([]))});
+                if t["words"].is_object() {
+                    told["words"] = t["words"].take();
+                }
+                out.push(told);
             }
             Ok(json!({"topics": out}))
         });

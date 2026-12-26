@@ -78,7 +78,7 @@ impl Plugin for Product {
             let t = i["text"].as_str().unwrap_or("").to_lowercase();
             Ok(if t == "yes" { json!({"handled": true, "reply": "Allowed."}) } else { json!({"handled": false}) })
         });
-        b.provide("channels.topic", |_, _| Ok(json!({"topics": [{"topic": "approval", "title": "An approval is waiting", "default": true}, {"topic": "finished", "title": "A long answer is ready", "default": false}]})));
+        b.provide("channels.topic", |_, _| Ok(json!({"topics": [{"topic": "approval", "title": "An approval is waiting", "words": {"title": {"en": "An approval is waiting", "ar": "موافقة تنتظرك"}}, "default": true}, {"topic": "finished", "title": "A long answer is ready", "default": false}]})));
     }
 }
 
@@ -297,4 +297,24 @@ fn a_message_to_oneself_is_an_action_that_says_when_it_reached_nobody() {
     assert_eq!(reason(last), "channels.limited");
     let nobody = Identity::new("x", "x", &[]);
     assert_eq!(call(&c, &nobody, "channels.message", json!({"text": "hi"})).unwrap_err().category, Category::Denied);
+}
+
+/// A screen shows them in the person's language; `title`, `label` and `help` stay the plain English words they were.
+#[test]
+fn every_kind_and_its_fields_carry_arabic_words_beside_the_english() {
+    let (c, _) = core();
+    let arabic = |v: &Value| v.as_str().unwrap_or("").chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c));
+    let kinds = call(&c, &who("ana"), "channels.kinds", json!({})).unwrap()["kinds"].as_array().unwrap().clone();
+    assert_eq!(kinds.len(), 6);
+    for k in &kinds {
+        assert!(k["title"].is_string() && k["words"]["title"]["en"] == k["title"] && k["words"]["description"]["en"] == k["description"], "{k}");
+        // a trade name may stay as it is
+        assert!(k["words"]["title"]["ar"].is_string() && arabic(&k["words"]["description"]["ar"]), "{k}");
+        for f in k["fields"].as_array().unwrap() {
+            assert!(f["words"]["label"]["en"] == f["label"] && arabic(&f["words"]["label"]["ar"]), "{f}");
+            assert!(f["words"]["help"]["en"] == f["help"] && arabic(&f["words"]["help"]["ar"]), "{f}");
+        }
+    }
+    let topics = call(&c, &who("ana"), "channels.topics", json!({})).unwrap()["topics"].clone();
+    assert_eq!((&topics[0]["words"]["title"]["ar"], topics[1].get("words")), (&json!("موافقة تنتظرك"), None));
 }

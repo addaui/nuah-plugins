@@ -38,6 +38,7 @@ impl Plugin for Inbox {
         b.provide("channels.kind", |tx, _| {
             let list: Vec<Value> = tx.query(CONNECTIONS, &Query::new().limit(10))?.items.iter().map(|d| json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false})).collect();
             Ok(json!({"kind": "inbox", "title": "App inbox", "description": "Messages kept in this app, with an unread count", "fields": [], "single": true,
+                "words": {"title": {"en": "App inbox", "ar": "صندوق التطبيق"}, "description": {"en": "Messages kept in this app, with an unread count", "ar": "رسائل تُحفظ في هذا التطبيق، مع عدد غير المقروء"}},
                 "ops": {"add": "inbox.add", "update": "inbox.update", "remove": "inbox.remove", "send": "inbox.send"}, "connections": list}))
         });
         b.op("inbox.add", |tx, i| {

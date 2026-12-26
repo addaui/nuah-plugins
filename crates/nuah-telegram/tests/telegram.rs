@@ -826,6 +826,15 @@ fn a_bot_from_the_older_plugin_keeps_its_token_and_chat_writes_at_once_and_reads
     until("read again", || list(&c, "ada") == json!(["milk"]));
 }
 
+#[test]
+fn as_a_channel_it_has_arabic_words_too() {
+    let s = Setup::new();
+    let c = s.with(&["channels"]);
+    let k = ok(&c, "ada", "channels.kinds", json!({}))["kinds"][0].clone();
+    assert_eq!((&k["title"], &k["words"]["title"]), (&json!("Telegram"), &json!({"en": "Telegram", "ar": "تلغرام"})));
+    assert!(k["words"]["description"]["ar"].is_string() && k["fields"].as_array().unwrap().iter().all(|f| f["words"]["label"]["ar"].is_string() && f["words"]["help"]["ar"].is_string()), "{k}");
+}
+
 // ---- the list of connections --------------------------------------------------------------------------------------------
 
 fn listed(c: &Core, n: &str) -> Value {
