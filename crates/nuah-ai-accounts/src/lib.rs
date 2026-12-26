@@ -30,6 +30,8 @@ const SHARED: &str = "aiaccounts.shared";
 const PERMITS: &str = "aiaccounts.permits";
 const OWED: &str = "aiaccounts.owed";
 const MANAGE: &str = "aiaccounts.manage";
+const USE: &str = "aiaccounts.use";
+const CALL: &str = "aiaccounts.call";
 const MOST_ACCOUNTS: u64 = 20;
 /// How long a service is asked again what a piece of work cost.
 const OWED_FOR: i64 = 24 * 60 * 60_000;
@@ -354,11 +356,16 @@ fn declared<'a>(vendor: &'a Value, name: &str) -> Result<&'a Value> {
     found.ok_or_else(|| Error::reason(Category::NotFound, "aiaccounts.no_such_call", "The vendor of this account has no such call"))
 }
 
-/// Whether this person may make this call on this account, whose account it is, and whether it costs money.
+/// Whether this person may make this call on this account, whose account it is, and whether it costs money. Which right it takes depends on
+/// whose account it is, so the Core cannot ask for it and it is asked here: your own takes `aiaccounts.use`, a shared one `aiaccounts.call`,
+/// and who does not hold that is told nothing of it.
 fn may_call(tx: &mut Tx, i: &Value) -> Result<Value> {
     let (shared, d) = find(tx, text(i, "account"))?;
-    if shared && d.body["on"] != true && !tx.holds(MANAGE)? {
+    if shared && (!tx.holds(CALL)? || (d.body["on"] != true && !tx.holds(MANAGE)?)) {
         return Err(gone());
+    }
+    if !shared && !tx.holds(USE)? {
+        return Err(Error::denied(USE));
     }
     let v = vendor_of(tx, &d.body)?.ok_or_else(no_vendor)?;
     let c = declared(&v, text(i, "call"))?;
@@ -728,6 +735,8 @@ impl Plugin for AiAccounts {
         let done = json!({"type": "object"});
         let why = reasons();
         let op = |kind: &str, permission: &str, description: &str, input: &Value, output: &Value| json!({"kind": kind, "permission": permission, "description": description, "input": input, "output": output, "reasons": why});
+        // the permission depends on whose account it is, which only the handler can know
+        let by_account = |kind: &str, description: &str, input: &Value, output: &Value| json!({"kind": kind, "signed_in": true, "description": description, "input": input, "output": output, "reasons": why});
         // a guard may look at which model is asked and refuse; the words are not its business
         let mut ask = op("outbound", "aiaccounts.use", "Ask a model and wait for the whole answer. `model` is a `key` of the list. Asking again asks twice, and may be charged twice", &json!({"type": "object", "required": ["model", "messages"], "additionalProperties": false,
             "properties": {"model": word(300), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item}}), &answer);
@@ -785,7 +794,7 @@ impl Plugin for AiAccounts {
                     {"key": "key", "title": "Key", "kind": "secret", "required": false, "hint": "Kept sealed and never shown again"}]}}],
             "permissions": {
                 "aiaccounts.use": {"description": "Ask the models you are offered, and keep accounts of your own", "default": ["admin", "member"]},
-                "aiaccounts.call": {"description": "Use what the services offer beside questions, such as pictures or what is left of a plan, and read what they answer in full", "default": []},
+                "aiaccounts.call": {"description": "Make the calls the vendor declared on shared accounts, such as pictures or what is left of a plan, and read what the service answers in full. Your own accounts do not need it", "default": []},
                 "aiaccounts.manage": {"description": "Look after the accounts everyone shares, and point an account at a server on this machine", "default": ["admin"]},
                 "aiaccounts.import": {"description": "Bring accounts that were kept elsewhere (give it only to the plugin that moves them, and only while it does)", "default": []},
                 "aiaccounts.self": {"description": "Open a shared key and write shared accounts down (only this plugin itself, after it has checked who asks)", "default": [format!("plugin:{ID}")]}},
@@ -804,9 +813,9 @@ impl Plugin for AiAccounts {
                 "aiaccounts.choose": op("command", "aiaccounts.use", "Choose the models that are switched on: exactly these", &json!({"type": "object", "required": ["id", "models"], "additionalProperties": false, "properties": {"id": id, "models": chosen}}), &done),
                 "aiaccounts.remove": op("outbound", "aiaccounts.use", "Remove an account and its key", &only_id, &done),
                 "aiaccounts.ask": ask,
-                "aiaccounts.call": op("outbound", "aiaccounts.call", "Make one of the calls the vendor of an account declared, with the key of the account, on your own account or a shared one. Answers what the service said, a refusal too. A paid one needs `hold`, the id of what you kept aside with budgets.reserve for this person, naming the account as its `item`; it carries one call. This writes nothing in Usage: whoever kept the money aside settles it. An error whose `outcome` is `no` cost nothing; one that is `unknown` may have been paid for. Calling again calls twice",
+                "aiaccounts.call": by_account("outbound", "Make one of the calls the vendor of an account declared, with the key of the account. Your own account needs the permission aiaccounts.use, a shared one aiaccounts.call; without it a shared one answers as if it were not there. A plugin that calls as itself reaches shared ones only. Answers what the service said, a refusal too. A paid one needs `hold`, the id of what you kept aside with budgets.reserve for this person, naming the account as its `item`; it carries one call. This writes nothing in Usage: whoever kept the money aside settles it. An error whose `outcome` is `no` cost nothing; one that is `unknown` may have been paid for. Calling again calls twice",
                     &json!({"type": "object", "required": ["account", "call"], "additionalProperties": false, "properties": limits(json!({"account": id, "hold": word(100)}))}), &answered),
-                "aiaccounts.call.may": op("query", "aiaccounts.call", "Whether you may make a call, and whether it costs money (used by call)", &json!({"type": "object", "required": ["account", "call"], "additionalProperties": false, "properties": {"account": id, "call": word(40), "body": {"type": "object"}}}), &json!({"type": "object", "required": ["shared", "paid"]})),
+                "aiaccounts.call.may": by_account("query", "Whether you may make a call, and whether it costs money (used by call, and asks for the same permissions)", &json!({"type": "object", "required": ["account", "call"], "additionalProperties": false, "properties": {"account": id, "call": word(40), "body": {"type": "object"}}}), &json!({"type": "object", "required": ["shared", "paid"]})),
                 "aiaccounts.import": op("outbound", "aiaccounts.import", "Bring a shared account that was kept elsewhere, under its own id. The service is not asked. One that is here already stays as it is", &bring(Value::Null), &brought),
                 "aiaccounts.import.permit": op("command", "aiaccounts.import", "Let the person you work for bring one private account of theirs, once and within five minutes, with `aiaccounts.mine.import`", &json!({"type": "object", "additionalProperties": false}), &json!({"type": "object", "required": ["permit"], "properties": {"permit": id}})),
                 "aiaccounts.mine.import": op("command", "aiaccounts.use", "Bring your own account that was kept elsewhere, with a permit from its mover", &bring(json!("permit")), &brought),

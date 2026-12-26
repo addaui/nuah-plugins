@@ -16,7 +16,13 @@ const KEY: &str = "made-up-key-abcdef-1234";
 type Heard = Arc<Mutex<Vec<String>>>;
 
 fn who(name: &str) -> Identity {
-    Identity::new(name, name, &[if name == "boss" { "admin" } else { "member" }])
+    // kim may ask models and keep accounts, and was given nothing more
+    let roles: &[&str] = match name {
+        "boss" => &["admin"],
+        "kim" => &["member"],
+        _ => &["member", "caller"],
+    };
+    Identity::new(name, name, roles)
 }
 struct Everybody;
 impl Auth for Everybody {
@@ -80,11 +86,12 @@ impl Plugin for Studio {
     fn manifest(&self) -> Manifest {
         let op = |kind: &str| json!({"kind": kind, "signed_in": true, "input": {"type": "object"}, "output": {"type": "object"}});
         serde_json::from_value(json!({"id": "@test/studio", "version": "1", "namespaces": ["studio"],
-            "imports": {"budgets": {"plugin": "@nuah/budgets", "version": "^0.1", "operations": ["budgets.reserve", "budgets.settle"], "optional": true}},
-            "operations": {"studio.keep": op("outbound"), "studio.end": op("outbound")}})).unwrap()
+            "imports": {"budgets": {"plugin": "@nuah/budgets", "version": "^0.1", "operations": ["budgets.reserve", "budgets.settle"], "optional": true}, "accounts": {"plugin": "@nuah/ai-accounts", "version": "^0.1", "operations": ["aiaccounts.call"]}},
+            "operations": {"studio.call": op("outbound"), "studio.keep": op("outbound"), "studio.end": op("outbound")}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         b.outbound("studio.keep", |cx, i| cx.call_as_self("budgets.reserve", i));
+        b.outbound("studio.call", |cx, i| cx.call_as_self("aiaccounts.call", i));
         b.outbound("studio.end", |cx, i| cx.call_as_self("budgets.settle", i));
     }
 }
@@ -148,7 +155,7 @@ impl World {
             p.grants.insert(m.id.clone(), asks(m, cards.iter()).into_iter().map(|a| a.grant).filter(|g| !g.starts_with("hook:")).collect());
         }
         // an operator gave it to those who sign in here
-        p.permissions.insert("aiaccounts.call".into(), vec!["admin".into(), "member".into()]);
+        p.permissions.insert("aiaccounts.call".into(), vec!["admin".into(), "caller".into(), "plugin:@test/studio".into()]);
         p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": file}));
         p.telemetry.level = Some("trace".into());
         let core = Core::start(&Distribution { name: "t".into(), catalog: Catalog(all), profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>()));
@@ -456,5 +463,50 @@ fn a_declared_call_and_an_account_that_is_moved_keep_to_the_chosen_header() {
     let sent: Vec<String> = got.lock().iter().map(|r| r.to_lowercase()).collect();
     assert!(sent[0].contains(&format!("x-api-key: {KEY}")) && !sent[0].contains("authorization:"));
     assert!(sent[1].contains(&format!("authorization: bearer {KEY}")) && !sent[1].contains("x-api-key:"));
+    w.nowhere(KEY);
+}
+
+/// Your own key is yours to use. What others share is not, until an operator says so, and it looks as if it were not there.
+#[test]
+fn your_own_account_needs_only_the_right_to_have_one_and_a_shared_one_the_right_to_call() {
+    let (at, got) = server(vec![yes(), yes(), yes(), yes(), yes()]);
+    let w = World::new();
+    let (own, adas, shared) = (w.account("kim", false, &at), w.account("ada", false, &at), w.account("boss", true, &at));
+    let i = |id: &str, call: &str| json!({"account": id, "call": call});
+    let said = |r: Result<Value>| json!(r.unwrap_err()).to_string();
+    w.ok("kim", "aiaccounts.call", i(&own, "key"));
+    // paid is paid, also with your own key
+    assert_eq!(why(w.paint("kim", &own, None)), "aiaccounts.hold_needed");
+    let hold = w.keep("kim", Some(&own), 1.0);
+    w.paint("kim", &own, Some(&hold)).unwrap();
+    assert_eq!(got.lock().len(), 2);
+    // kim sees the shared one in the list, and still learns nothing here, not even which calls it has
+    let nothing = said(w.call("kim", "aiaccounts.call", i("s-nothing", "key")));
+    for (id, call) in [(&shared, "key"), (&shared, "nonsense"), (&adas, "key"), (&adas, "nonsense")] {
+        for op in ["aiaccounts.call", "aiaccounts.call.may"] {
+            assert_eq!(said(w.call("kim", op, i(id, call))), nothing, "{op} {call}");
+        }
+    }
+    let hold = w.keep("kim", Some(&shared), 1.0);
+    assert_eq!(said(w.paint("kim", &shared, Some(&hold))), nothing);
+    // no way round it
+    for (op, i) in [("aiaccounts.shared.run", json!({"id": shared, "call": "key"})), ("aiaccounts.shared.target", json!({"id": shared, "call": "key"}))] {
+        for who in ["kim", "ada", "boss"] {
+            assert_eq!(w.call(who, op, i.clone()).unwrap_err().category, Category::Denied, "{op}");
+        }
+    }
+    assert_eq!(w.call("kim", "aiaccounts.mine.target", json!({"id": shared, "call": "key"})).unwrap_err().category, Category::NotFound);
+    assert_eq!(got.lock().len(), 2);
+    // a plugin that was given the right calls as itself, for whoever asks it, and holds no other right here
+    w.ok("kim", "studio.call", i(&shared, "key"));
+    let hold = w.keep("kim", Some(&shared), 1.0);
+    let mut paid = i(&shared, "images");
+    (paid["hold"], paid["body"]) = (hold, json!({}));
+    w.ok("kim", "studio.call", paid);
+    // and never reaches anybody's own, not even that of the one it works for
+    for id in [&own, &adas] {
+        assert_eq!(said(w.call("kim", "studio.call", i(id, "key"))), nothing);
+    }
+    assert_eq!(got.lock().len(), 4);
     w.nowhere(KEY);
 }
