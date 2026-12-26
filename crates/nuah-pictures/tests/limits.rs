@@ -148,3 +148,22 @@ fn the_list_of_models_does_not_name_the_account() {
     let told = w.ok("ada", "pictures.models", json!({}))["models"].clone();
     assert_eq!(told[0], json!({"id": "fake/a/draw", "name": "A", "maker": "fake", "shared": false, "max_count": 4}));
 }
+
+/// Free is free, whatever a limit on pictures has left; and nothing else gets past it that way.
+#[test]
+fn a_used_up_limit_on_pictures_stops_all_but_the_free_ones() {
+    let (w, maker) = two_connections();
+    call(&w.core, "root", "budgets.set", json!({"source": "pictures", "what": "picture", "period": "month", "amount": 1, "currency": "USD", "stop": true})).unwrap();
+    call(&w.core, "ada", "usage.record", json!({"source": "pictures", "what": "picture", "units": {}, "cost": {"amount": 1, "currency": "USD"}})).unwrap();
+    draw(&w, "b/gift", 1).unwrap();
+    assert_eq!(maker.calls(), 1);
+    // a price, a price of nothing nobody meant, and a model that is not there: each hears of the limit, and nothing is made
+    for model in ["a/draw", "b/draw", "b/odd", "b/none"] {
+        let e = draw(&w, model, 1).unwrap_err();
+        assert_eq!((e.reason.as_deref(), &e.params["charged"]), (Some("pictures.over_budget"), &json!(false)), "{model}");
+        assert!(e.params["why"].as_str().unwrap().contains("is used up"), "{e:?}");
+    }
+    assert_eq!(maker.calls(), 1);
+    // what a free one cannot do it still cannot do
+    assert_eq!(draw(&w, "b/gift", 3).unwrap_err().reason.as_deref(), Some("pictures.not_offered"));
+}

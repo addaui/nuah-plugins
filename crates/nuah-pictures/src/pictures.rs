@@ -212,14 +212,19 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         e
     };
     let unsure = || charged(nuah_spending::unknown("pictures"), json!(false));
-    // before the makers are asked for their models, which may already leave the house; so it is not known yet which one it will be
-    match nuah_spending::look(cx, "pictures", "picture") {
-        Limits::Allow => {}
-        Limits::Refuse(reason) => return Err(over(reason)),
+    // Not the last word: which model it will be is not known yet, and one that is free is made whatever the limit. Limits that cannot be read
+    // stop it here, before the makers are asked for their models, which may already leave the house.
+    let refused = match nuah_spending::look(cx, "pictures", "picture") {
+        Limits::Allow => None,
+        Limits::Refuse(reason) => Some(reason),
         Limits::Unknown => return Err(unsure()),
-    }
-    let (makers, models, _) = models(cx).map_err(|e| charged(e, json!(false)))?;
-    let model = choose(cx, &models, text(i, "model"))?;
+    };
+    let found = models(cx).map_err(|e| charged(e, json!(false)));
+    let chosen = found.as_ref().map_err(Clone::clone).and_then(|(makers, models, _)| Ok((makers, choose(cx, models, text(i, "model"))?)));
+    let (makers, model) = match (refused, chosen) {
+        (Some(reason), chosen) if !chosen.as_ref().is_ok_and(|(_, m)| m[MONEY]["free"] == true) => return Err(over(reason)),
+        (_, chosen) => chosen?,
+    };
     if let Some(what) = not_offered(model, i) {
         let mut e = free("pictures.not_offered", "this model does not offer that");
         e.params["what"] = json!(what);
@@ -246,7 +251,7 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
         }
     }
     let mut used = None;
-    let made = paid(cx, i, &makers, model, order, &mut used);
+    let made = paid(cx, i, makers, model, order, &mut used);
     match used {
         Some(used) => drop(kept.spent(cx, used)),
         None => kept.nothing_spent(cx),
