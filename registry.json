@@ -1033,7 +1033,35 @@
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "price": {
+            "additionalProperties": false,
+            "description": "What one message of 160 letters costs (70 in Arabic and other scripts); a longer one goes as several. It is kept aside under the spending limits before a message is sent. Without it, or with zero, nobody knows the cost: a limit that stops then refuses the message, unless the limits have a price for it",
+            "properties": {
+              "amount": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "currency": {
+                "maxLength": 3,
+                "minLength": 3,
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "title": "Price of a message",
+            "type": "object",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.2.0"
     },
     {
@@ -1296,7 +1324,35 @@
         "plugins": [],
         "ports": []
       },
-      "settings_schema": null,
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "price": {
+            "additionalProperties": false,
+            "description": "What one message costs. It is kept aside under the spending limits before a message is sent. Without it, or with zero, nobody knows the cost: a limit that stops then refuses the message, unless the limits have a price for it",
+            "properties": {
+              "amount": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "currency": {
+                "maxLength": 3,
+                "minLength": 3,
+                "type": "string"
+              }
+            },
+            "required": [
+              "amount",
+              "currency"
+            ],
+            "title": "Price of a message",
+            "type": "object",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
       "version": "0.2.0"
     },
     {
