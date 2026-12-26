@@ -229,7 +229,7 @@ impl Plugin for Connections {
                 "data": {"type": "object", "required": ["id", "title", "description", "abilities", "fields", "connect_op"], "additionalProperties": false, "properties": {
                     "id": {"type": "string"}, "title": {"type": "object"}, "description": {"type": "object"}, "icon": {"type": "string"}, "abilities": {"type": "array", "items": {"type": "string"}},
                     "fields": {"type": "array", "items": {"type": "object", "required": ["key", "title", "kind"], "additionalProperties": false, "properties": {"key": {"type": "string"}, "title": {"type": "object"}, "kind": {"type": "string", "enum": ["secret", "text"]}, "required": {"type": "boolean"}, "hint": {"type": "object"}}}},
-                    "connect_op": {"type": "string"}, "check_op": {"type": "string"}, "disconnect_op": {"type": "string"}, "order": {"type": "integer"}, "docs": {"type": "object"}}}}}},
+                    "connect_op": {"type": "string"}, "check_op": {"type": "string"}, "disconnect_op": {"type": "string"}, "state_op": {"type": "string"}, "order": {"type": "integer"}, "docs": {"type": "object"}}}}}},
             "operations": {"connections.do": {"kind": "outbound", "input": {"type": "object"}}, "connections.kinds": {"kind": "query"}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
@@ -301,7 +301,7 @@ impl Setup {
             Some(r) => Arc::new(r.clone()),
             None => Arc::new(NetPublic { allow_private: true }),
         });
-        for b in beside {
+        for b in beside.iter().filter(|b| **b != "deaf") {
             cat.push(match *b {
                 "channels" => Arc::new(Channels),
                 "shopping" => Arc::new(Shopping),
@@ -317,6 +317,9 @@ impl Setup {
         let mut p = Profile { name: "test".into(), enabled: manifests.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
         for m in &manifests {
             p.grants.insert(m.id.clone(), nuah_kernel::asks(m, manifests.iter()).into_iter().map(|a| a.grant).collect());
+        }
+        if beside.contains(&"deaf") {
+            p.grants.get_mut(ID).unwrap().retain(|g| !g.contains("connections.check"));
         }
         p.settings.insert("@nuah/db-sqlite".into(), json!({"path": self.dir.join("test.db")}));
         p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": self.dir.join("key")}));
@@ -862,6 +865,77 @@ fn a_token_found_dead_while_sending_reaches_the_list_too() {
     s.pretend.world.lock().revoked = true;
     assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"text": "hi"}))), "telegram.needs_key");
     assert_eq!(listed(&c, "ada")["status"], "needs_key");
+}
+
+/// What changed at the bot shows in the list at once: nobody has to check, and no clock has to run.
+#[test]
+fn the_list_shows_how_the_bot_is_without_a_check() {
+    let s = Setup::new();
+    let c = s.with(&["list"]);
+    let id = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"]["id"].clone();
+    let code = ok(&c, "ada", "telegram.link", json!({"id": id}))["code"].as_str().unwrap().to_string();
+    let line = listed(&c, "ada");
+    assert_eq!(line["status"], "needs_chat");
+    assert!(line["message"].as_str().unwrap().contains(&code), "the word that counts now, not the first one: {line}");
+    s.pretend.says(TOKEN, said(1, 42, &format!("/start {code}")));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(listed(&c, "ada")["status"], "active");
+    for (on, status) in [(false, "paused"), (true, "active")] {
+        ok(&c, "ada", "telegram.update", json!({"id": id, "enabled": on}));
+        assert_eq!(listed(&c, "ada")["status"], status);
+    }
+    ok(&c, "ada", "telegram.unlink", json!({"id": id, "chat": "42"}));
+    let line = listed(&c, "ada");
+    assert_eq!((&line["status"], &line["message"]), (&json!("needs_chat"), &json!("Link your chat: open your bot and press Start.")), "a used word is not shown");
+    // a year on, the yes to reading has ended
+    s.clock.advance(366 * 86_400_000);
+    assert_eq!((&listed(&c, "ada")["status"], &view(&c, "ada")["state"]), (&json!("expired"), &json!("needs_yes")));
+    ok(&c, "ada", "connections.check", json!({"id": id}));
+    assert_eq!(listed(&c, "ada")["status"], "needs_chat");
+    ok(&c, "ada", "telegram.remove", json!({"id": id}));
+    assert_eq!(listed(&c, "ada")["status"], "error", "removed at the bot's own page");
+    assert_eq!(reason(call(&c, "sam", "telegram.state", json!({"id": id}))), "kernel.not_found");
+}
+
+#[test]
+fn a_refused_token_shows_in_a_list_that_could_not_be_told() {
+    let s = Setup::new();
+    let c = s.with(&["list", "deaf"]);
+    let id = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"]["id"].clone();
+    let code = ok(&c, "ada", "telegram.link", json!({"id": id}))["code"].as_str().unwrap().to_string();
+    s.pretend.says(TOKEN, said(1, 42, &format!("/start {code}")));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    s.pretend.world.lock().revoked = true;
+    assert_eq!(reason(call(&c, "ada", "telegram.send", json!({"text": "hi"}))), "telegram.needs_key");
+    let line = listed(&c, "ada");
+    assert_eq!((&line["status"], &line["message"]), (&json!("needs_key"), &json!("Telegram no longer accepts this bot's token. Connect it again with a new one.")));
+}
+
+#[test]
+fn a_check_keeps_the_word_the_person_may_be_about_to_send() {
+    let s = Setup::new();
+    let c = s.with(&["list"]);
+    let made = ok(&c, "ada", "connections.connect", json!({"kind": "telegram", "fields": {"token": TOKEN}}))["connection"].clone();
+    let id = made["id"].clone();
+    let told = made["message"].as_str().unwrap().to_string();
+    assert_eq!(ok(&c, "ada", "telegram.check", json!({"id": id}))["message"], told);
+    s.clock.advance(59 * 60_000);
+    assert_eq!(ok(&c, "ada", "connections.check", json!({"id": id}))["connection"]["message"], told);
+    // over: a check gives a new one, and the old one links nothing
+    s.clock.advance(60_000);
+    let new = ok(&c, "ada", "telegram.check", json!({"id": id}))["message"].as_str().unwrap().to_string();
+    assert_ne!(new, told);
+    let word = |m: &str| m.split("start=").nth(1).unwrap().split(' ').next().unwrap().to_string();
+    s.pretend.says(TOKEN, said(1, 99, &format!("/start {}", word(&told))));
+    s.pretend.says(TOKEN, said(2, 42, &format!("/start {}", word(&new))));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(view(&c, "ada")["chats"][0]["id"], "42");
+    // unlinked again: the word was used up, so a check gives another
+    ok(&c, "ada", "telegram.unlink", json!({"id": id, "chat": "42"}));
+    let next = ok(&c, "ada", "telegram.check", json!({"id": id}))["message"].as_str().unwrap().to_string();
+    assert_ne!(next, new);
+    // and with a new token nothing of before links a chat
+    assert_ne!(ok(&c, "ada", "telegram.connect", json!({"id": id, "fields": {"token": TOKEN}}))["message"], next);
 }
 
 // ---- only the linked chat -----------------------------------------------------------------------------------------------

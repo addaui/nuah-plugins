@@ -36,6 +36,8 @@ struct Kind {
     problem: Option<&'static str>,
     /// Its removal may be called, whatever else is wrong.
     can_remove: bool,
+    /// What it can be asked for how a connection is now, within a query.
+    state_op: Option<String>,
     /// Another plugin offers the same id, so a new connection could not tell which is meant.
     twice: bool,
 }
@@ -56,7 +58,8 @@ fn kinds(tx: &mut Tx) -> Result<Vec<Kind>> {
         } else {
             None
         };
-        out.push(Kind { can_remove: own("disconnect_op") == Some("command"), twice: false, problem, plugin, data });
+        let state_op = (own("state_op") == Some("query")).then(|| text(&data, "state_op").to_string());
+        out.push(Kind { state_op, can_remove: own("disconnect_op") == Some("command"), twice: false, problem, plugin, data });
     }
     for i in 0..out.len() {
         out[i].twice = (0..out.len()).any(|j| j != i && out[j].data["id"] == out[i].data["id"]);
@@ -69,24 +72,44 @@ fn kind_of<'a>(kinds: &'a [Kind], row: &Value) -> Option<&'a Kind> {
     kinds.iter().find(|k| k.data["id"] == row["kind"] && k.plugin == text(row, "plugin"))
 }
 
-/// How a connection is now, and the words that go with it.
-fn state(row: &Value, kind: Option<&Kind>, now: i64) -> (String, Value) {
-    if kind.is_none_or(|k| k.problem.is_some()) {
-        return ("unavailable".into(), Value::Null);
-    }
-    if row["trouble"].is_string() {
-        return ("error".into(), row["trouble"].clone());
-    }
-    match text(row, "status") {
-        CONNECTING if now - row["added"].as_i64().unwrap_or(0) >= PATIENCE => ("error".into(), json!("Connecting did not finish. Check it, or remove it and connect again")),
-        "active" if row["expires"].as_i64().is_some_and(|e| e <= now) => ("expired".into(), row["message"].clone()),
-        s => (s.into(), row["message"].clone()),
+/// What the kind itself knows of a connection now. It may know nothing or fail: then what was written down last counts.
+fn live(tx: &mut Tx, id: &str, kind: Option<&Kind>) -> Option<(String, Value)> {
+    match tx.call(kind?.state_op.as_deref()?, json!({"id": id})) {
+        Ok(a) => a["status"].as_str().map(|s| (if STATES.contains(&s) { s } else { "error" }.to_string(), a["message"].as_str().filter(|m| !m.is_empty()).map(cut).into())),
+        Err(e) if e.category == Category::NotFound => Some(("error".into(), json!("The service no longer has it. Remove it and connect again"))),
+        Err(_) => None,
     }
 }
 
-fn view(d: &Doc, kinds: &[Kind], now: i64) -> Value {
+/// How a connection is now, and the words that go with it.
+fn state(tx: &mut Tx, d: &Doc, kind: Option<&Kind>) -> (String, Value) {
+    let (row, now) = (&d.body, tx.now());
+    if kind.is_none_or(|k| k.problem.is_some()) {
+        return ("unavailable".into(), Value::Null);
+    }
+    if row["status"] == CONNECTING {
+        // the kind may have kept nothing yet
+        return match &row["trouble"] {
+            t if t.is_string() => ("error".into(), t.clone()),
+            _ if now - row["added"].as_i64().unwrap_or(0) >= PATIENCE => ("error".into(), json!("Connecting did not finish. Check it, or remove it and connect again")),
+            _ => (CONNECTING.into(), row["message"].clone()),
+        };
+    }
+    let live = live(tx, &d.id, kind);
+    // that the last check did not finish is told, unless the kind knows something worse
+    if row["trouble"].is_string() && live.as_ref().is_none_or(|(s, _)| s == "active") {
+        return ("error".into(), row["trouble"].clone());
+    }
+    let (status, message) = live.unwrap_or_else(|| (text(row, "status").into(), row["message"].clone()));
+    if status == "active" && row["expires"].as_i64().is_some_and(|e| e <= now) {
+        return ("expired".into(), message);
+    }
+    (status, message)
+}
+
+fn view(tx: &mut Tx, d: &Doc, kinds: &[Kind]) -> Value {
     let (b, kind) = (&d.body, kind_of(kinds, &d.body));
-    let (status, message) = state(b, kind, now);
+    let (status, message) = state(tx, d, kind);
     let of = |k: &str| kind.map(|x| x.data[k].clone()).unwrap_or(Value::Null);
     json!({"id": d.id, "kind": b["kind"], "plugin": b["plugin"], "title": if kind.is_some() { of("title") } else { b["title"].clone() }, "description": of("description"), "icon": of("icon"),
         "abilities": if kind.is_some() { of("abilities") } else { json!([]) }, "label": b["label"], "account": b["account"], "status": status, "message": message,
@@ -178,11 +201,11 @@ impl Plugin for Connections {
             "id": ME, "version": "0.1.0", "name": "Connections", "namespaces": ["connections"],
             "description": "The services a person connected, as one list: how each is, until when, and what it can do. A kind of service is a plugin, and keeps the key itself",
             "requires": {"capabilities": ["emit", "call:connections.kind"], "optional": ["call:connections.kind"], "extension_points": ["connections.kind@^1"]},
-            "defines": {"extension_points": {"connections.kind": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                "description": "A kind of service a person may connect, told as data. The plugin lists the operations it names under `operations`, and they must be its own. `connect_op` takes {id, fields} and answers {account?, expires?, status?, message?}; it keeps the key as the person's secret under that id. `check_op` takes {id} and answers the same; without a status the state stays as it was. `account` is who the key belongs to, as the person knows it. When the key has ended and the service no longer says who, leave it out: the last one known stays, so the person sees whose key to renew. `disconnect_op` takes {id} and forgets the key: it is a command, a kind with a secret field must have one, and it may be asked for an id it never kept. After the service refuses a key in ordinary use, call `connections.check`. States: active, needs_chat, needs_key, expired, error, paused",
+            "defines": {"extension_points": {"connections.kind": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                "description": "A kind of service a person may connect, told as data. The plugin lists the operations it names under `operations`, and they must be its own. `connect_op` takes {id, fields} and answers {account?, expires?, status?, message?}; it keeps the key as the person's secret under that id. `check_op` takes {id} and answers the same; without a status the state stays as it was. `account` is who the key belongs to, as the person knows it. When the key has ended and the service no longer says who, leave it out: the last one known stays, so the person sees whose key to renew. `disconnect_op` takes {id} and forgets the key: it is a command, a kind with a secret field must have one, and it may be asked for an id it never kept. After the service refuses a key in ordinary use, call `connections.check`. `state_op` may be left out: a query that takes {id} and answers {status?, message?} from what the plugin already knows, without asking the service. The list then shows that, so it needs no check to follow; an id it does not have is not found. States: active, needs_chat, needs_key, expired, error, paused",
                 "data": {"type": "object", "required": ["id", "title", "abilities", "fields", "connect_op"], "properties": {"id": name, "title": words, "description": words, "icon": {"type": "string"},
                     "abilities": {"type": "array", "items": {"type": "string"}, "description": "Plain words any plugin may read"}, "fields": {"type": "array", "items": field},
-                    "connect_op": {"type": "string"}, "check_op": {"type": "string"}, "disconnect_op": {"type": "string"}, "order": {"type": "integer"}, "docs": {"type": "object"}}}}}},
+                    "connect_op": {"type": "string"}, "check_op": {"type": "string"}, "disconnect_op": {"type": "string"}, "state_op": {"type": "string"}, "order": {"type": "integer"}, "docs": {"type": "object"}}}}}},
             "permissions": {
                 "connections.use": {"description": "Connect the services you use, and see your own connections", "default": ["admin", "member"]},
                 "connections.keep": {"description": "Write down what a service answered: for this plugin itself, so nobody can claim an account by hand", "default": [format!("plugin:{ME}")]}},
@@ -238,19 +261,20 @@ impl Plugin for Connections {
             Ok(json!({"kinds": all}))
         });
         b.op("connections.list", |tx, _| {
-            let (kinds, now) = (kinds(tx)?, tx.now());
-            let mut all: Vec<Value> = rows(tx, &tx.who().subject)?.iter().map(|d| view(d, &kinds, now)).collect();
+            let kinds = kinds(tx)?;
+            let mut all: Vec<Value> = rows(tx, &tx.who().subject)?.iter().map(|d| view(tx, d, &kinds)).collect();
             all.sort_by_key(|c| c["status"] != "active");
             Ok(json!({"connections": all}))
         });
         b.op("connections.get", |tx, i| {
             let d = row(tx, text(&i, "id"), &tx.who().subject)?;
-            Ok(json!({"connection": view(&d, &kinds(tx)?, tx.now())}))
+            let kinds = kinds(tx)?;
+            Ok(json!({"connection": view(tx, &d, &kinds)}))
         });
         b.op("connections.for", |tx, i| {
-            let (kinds, now) = (kinds(tx)?, tx.now());
+            let kinds = kinds(tx)?;
             let mine = rows(tx, &tx.who().subject)?;
-            let works = mine.iter().find(|d| d.body["kind"] == i["kind"] && state(&d.body, kind_of(&kinds, &d.body), now).0 == "active");
+            let works = mine.iter().find(|d| d.body["kind"] == i["kind"] && state(tx, d, kind_of(&kinds, &d.body)).0 == "active");
             Ok(json!({"connection": works.map(|d| json!({"id": d.id, "account": d.body["account"], "status": "active"}))}))
         });
         b.outbound("connections.connect", |cx, i| {
@@ -315,7 +339,8 @@ impl Plugin for Connections {
             d.body["label"] = if label.is_empty() { Value::Null } else { json!(label) };
             let d = tx.put(CONNECTIONS, &d.id, d.body, Expect::Rev(d.rev))?;
             tell(tx, "connections.changed", &d)?;
-            Ok(json!({"connection": view(&d, &kinds(tx)?, tx.now())}))
+            let kinds = kinds(tx)?;
+            Ok(json!({"connection": view(tx, &d, &kinds)}))
         });
         b.op("connections.touch", |tx, i| {
             let Ok(mut d) = row(tx, text(&i, "id"), &tx.who().subject) else { return Ok(json!({"noted": false})) };

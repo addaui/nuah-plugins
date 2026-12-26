@@ -19,6 +19,8 @@ struct Mood {
     /// What a check answers; an error when it is a text.
     check: Value,
     connect: Value,
+    /// What it knows of a connection without asking anybody; an error when it is a text.
+    state: Value,
     /// Its own removal fails.
     stuck: bool,
     /// A call to the service says it has begun, then waits to be let go.
@@ -43,7 +45,7 @@ impl Notes {
 fn kind(extra: Value) -> Value {
     let mut k = json!({"id": "notes", "title": {"en": "Notes", "ar": "ملاحظات"}, "description": {"en": "A notebook of your own"}, "icon": "notes", "abilities": ["read", "write"], "order": 10,
         "fields": [{"key": "token", "title": {"en": "Token"}, "kind": "secret", "required": true}, {"key": "team", "title": {"en": "Team"}, "kind": "text"}],
-        "connect_op": "notes.connect", "check_op": "notes.check", "disconnect_op": "notes.disconnect"});
+        "connect_op": "notes.connect", "check_op": "notes.check", "disconnect_op": "notes.disconnect", "state_op": "notes.state"});
     for (f, v) in extra.as_object().into_iter().flatten() {
         k[f] = v.clone();
     }
@@ -54,12 +56,13 @@ impl Plugin for Notes {
         let id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}});
         serde_json::from_value(json!({"id": "@test/notes", "version": "1", "namespaces": ["notes"],
             "requires": {"extension_points": ["connections.kind@^1"], "capabilities": ["secrets"]},
-            "provides": [{"extension_point": "connections.kind", "operations": ["notes.connect", "notes.check", "notes.disconnect"], "data": kind(json!({}))}],
+            "provides": [{"extension_point": "connections.kind", "operations": ["notes.connect", "notes.check", "notes.disconnect", "notes.state"], "data": kind(json!({}))}],
             "data": {"schema": {"version": 1, "collections": {"notes.kept": {"type": "object", "x-refs": "complete", "per_subject": true, "properties": {}}}}},
             "operations": {
                 "notes.connect": {"kind": "outbound", "input": {"type": "object"}, "output": {"type": "object"}},
                 "notes.keep": {"kind": "command", "input": {"type": "object"}, "output": {"type": "object"}},
                 "notes.check": {"kind": "outbound", "input": id, "output": {"type": "object"}},
+                "notes.state": {"kind": "query", "input": id, "output": {"type": "object"}},
                 "notes.disconnect": {"kind": "command", "input": id, "output": {"type": "object"}}}}))
         .unwrap()
     }
@@ -94,6 +97,16 @@ impl Plugin for Notes {
             cx.call("notes.keep", json!({"id": i["id"], "token": "a-newer-key"}))?;
             match me.0.lock().unwrap().check.clone() {
                 Value::String(e) => Err(Error::reason(Category::Unsupported, "notes.away", &e)),
+                Value::Null => Ok(json!({})),
+                other => Ok(other),
+            }
+        });
+        let me = self.clone();
+        b.op("notes.state", move |tx, i| {
+            let known = tx.get("notes.kept", i["id"].as_str().unwrap())?.is_some();
+            match me.0.lock().unwrap().state.clone() {
+                _ if !known => Err(Error::not_found("notebook")),
+                Value::String(e) => Err(Error::internal(e)),
                 Value::Null => Ok(json!({})),
                 other => Ok(other),
             }
@@ -209,7 +222,7 @@ impl World {
         p.settings.insert("@nuah/secrets-file".into(), json!({"key_file": dir.join("t.key")}));
         let mut grants = vec!["emit".to_string()];
         if granted && kinds.contains(&"@test/notes") {
-            grants.extend(["connect", "check", "disconnect"].map(|o| format!("call:@test/notes:notes.{o}")));
+            grants.extend(["connect", "check", "disconnect", "state"].map(|o| format!("call:@test/notes:notes.{o}")));
         }
         if granted && kinds.contains(&"@test/other") {
             grants.extend(["connect", "leave"].map(|o| format!("call:@test/other:other.{o}")));
@@ -533,4 +546,48 @@ fn a_person_has_a_hundred_connections_at_most() {
     assert_eq!(w.why("ada", "connections.connect", json!({"kind": "other"})), "connections.too_many");
     assert_eq!(w.list("ada").len(), 100);
     w.ok("sam", "connections.connect", json!({"kind": "other"}));
+}
+
+#[test]
+fn the_list_follows_what_the_kind_knows_without_a_check() {
+    let w = World::new();
+    let id = w.connect("ada");
+    let now = |s: Value| {
+        w.mood(|m| m.state = s);
+        let c = w.list("ada")[0].clone();
+        assert_eq!(w.ok("ada", "connections.get", json!({"id": id}))["connection"]["status"], c["status"]);
+        assert_eq!(w.working("ada").is_object(), c["status"] == "active");
+        (c["status"].as_str().unwrap().to_string(), c["message"].clone())
+    };
+    let is = |s: &str, m: Value| (s.to_string(), m);
+    assert_eq!(now(json!({"status": "needs_key", "message": "Refused"})), is("needs_key", json!("Refused")));
+    assert_eq!(now(json!({"status": "paused"})), is("paused", Value::Null));
+    assert_eq!(now(json!({"status": "wonderful"})).0, "error", "a word nobody knows is no good news");
+    // it knows nothing, or fails: what was written down counts
+    for s in [Value::Null, json!("broken"), json!({"message": "only words"})] {
+        assert_eq!(now(s), is("active", Value::Null));
+    }
+    // a check that did not finish stays told, unless the kind knows something worse
+    w.mood(|m| m.check = json!("Away"));
+    w.ok("ada", "connections.check", json!({"id": id}));
+    assert_eq!(now(json!({"status": "active"})), is("error", json!("Away")));
+    assert_eq!(now(json!({"status": "needs_key"})).0, "needs_key");
+    w.mood(|m| m.check = json!({"status": "needs_chat"}));
+    w.ok("ada", "connections.check", json!({"id": id}));
+    assert_eq!(now(json!({"status": "active"})).0, "active", "the chat came after the check");
+    // removed on its own side
+    w.ok("ada", "notes.disconnect", json!({"id": id}));
+    assert_eq!(now(json!({"status": "active"})).0, "error");
+    assert_eq!(w.ok("ada", "connections.disconnect", json!({"id": id})), json!({"removed": true, "key_left": false}));
+}
+
+#[test]
+fn a_kind_whose_state_may_not_be_asked_works_as_before() {
+    for op in [json!("other.connect"), json!("other.nothing"), json!("notes.state")] {
+        let data = json!({"id": "other", "title": {"en": "Other"}, "abilities": [], "fields": [], "connect_op": "other.connect", "state_op": op});
+        let w = World::with(&["@test/notes", "@test/other"], None, true, data, Book::default());
+        w.mood(|m| m.state = json!({"status": "needs_key"}));
+        let c = w.ok("ada", "connections.connect", json!({"kind": "other"}))["connection"].clone();
+        assert_eq!((&c["status"], &c["account"]), (&json!("active"), &json!("somebody")), "{op}");
+    }
 }

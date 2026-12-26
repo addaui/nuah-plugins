@@ -226,16 +226,35 @@ fn account(d: &Doc) -> String {
 
 /// A new word that links a chat, and the addresses that write it for the person.
 fn new_code(tx: &Tx, body: &mut Value) -> Value {
-    let (code, until) = (tx.new_id(), tx.now() + CODE_MS);
-    body["code"] = json!(code);
-    body["code_until"] = json!(until);
+    body["code"] = json!(tx.new_id());
+    body["code_until"] = json!(tx.now() + CODE_MS);
+    code_of(tx, body).expect("it was just made")
+}
+
+/// The word that links a chat now, when there is one that was not used and has not ended.
+fn code_of(tx: &Tx, body: &Value) -> Option<Value> {
+    let (code, until) = (text(body, "code"), number(body, "code_until"));
+    if code.is_empty() || tx.now() >= until {
+        return None;
+    }
     let mut out = json!({"code": code, "until": until});
     let bot = text(body, "bot");
     if !bot.is_empty() {
         out["url"] = json!(format!("https://t.me/{bot}?start={code}"));
         out["group_url"] = json!(format!("https://t.me/{bot}?startgroup={code}"));
     }
-    out
+    Some(out)
+}
+
+/// What a list of connections shows of this bot: in its words, and with the address that links the chat.
+fn shown(tx: &Tx, d: &Doc) -> Result<(&'static str, String)> {
+    let (state, say) = state(tx, d)?;
+    let open = code_of(tx, &d.body).filter(|_| state == "needs_chat");
+    let say = match open.as_ref().and_then(|c| c["url"].as_str()) {
+        Some(url) => format!("Open {url} and press Start."),
+        None => say.into(),
+    };
+    Ok((state, say))
 }
 
 /// Stop reading the bot of this connection. A yes from before bots were counted was kept under the connection's own id.
@@ -306,9 +325,9 @@ fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
         tx.set_secret(&secret(id), &format!("{origin} {}", text(&i, "token")))?;
         body["origin"] = json!(origin);
     }
-    let mut open = Value::Null;
-    if text(&body["fields"], "chat_id").is_empty() {
-        open = new_code(tx, &mut body)["url"].clone();
+    // a check leaves the word the person may be about to send; a new token starts with a new one
+    if text(&body["fields"], "chat_id").is_empty() && (!text(&i, "token").is_empty() || code_of(tx, &body).is_none()) {
+        new_code(tx, &mut body);
     }
     let d = tx.put(CONNECTIONS, id, body, Expect::Any)?;
     // what runs under the person's yes (the clock) cannot give a new one for them; the one that stands stays
@@ -316,11 +335,7 @@ fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
     if d.body["enabled"] != false && !(clock && yes_until(tx, &d)?.is_some()) {
         start_reading(tx, &d)?;
     }
-    let (status, say) = state(tx, &d)?;
-    let message = match open.as_str().filter(|_| status == "needs_chat") {
-        Some(url) => format!("Open {url} and press Start."),
-        None => say.into(),
-    };
+    let (status, message) = shown(tx, &d)?;
     Ok(json!({"account": account(&d), "status": status, "message": message}))
 }
 
@@ -714,6 +729,15 @@ impl Plugin for Telegram {
             Ok(json!({"messages": list}))
         });
 
+        b.op("telegram.state", |tx, i| {
+            let (state, message) = shown(tx, &connection(tx, text(&i, "id"))?)?;
+            let status = match state {
+                "off" => "paused",
+                "needs_yes" => "expired",
+                s => s,
+            };
+            Ok(json!({"status": status, "message": message}))
+        });
         b.op("telegram.look", |tx, i| {
             let d = connection(tx, text(&i, "id"))?;
             let problem = text(&d.body, "problem");

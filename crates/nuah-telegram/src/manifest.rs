@@ -47,7 +47,7 @@ pub fn manifest() -> Manifest {
                 {"id": "telegram.send", "operation": "telegram.send", "title": "Send me a Telegram message", "icon": "telegram", "fields": [
                     {"name": "text", "title": "Message", "type": "long", "required": true},
                     {"name": "id", "title": "Bot", "type": "choice", "choices": {"operation": "telegram.list", "at": "connections", "value": "id", "title": "label"}}]}]}},
-            {"extension_point": "connections.kind", "optional": true, "operations": ["telegram.connect", "telegram.check", "telegram.remove"], "data": {
+            {"extension_point": "connections.kind", "optional": true, "operations": ["telegram.connect", "telegram.check", "telegram.remove", "telegram.state"], "data": {
                 "id": "telegram", "title": {"en": "Telegram", "ar": "تلغرام"}, "icon": "telegram", "abilities": ["send", "receive"], "order": 20,
                 "description": {"en": "Your own bot: it writes to you, and what you write to it reaches your apps", "ar": "روبوتك أنت: يكتب إليك، وما تكتبه له يصل إلى تطبيقاتك"},
                 "fields": [
@@ -56,7 +56,7 @@ pub fn manifest() -> Manifest {
                     {"key": "label", "title": {"en": "Name it", "ar": "سمّه"}, "kind": "text", "required": false,
                         "hint": {"en": "Left empty, the bot's own name is used.", "ar": "إن تركته فارغًا يُستخدم اسم الروبوت."}}],
                 "docs": {"url": "https://t.me/BotFather", "text": {"en": "Open @BotFather", "ar": "افتح @BotFather"}},
-                "connect_op": "telegram.connect", "check_op": "telegram.check", "disconnect_op": "telegram.remove"}}],
+                "connect_op": "telegram.connect", "check_op": "telegram.check", "disconnect_op": "telegram.remove", "state_op": "telegram.state"}}],
         "permissions": {
             "telegram.use": {"description": "Connect your own Telegram bot, send with it and read what it received", "default": ["admin", "member"]},
             "telegram.clock": {"description": "See which bots are to be read, without anyone's words (the clock of the instance)", "default": [format!("plugin:{ID}")]}},
@@ -75,7 +75,7 @@ pub fn manifest() -> Manifest {
                 "input": object(&["id", "fields"], json!({"id": id, "fields": fields})), "output": answer(json!({})), "reasons": refused, "effects": asks("Keeps the bot's token and starts reading what is written to the bot", "safe")},
             "telegram.add": {"kind": "outbound", "permission": "telegram.use", "description": "Connect a bot under a new id. `chat_id` links a chat whose number you know",
                 "input": object(&["fields"], json!({"label": {"type": "string"}, "fields": fields})), "output": answer(json!({"id": id})), "reasons": refused, "effects": asks("Keeps the bot's token and starts reading what is written to the bot", "unsafe")},
-            "telegram.check": {"kind": "outbound", "permission": "telegram.use", "description": "Ask Telegram whether the bot still works, and give your yes to reading it for another year",
+            "telegram.check": {"kind": "outbound", "permission": "telegram.use", "description": "Ask Telegram whether the bot still works, and give your yes to reading it for another year. A word that links a chat and still holds stays",
                 "input": by_id, "output": answer(json!({})), "reasons": refused, "effects": asks("Renews your approval to read the bot", "safe")},
             "telegram.link": {"kind": "command", "permission": "telegram.use", "description": "A word that links one chat, once, within an hour: press Start behind `url`, add the bot to a group with `group_url`, or write `/start <code>` in the chat",
                 "input": by_id, "output": object(&["code", "until"], json!({"code": {"type": "string", "x-secret": true}, "until": time, "url": {"type": "string", "x-secret": true}, "group_url": {"type": "string", "x-secret": true}})), "effects": own("Replaces an earlier word that was not used")},
@@ -96,6 +96,8 @@ pub fn manifest() -> Manifest {
 
             "telegram.target": {"kind": "query", "permission": "telegram.use", "description": "Which bot and chat a message goes to (used by telegram.send)", "input": object(&[], json!({"id": id, "chat": id})),
                 "output": object(&["id", "chat"], json!({"id": id, "chat": id}))},
+            "telegram.state": {"kind": "query", "permission": "telegram.use", "description": "How a bot is, in the words of a list of connections, without asking Telegram (used by connections.list). `expired`: your yes to reading it has ended; a check renews it", "input": by_id,
+                "output": object(&["status", "message"], json!({"status": {"type": "string", "enum": ["active", "needs_chat", "needs_key", "expired", "error", "paused"]}, "message": words}))},
             "telegram.look": {"kind": "query", "permission": "telegram.use", "description": "Whether a bot is to be read and from where (used by telegram.poll)", "input": by_id,
                 "output": object(&["read"], json!({"read": {"type": "boolean"}, "trouble": {"type": "boolean"}, "told": {"type": "boolean"}, "offset": number, "moved": answer(json!({}))}))},
             "telegram.keep": {"kind": "command", "permission": "telegram.use", "description": "Keep a bot Telegram knows, and your yes to reading it (used by telegram.connect and telegram.check)",
