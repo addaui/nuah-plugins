@@ -626,6 +626,40 @@ fn a_search_is_told_to_the_usage_log_as_the_person_who_asked() {
 }
 
 #[test]
+fn what_a_search_cost_is_told_when_the_provider_told_it() {
+    fn told() -> Result<Value> {
+        let mut a = good()?;
+        a["cost"] = json!({"amount": 0.0075, "currency": "USD"});
+        Ok(a)
+    }
+    fn nothing() -> Result<Value> {
+        Ok(json!({"items": [], "cost": {"amount": 0.007, "currency": "USD"}}))
+    }
+    fn unreadable() -> Result<Value> {
+        Ok(json!({"items": [{"title": "x"}], "cost": {"amount": 0.006, "currency": "USD"}}))
+    }
+    // what no cost can be is left out; the pages were paid for and still come
+    fn odd() -> Result<Value> {
+        let mut a = good()?;
+        a["cost"] = json!({"amount": -1, "currency": "a lot", "note": "x"});
+        Ok(a)
+    }
+    let all = [made("told", told), made("silent", good), made("nothing", nothing), made("unreadable", unreadable), made("odd", odd)];
+    let r = with(&all.iter().collect::<Vec<_>>());
+    let usd = |n: f64| json!({"amount": n, "currency": "USD"});
+    let test = |id: &str| r.call("root", "websearch.test", json!({"id": id})).unwrap();
+    for (id, cost) in [("told", Some(usd(0.0075))), ("silent", None), ("nothing", Some(usd(0.007))), ("odd", None)] {
+        r.order(&[id]);
+        assert_eq!((r.find("tea").unwrap().get("cost"), test(id).get("cost")), (cost.as_ref(), cost.as_ref()), "{id}");
+    }
+    // one that was paid for and was no use says so where it is named, and is not added to the one that answered
+    r.order(&["unreadable", "told"]);
+    let a = r.find("tea").unwrap();
+    assert_eq!((&a["cost"], &a["tried"]), (&usd(0.0075), &json!([{"id": "unreadable", "title": "UNREADABLE", "reason": "bad_answer", "cost": usd(0.006)}])));
+    assert_eq!(test("unreadable"), json!({"ok": false, "count": 0, "reason": "bad_answer", "cost": usd(0.006)}));
+}
+
+#[test]
 fn a_budget_stops_the_paid_ones_only() {
     let (p, r) = purse(Some(false));
     let e = r.find("tea").unwrap_err();
