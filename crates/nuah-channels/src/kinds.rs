@@ -5,6 +5,7 @@
 //! per-person secret and never shown again. Telegram also receives, so it is a crate of its own.
 use crate::{manifest, text};
 use nuah_kernel::*;
+use nuah_spending::{Most, Reserved, Spend, Stopped, Used};
 use serde_json::{json, Map, Value};
 
 pub struct Field {
@@ -209,6 +210,47 @@ fn shown(sp: &Spec) -> Value {
     v
 }
 
+/// The kinds whose service takes money for each message.
+fn paid(ns: &str) -> bool {
+    ["sms", "whatsapp"].contains(&ns)
+}
+
+/// How many text messages this is: the networks cut a long one up, and each part is paid for. Letters outside their own alphabet make all of
+/// it Unicode, which fits fewer.
+fn parts(text: &str) -> usize {
+    const ONE: &str = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+    const TWO: &str = "\u{c}^{}\\[~]|€";
+    let plain: Option<Vec<usize>> = text.chars().map(|c| if ONE.contains(c) { Some(1) } else { TWO.contains(c).then_some(2) }).collect();
+    let (whole, part) = if plain.is_some() { (160, 153) } else { (70, 67) };
+    let sizes = plain.unwrap_or_else(|| text.chars().map(char::len_utf16).collect());
+    if sizes.iter().sum::<usize>() <= whole {
+        return 1;
+    }
+    let (mut parts, mut filled) = (1, 0);
+    for size in sizes {
+        // a sign that takes two places is not cut in half
+        if filled + size > part {
+            (parts, filled) = (parts + 1, 0);
+        }
+        filled += size;
+    }
+    parts
+}
+
+/// Keep the money for one message aside, at the price an administrator gave for one (or for one part of a text message).
+fn keep_aside(cx: &Outbound, sp: &Spec, id: &str, times: u32) -> Result<Reserved> {
+    let price = &cx.settings()["price"];
+    let most = match (price["amount"].as_f64(), price["currency"].as_str()) {
+        (Some(one), Some(currency)) => Most::UpTo { amount: one * f64::from(times), currency },
+        _ => Most::Unknown,
+    };
+    let kind = format!("{}.connection", sp.ns);
+    nuah_spending::reserve(cx, Spend { source: sp.ns, what: "message", times, item: Some((&kind, id)), most }).map_err(|s| match s {
+        Stopped::Refused { reason, why } => Error::reason(Category::Denied, &format!("{}.over_budget", sp.ns), "A spending limit stops this message, so it was not sent").with_params(json!({"reason": reason, "why": why})),
+        Stopped::Unknown => nuah_spending::unknown(sp.ns),
+    })
+}
+
 fn conns(ns: &str) -> String {
     format!("{ns}.connections")
 }
@@ -221,7 +263,7 @@ impl Plugin for Kind {
         let sp = self.0;
         let ns = sp.ns;
         let by_id = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}, "additionalProperties": false});
-        let m = json!({
+        let mut m = json!({
             "id": sp.id, "version": "0.2.0", "name": sp.title, "namespaces": [ns],
             "description": sp.description,
             "requires": {"capabilities": ["net", "secrets"], "extension_points": ["channels.kind@^1"]},
@@ -240,6 +282,16 @@ impl Plugin for Kind {
                     "reasons": {format!("{ns}.send_failed"): "The service did not accept the message"}}
             }
         });
+        if paid(ns) {
+            m["imports"] = nuah_spending::imports();
+            let each = if ns == "sms" { "What one message of 160 letters costs (70 in Arabic and other scripts); a longer one goes as several" } else { "What one message costs" };
+            m["settings_schema"] = json!({"type": "object", "additionalProperties": false, "properties": {"price": {"type": "object", "required": ["amount", "currency"], "additionalProperties": false, "title": "Price of a message",
+                "description": format!("{each}. It is kept aside under the spending limits before a message is sent. Without it, or with zero, nobody knows the cost: a limit that stops then refuses the message, unless the limits have a price for it"),
+                "properties": {"amount": {"type": "number", "minimum": 0}, "currency": {"type": "string", "minLength": 3, "maxLength": 3}}, "x-tier": "owner", "x-apply": "live"}}});
+            let send = &mut m["operations"][format!("{ns}.send")];
+            send["reasons"][format!("{ns}.over_budget")] = json!("A spending limit stops this message; `why` is no_price when nobody gave it a price");
+            send["reasons"][format!("{ns}.budget_unknown")] = json!("The spending limits could not be checked");
+        }
         manifest(m)
     }
     fn bind(&self, b: &mut Bindings) {
@@ -327,8 +379,24 @@ impl Plugin for Kind {
             req.body = Some(built.body);
             req.max_bytes = 1 << 16;
             req.timeout_ms = 15_000;
+            let net = cx.net()?;
+            let mut units = json!({"messages": 1});
+            if sp.ns == "sms" {
+                // as it is sent, so never too few
+                units["parts"] = json!(parts(&msg.plain().chars().take(1500).collect::<String>()));
+            }
+            let kept = if paid(sp.ns) { Some(keep_aside(cx, sp, &id, units["parts"].as_u64().unwrap_or(1) as u32)?) } else { None };
+            let r = net.fetch(&req);
+            if let Some(kept) = kept {
+                match &r {
+                    // only a clear no costs nothing; one that was lost on the way may have been sent
+                    Ok(r) if (400..500).contains(&r.status) && r.status != 408 => kept.nothing_spent(cx),
+                    // whether this can be written down or not, the message has left: that is what the caller hears
+                    _ => drop(kept.spent(cx, Used { units, cost: None, ok: r.as_ref().is_ok_and(|r| (200..300).contains(&r.status)), shared: false })),
+                }
+            }
             // the address of a webhook is a secret: it is never in an error the person or a log can read
-            let r = cx.net()?.fetch(&req).map_err(|_| failed(format!("{} cannot be reached", sp.title)))?;
+            let r = r.map_err(|_| failed(format!("{} cannot be reached", sp.title)))?;
             (sp.accept)(&r).map_err(|e| e.with_reason(&format!("{}.send_failed", sp.ns)))?;
             Ok(json!({"ok": true}))
         });
