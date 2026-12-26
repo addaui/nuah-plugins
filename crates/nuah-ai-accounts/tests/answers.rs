@@ -685,7 +685,7 @@ fn a_cost_the_service_tells_later_corrects_what_was_written_down() {
     s.end();
     let got = s.got.lock().clone();
     assert!(got[5].starts_with("GET /v1/generation?id=gen-1 ") && got[6].starts_with("POST "), "asked again once, and then no more");
-    for (op, i) in [("owed.list", json!({"account": id})), ("owed.keep", json!({"account": id, "entry": "x", "request": "x"})), ("owed.done", json!({"id": "x"}))] {
+    for (op, i) in [("owed.list", json!({"account": id})), ("owed.keep", json!({"account": id, "entry": "x", "request": "x"})), ("owed.done", json!({"id": "x", "charged": 0}))] {
         assert_eq!(w.why("boss", &format!("aiaccounts.{op}"), i), "Denied", "{op}");
     }
 }
@@ -812,4 +812,107 @@ fn the_models_a_service_lists_keep_what_it_did_not_say_open() {
         {"model": "priced", "price": {"input": 2.0, "output": 10.0, "currency": "USD", "cached": 0.2}}]));
     let id = w.account("google", &s.at, json!([]));
     assert_eq!(w.ok("boss", "aiaccounts.models", json!({"id": id}))["models"], json!([{"model": "pro", "name": "Pro", "context": 1000}]));
+}
+
+/// What may have been paid for has a record, and an error names it as an answer does.
+#[test]
+fn an_error_that_may_have_been_paid_for_names_its_record() {
+    let w = World::new();
+    let wordless = || Do::Say(json!({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}));
+    let s = server(vec![wordless(), Do::Break(vec![]), Do::Say(json!({"error": {"message": "no"}}))]);
+    let id = w.account("compatible", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
+    let ask = |model: &str| w.call("ada", "aiaccounts.ask", json!({"model": format!("{id}:{model}"), "messages": [{"role": "user", "content": "Hi"}]})).unwrap_err();
+    for (n, outcome) in [(1, "yes"), (2, "unknown")] {
+        let e = ask("small");
+        assert_eq!((&e.params["outcome"], &e.params["used"], w.used.lock().len()), (&json!(outcome), &json!(format!("u{n}")), n), "{e:?}");
+        assert!(e.params.get("answer").is_none());
+    }
+    // refused before it left: no record, and none is named
+    assert!(ask("other").params.get("used").is_none());
+    assert_eq!(w.used.lock().len(), 2);
+}
+
+/// The service tells later what a stopped answer cost, and whoever asked can hear it.
+#[test]
+fn what_a_question_cost_in_the_end_is_told_to_who_asked_it() {
+    let half = |id: &str| Do::Break(events(&[json!({"id": id, "choices": [{"delta": {"content": "Half"}, "finish_reason": null}]})]));
+    let not_yet = || Do::Say(json!({"error": "not found"}));
+    let told = |n: f64| Do::Say(json!({"data": {"total_cost": n}}));
+    let w = World::new();
+    let s = server(vec![half("gen-1"), not_yet(), not_yet(), not_yet(), not_yet(), told(0.25), told(0.75)]);
+    let id = w.account("router", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
+    let a = w.follow(&id, hi("small")).unwrap();
+    assert_eq!((&a["request"], a.get("cost")), (&json!("gen-1"), None));
+    let cost = |who: &str, request: &str| w.ok(who, "aiaccounts.cost", json!({"account": id, "request": request}));
+    let (unknown, known) = (json!({"known": false}), |n: f64| json!({"known": true, "cost": {"amount": n, "currency": "USD"}}));
+    let asked = || s.got.lock().len();
+    // another member hears the same as of work that never was, and the service is not asked for them
+    let before = asked();
+    assert_eq!((cost("sam", "gen-1"), cost("sam", "gen-9"), cost("ada", "gen-9")), (unknown.clone(), unknown.clone(), unknown.clone()));
+    assert_eq!(asked(), before);
+    assert_eq!(cost("ada", "gen-1"), unknown, "not yet");
+    let records = w.used.lock().len();
+    assert_eq!(cost("ada", "gen-1"), known(0.25));
+    assert_eq!(w.used.lock()[records..], [json!({"correct": {"id": "u1", "cost": {"amount": 0.25, "currency": "USD"}}})]);
+    // it is remembered: neither the service nor the book is bothered again
+    let before = asked();
+    assert_eq!((cost("ada", "gen-1"), cost("sam", "gen-1"), cost("boss", "gen-1")), (known(0.25), unknown.clone(), known(0.25)));
+    assert_eq!((asked(), w.used.lock().len()), (before, records + 1));
+    // who looks after the account may ask of any work on it
+    assert_eq!(cost("boss", "gen-7"), known(0.75));
+    // a name that is no name goes nowhere, and an account that is not there says so
+    assert_eq!(cost("boss", "x&y=/../key"), unknown);
+    assert_eq!(asked(), before + 1);
+    let gone = |who: &str, account: &str| json!(w.call(who, "aiaccounts.cost", json!({"account": account, "request": "gen-1"})).unwrap_err());
+    w.ok("boss", "aiaccounts.enable", json!({"id": id, "on": false}));
+    assert_eq!(gone("ada", &id), gone("ada", "s-nothing"));
+    for op in ["aiaccounts.owed.of", "aiaccounts.owed.done"] {
+        assert_eq!(w.why("boss", op, if op.ends_with("of") { json!({"account": id, "request": "gen-1", "any": true}) } else { json!({"id": "x", "charged": 0}) }), "Denied");
+    }
+    w.nowhere(KEY);
+}
+
+/// The one that asks next puts the cost right; whoever asked first still hears it.
+#[test]
+fn a_cost_learned_on_the_way_is_still_told_to_who_asked() {
+    let half = Do::Break(events(&[delta(json!({"content": "Half"}))]));
+    let not_yet = || Do::Say(json!({"error": "not found"}));
+    let whole = Do::Say(json!({"id": "gen-2", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0.5}}));
+    let w = World::new();
+    let s = server(vec![half, not_yet(), not_yet(), not_yet(), whole, Do::Say(json!({"data": {"total_cost": 0.25}}))]);
+    let id = w.account("router", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
+    w.follow(&id, hi("small")).unwrap();
+    w.ok("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}]}));
+    s.end();
+    assert_eq!(w.ok("ada", "aiaccounts.cost", json!({"account": id, "request": "gen-1"})), json!({"known": true, "cost": {"amount": 0.25, "currency": "USD"}}));
+}
+
+#[test]
+fn several_questions_can_be_one_session_for_the_service() {
+    let ok = || Do::Say(json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}));
+    let w = World::new();
+    let s = server((0..6).map(|_| ok()).collect());
+    let id = w.account("router", &s.at, json!([{"model": "small"}]));
+    let thing = |t: &str, id: &str| json!({"type": t, "id": id});
+    let ask = |item: Option<Value>, session: Option<Value>| {
+        let mut q = json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}]});
+        for (k, v) in [("item", item), ("session", session)] {
+            if let Some(v) = v {
+                q[k] = v;
+            }
+        }
+        w.ok("ada", "aiaccounts.ask", q);
+        let got = s.got.lock().last().unwrap().clone();
+        assert!(!got.contains("secret-talk"), "the service learns nothing of it");
+        got.lines().find_map(|l| l.to_lowercase().strip_prefix("x-session: ").map(String::from))
+    };
+    let chat = || thing("talk.chat", "secret-talk");
+    let one = ask(Some(thing("page.answer", "1")), Some(chat()));
+    assert!(one.as_ref().is_some_and(|o| o.len() == 64));
+    assert_eq!(ask(Some(thing("page.answer", "2")), Some(chat())), one);
+    assert_eq!(ask(None, Some(chat())), one);
+    // as before without it: the item is the session, and with neither there is none
+    assert_eq!(ask(Some(chat()), None), one);
+    assert_ne!(ask(Some(thing("page.answer", "1")), None), one);
+    assert_eq!(ask(None, None), None);
 }

@@ -20,6 +20,7 @@
         "account": {"type": "string", "maxLength": 80, "index": true},
         "entry": {"type": "string", "maxLength": 200, "description": "The entry in Usage"},
         "request": {"type": "string", "maxLength": 200, "description": "The service's name for the work"},
+        "charged": {"type": "number", "description": "What the service said it cost, in dollars. Kept for the rest of the day, for who asked the question"},
         "at": {"type": "integer", "index": true}
       }
     },
