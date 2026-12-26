@@ -612,20 +612,23 @@ fn ended(cx: &Outbound, kept: Reserved, p: &Value, answer: &Result<Value>, tells
 }
 
 /// Ask the service what earlier work of this person on this account cost in the end, and correct what was written down for it.
-/// The one that was written down just now is left for the next time: its service was asked already.
-fn catch_up(cx: &Outbound, p: &Value, now: Option<&str>) {
-    let Ok(owed) = cx.call_as_self("aiaccounts.owed.list", json!({"account": p["id"]})) else { return };
+/// The one that was written down just now is left for the next time: its service was asked already. Says whether anything was corrected.
+fn catch_up(cx: &Outbound, p: &Value, now: Option<&str>) -> bool {
+    let mut corrected = false;
+    let Ok(owed) = cx.call_as_self("aiaccounts.owed.list", json!({"account": p["id"]})) else { return corrected };
     for o in owed["owed"].as_array().into_iter().flatten().filter(|o| o["entry"].as_str() != now) {
-        let Ok(told) = reach(cx, p["shared"] == true, json!({"id": p["id"], "request": o["request"]})) else { return };
+        let Ok(told) = reach(cx, p["shared"] == true, json!({"id": p["id"], "request": o["request"]})) else { return corrected };
         if !told["charged"].is_number() {
             continue;
         }
-        if let Err(e) = cx.call_as_self("usage.correct", json!({"id": o["entry"], "cost": {"amount": told["charged"], "currency": "USD"}})) {
-            cx.log(Level::Warn, "aiaccounts.not_corrected", json!({"reason": e.reason, "category": e.category}));
+        match cx.call_as_self("usage.correct", json!({"id": o["entry"], "cost": {"amount": told["charged"], "currency": "USD"}})) {
+            Ok(_) => corrected = true,
+            Err(e) => cx.log(Level::Warn, "aiaccounts.not_corrected", json!({"reason": e.reason, "category": e.category})),
         }
         // also when it could not be corrected: asking again would change nothing
         let _ = cx.call_as_self("aiaccounts.owed.done", json!({"id": o["id"]}));
     }
+    corrected
 }
 
 /// Remember to ask what this cost, once the service knows. Kept for a day.
@@ -982,7 +985,11 @@ impl Plugin for AiAccounts {
             let t = if shared { cx.call_as_self("aiaccounts.shared.target", aim)? } else { cx.call("aiaccounts.mine.target", aim)? };
             // with a way to ask later what earlier work cost
             let tells = t["ways"]["charge_path"].is_string() && cx.provider("usage").is_some();
-            let kept = keep_aside(cx, &p, &t, &i)?;
+            let kept = match keep_aside(cx, &p, &t, &i) {
+                // an estimate may be what fills the limit, and only asking the service puts it right
+                Err(e) if tells && e.reason.as_deref() == Some("aiaccounts.budget") && catch_up(cx, &p, None) => keep_aside(cx, &p, &t, &i)?,
+                kept => kept?,
+            };
             let mut run = i.clone();
             run["id"] = p["id"].clone();
             run["model"] = p["model"].clone();

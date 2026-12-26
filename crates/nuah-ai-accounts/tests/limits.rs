@@ -173,3 +173,99 @@ fn a_private_account_can_have_a_limit_and_is_told_to_nobody_else() {
     call(&c, "root", "budgets.set", json!({"source": "aiaccounts", "item": {"type": "aiaccounts.account", "id": id}, "period": "month", "amount": 0.01, "currency": "USD", "stop": true})).unwrap();
     over(&(p.spend)(&c).unwrap_err());
 }
+
+/// A service that writes this much and then thinks, until somebody closes the line. It tells afterwards what it took, once it knows.
+#[derive(Clone)]
+struct Thinks {
+    says: &'static str,
+    /// The name of the work, already in the header of the answer.
+    named: bool,
+    knows: Arc<Mutex<Option<f64>>>,
+}
+impl Net for Thinks {
+    fn name(&self) -> &str {
+        "stand-in"
+    }
+    fn fetch(&self, r: &NetRequest) -> Result<NetResponse> {
+        let body = match (r.url.contains("/generation?id=gen-1"), *self.knows.lock().unwrap()) {
+            (true, Some(n)) => json!({"data": {"total_cost": n}}),
+            (true, None) => json!({"error": "not yet"}),
+            _ => json!({"id": "gen-2", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0}}),
+        };
+        Ok(NetResponse { status: 200, url: r.url.clone(), headers: vec![], body: body.to_string().into_bytes(), truncated: false })
+    }
+    fn fetch_stream(&self, r: &NetRequest, on: &mut dyn FnMut(&[u8]) -> bool) -> Result<NetResponse> {
+        let mut go_on = self.says.is_empty() || on(format!("data: {}\n\n", json!({"id": "gen-1", "choices": [{"delta": {"content": self.says}}]})).as_bytes());
+        while go_on {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            go_on = on(b"");
+        }
+        let headers = if self.named { vec![("x-generation-id".into(), "gen-1".into())] } else { vec![] };
+        Ok(NetResponse { status: 200, url: r.url.clone(), headers, body: vec![], truncated: false })
+    }
+}
+impl Plugin for Thinks {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/service", "version": "1", "fills": "net"})).unwrap()
+    }
+    fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
+        Ok(Some(PortImpl::Net(Arc::new(self.clone()))))
+    }
+}
+/// Its reader has had enough the second time it is asked.
+struct Reader(AtomicUsize);
+impl Plugin for Reader {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/reader", "version": "1", "namespaces": ["reader"], "requires": {"extension_points": ["aiaccounts.follower@^1"]},
+            "provides": [{"extension_point": "aiaccounts.follower", "operations": ["reader.hear"], "data": {"types": ["reader.page"], "op": "reader.hear"}}],
+            "permissions": {"reader.hear": {"description": "Tell what is written", "default": ["plugin:@nuah/ai-accounts"]}},
+            "operations": {"reader.hear": {"kind": "command", "permission": "reader.hear", "input": {"type": "object"}, "output": {"type": "object"}}}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        let n = Arc::new(AtomicUsize::new(self.0.load(Ordering::SeqCst)));
+        b.provide("aiaccounts.follower", |_, _| Ok(json!({})));
+        b.op("reader.hear", move |_, _| Ok(json!({"go_on": n.fetch_add(1, Ordering::SeqCst) == 0})));
+    }
+}
+
+/// Stopped while the service thought: nobody knows what that cost, so what was kept aside counts, as an estimate, until the service says.
+#[test]
+fn a_question_stopped_during_silence_counts_what_was_kept_aside_until_the_service_tells() {
+    for (says, named, known_later) in [("", false, false), ("", true, true), ("Half", false, true)] {
+        let knows = Arc::new(Mutex::new(None));
+        let mut p = asks(true, 200, json!({}), json!({}));
+        p.plugins[0] = Arc::new(Thinks { says, named, knows: knows.clone() });
+        p.plugins.push(Arc::new(nuah_ai_accounts::VendorOpenRouter));
+        p.plugins.push(Arc::new(Reader(AtomicUsize::new(0))));
+        p.prepare = Box::new(|_| ());
+        let c = beside_the_limits(&p);
+        let me = Identity::new("@nuah/ai-accounts", "p", &["plugin:@nuah/ai-accounts"]);
+        let models = json!([{"model": "small", "context": 1_000_000, "price": {"input": 0.0, "output": 2.0, "currency": "USD"}}]);
+        c.call_as(&me, "aiaccounts.shared.import", json!({"id": "s-one", "vendor": "openrouter", "key": "made-up-key-0001", "models": models}), None).unwrap();
+        call(&c, "root", "budgets.set", json!({"source": "aiaccounts", "period": "month", "amount": 3, "currency": "USD", "stop": true})).unwrap();
+        let q = |max: u64, item: bool| {
+            let mut q = json!({"model": "s-one:small", "messages": [{"role": "user", "content": "Hi"}], "max": max});
+            if item {
+                q["item"] = json!({"type": "reader.page", "id": "one"});
+            }
+            call(&c, "ada", "aiaccounts.ask", q)
+        };
+        let spent = || {
+            let l = call(&c, "root", "budgets.list", json!({})).unwrap()["budgets"][0].clone();
+            assert_eq!(l["held"], 0.0, "{l}");
+            l["spent"].as_f64().unwrap()
+        };
+        // a million tokens of answer are two dollars
+        let a = q(1_000_000, true).unwrap();
+        assert_eq!((&a["cut_by"], a.get("cost")), (&json!("stop"), None), "{a}");
+        assert!((spent() - 2.0).abs() < 0.01, "{}", spent());
+        let time = json!({"from": 0, "to": 9_000_000_000_000i64});
+        let first = call(&c, "ada", "usage.list", time).unwrap()["records"][0].clone();
+        assert_eq!((&first["estimated"], &first["id"]), (&json!(true), &a["used"]));
+        over(&q(1_000_000, false).unwrap_err());
+        // The next question on the account asks again, also one the estimate alone would stop: otherwise nothing would ever put it right.
+        *knows.lock().unwrap() = Some(0.25);
+        assert_eq!(q(1_000_000, false).is_ok(), known_later);
+        assert!((spent() - if known_later { 0.25 } else { 2.0 }).abs() < 0.01, "{says:?} {named}: {}", spent());
+    }
+}
