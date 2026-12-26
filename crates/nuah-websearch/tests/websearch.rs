@@ -663,7 +663,7 @@ fn what_a_search_cost_is_told_when_the_provider_told_it() {
 fn a_budget_stops_the_paid_ones_only() {
     let (p, r) = purse(Some(false));
     let e = r.find("tea").unwrap_err();
-    assert_eq!(e.params["tried"], json!([{"id": "tavily", "title": "Tavily", "reason": "budget"}, {"id": "exa", "title": "Exa (free server)", "reason": "unreachable"}]));
+    assert_eq!(e.params["tried"], json!([{"id": "tavily", "title": "Tavily", "reason": "budget"}, {"id": "exa", "title": "Exa (free server)", "reason": "unreachable", "used": "1"}]));
     assert!(r.web.sent.lock().unwrap().iter().all(|s| s.url.contains("exa")), "the paid one was sent nothing");
     let noted = p.noted.lock().unwrap();
     assert_eq!((noted.len(), &noted[0]["ok"], &noted[0]["shared"]), (1, &json!(false), &json!(false)));
@@ -683,7 +683,7 @@ fn a_search_stopped_by_unchecked_limits_still_names_who_was_asked() {
     r.order(&["exa", "tavily"]);
     let e = r.find("tea").unwrap_err();
     assert_eq!(e.reason.as_deref(), Some("websearch.budget_unknown"));
-    assert_eq!(e.params["tried"], json!([{"id": "exa", "title": "Exa (free server)", "reason": "unreachable"}]));
+    assert_eq!(e.params["tried"], json!([{"id": "exa", "title": "Exa (free server)", "reason": "unreachable", "used": "1"}]));
 }
 
 #[test]

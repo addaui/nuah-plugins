@@ -73,3 +73,22 @@ fn a_search_nobody_knows_the_end_of_counts_in_full_and_a_refused_one_not_at_all(
     an_unknown_end_counts_in_full("websearch", COST, || answers(504));
     a_clear_refusal_costs_nothing("websearch", COST, || answers(429));
 }
+
+/// Whoever shows the search can point at its record, or correct it when the cost is learned later.
+#[test]
+fn a_search_names_its_record_in_usage() {
+    let records = |c: &Core| call(c, "root", "usage.list", json!({"from": 0, "to": 9_000_000_000_000i64})).unwrap()["records"].clone();
+    let p = product();
+    let c = beside_the_limits(&p);
+    let a = call(&c, "ada", "websearch.find", json!({"q": "tea"})).unwrap();
+    assert!(a["used"].is_string() && a["used"] == records(&c)[0]["id"], "{a}");
+    assert!(call(&c, "root", "websearch.test", json!({"id": "tavily"})).unwrap()["used"].is_string());
+    // one that broke may have been paid for, and has a record; one that clearly refused has none
+    for (status, written) in [(500, true), (429, false)] {
+        let p = answers(status);
+        let c = beside_the_limits(&p);
+        let e = (p.spend)(&c).unwrap_err();
+        assert_eq!(e.params["tried"][0].get("used"), records(&c).get(0).map(|r| &r["id"]), "{status}");
+        assert_eq!(e.params["tried"][0]["used"].is_string(), written, "{status}");
+    }
+}
