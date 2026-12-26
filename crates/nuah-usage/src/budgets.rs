@@ -96,7 +96,7 @@ fn used(tx: &Tx, b: &Value) -> Result<Counted> {
 }
 
 fn lifted(tx: &Tx, b: &Value) -> bool {
-    b["lifted"].as_i64() == Some(day::period(text(b, "period"), day::of(tx.now())).0)
+    b["lifted"].as_i64() == Some(day::period(text(b, "period"), day::of(tx.now())).0) && b["lifted_until"].as_i64().is_none_or(|t| tx.now() < t)
 }
 
 /// What is about to be spent, as far as it is known.
@@ -124,6 +124,8 @@ enum Part<'a> {
     /// Kept aside for exactly this. Only then are amounts weighed against what is left for everybody: without that, asking with one
     /// amount after another would tell a person what the others spent.
     Of { what: &'a str, item: &'a str },
+    /// Only a look: the kind of use is named, and what it will be spent on may not be known yet. No amount is weighed.
+    Named { what: &'a str, item: &'a str },
     /// The one who asks did not say. A limit on a part that is used up may be the one that counts, so it stops.
     Unsaid,
     /// The guard sees an Operation and no part of it: it leaves limits on parts to who reserves.
@@ -145,7 +147,7 @@ fn refused(tx: &Tx, ask: &Ask) -> Result<Option<Value>> {
         let b = &d.body;
         let other_money = |c: Option<&str>| c.is_some_and(|c| b["currency"] != c);
         let on_part = match ask.part {
-            Part::Of { what, item } => about(b, what, item),
+            Part::Of { what, item } | Part::Named { what, item } => about(b, what, item),
             Part::Unsaid => true,
             Part::Unseen => !narrow(b),
         };
@@ -237,6 +239,9 @@ fn view(tx: &Tx, d: &Doc, manages: bool) -> Result<Value> {
     let (from, until) = day::period(text(b, "period"), day::of(tx.now()));
     let mut v = json!({"id": d.id, "person": b["person"], "source": b["source"], "period": b["period"], "amount": money(amount), "currency": b["currency"], "stop": b["stop"], "lifted": off,
         "stopped": b["stop"] == true && !off && spent.saturating_add(held) >= amount, "from": from * DAY, "until": until * DAY});
+    if off {
+        v["lifted_until"] = json!(b["lifted_until"].as_i64().unwrap_or(until * DAY));
+    }
     if manages || b["person"].is_string() {
         v["spent"] = json!(money(spent));
         v["held"] = json!(money(held));
@@ -265,7 +270,7 @@ impl Plugin for Budgets {
         let name = |n: u64| json!({"type": "string", "minLength": 1, "maxLength": n});
         let maybe = json!({"type": ["string", "null"]});
         let cost = |required: Value| json!({"type": "object", "required": required, "additionalProperties": false, "properties": {"amount": {"type": "number", "minimum": 0, "maximum": MOST_MONEY}, "currency": name(12)}});
-        let one = json!({"type": "object", "required": ["id", "person", "source", "period", "amount", "currency", "stop", "stopped", "lifted", "from", "until"], "properties": {"id": {"type": "string"}, "person": maybe, "source": maybe, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "stop": {"type": "boolean"}, "stopped": {"type": "boolean"}, "lifted": {"type": "boolean"}, "from": {"type": "integer"}, "until": {"type": "integer"}, "spent": {"type": "number"}, "held": {"type": "number", "description": "Kept aside and not written down"}, "estimated": {"type": "number", "description": "The part of `held` from work nobody said the end of. It was most likely spent"}, "what": {"type": "string"}, "item": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "id": {"type": "string"}}}, "note": {"type": "string"}}});
+        let one = json!({"type": "object", "required": ["id", "person", "source", "period", "amount", "currency", "stop", "stopped", "lifted", "from", "until"], "properties": {"id": {"type": "string"}, "person": maybe, "source": maybe, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "stop": {"type": "boolean"}, "stopped": {"type": "boolean"}, "lifted": {"type": "boolean"}, "lifted_until": {"type": "integer", "description": "While it is lifted: when it holds again"}, "from": {"type": "integer"}, "until": {"type": "integer"}, "spent": {"type": "number"}, "held": {"type": "number", "description": "Kept aside and not written down"}, "estimated": {"type": "number", "description": "The part of `held` from work nobody said the end of. It was most likely spent"}, "what": {"type": "string"}, "item": {"type": "object", "required": ["type"], "properties": {"type": {"type": "string"}, "id": {"type": "string"}}}, "note": {"type": "string"}}});
         let some = json!({"type": "object", "required": ["budgets"], "properties": {"budgets": {"type": "array", "items": one}}});
         let by_id = json!({"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100)}});
         let period = json!({"type": "string", "enum": ["day", "month"]});
@@ -278,7 +283,7 @@ impl Plugin for Budgets {
             "requires": {"plugins": ["@nuah/usage"], "capabilities": ["emit"]},
             "imports": {"usage": {"plugin": "@nuah/usage", "version": ">=0.1.0, <2.0.0", "operations": ["usage.record"], "optional": true}},
             "provides": [{"extension_point": "triggers.event", "optional": true, "data": {"events": [{"id": "budgets.reached", "kind": "budgets.reached", "title": "A spending limit is nearly or fully used", "icon": "gauge", "to": "to", "fields": [
-                {"name": "percent", "title": "Percent", "path": "percent"}, {"name": "amount", "title": "Limit", "path": "amount"}, {"name": "currency", "title": "Currency", "path": "currency"}, {"name": "period", "title": "Period", "path": "period"}, {"name": "source", "title": "Source", "path": "source"}]}]}}],
+                {"name": "percent", "title": "Percent", "path": "percent"}, {"name": "amount", "title": "Limit", "path": "amount"}, {"name": "currency", "title": "Currency", "path": "currency"}, {"name": "period", "title": "Period", "path": "period"}, {"name": "source", "title": "Source", "path": "source"}, {"name": "what", "title": "Kind of use", "path": "what"}, {"name": "person", "title": "Person", "path": "person"}]}]}}],
             "permissions": {
                 "budgets.manage": {"description": "Set, lift and remove limits, and see what each has used", "default": ["admin"]},
                 "budgets.use": {"description": "Ask whether something may be spent, and see the limits you are under", "default": ["admin", "member"]},
@@ -286,7 +291,7 @@ impl Plugin for Budgets {
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "hold_minutes": {"type": "integer", "minimum": 1, "maximum": 1440, "default": 15, "title": "Minutes work may take. What it kept aside and never settled then counts as spent in its own day and month", "x-tier": "operator", "x-apply": "live"}}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/budgets.json")).expect("the schema file is JSON"), "reads": {"usage.days": ["day", "person", "source", "currency", "cost"], "usage.parts": ["day", "person", "source", "currency", "what", "item", "cost"]}},
-            "events": {"budgets.reached": {"description": "A limit reached 80 or 100 percent, once in a period. `to` is who set it, or the person it is for", "data": {"type": "object", "additionalProperties": false, "required": ["id", "to", "percent", "period", "amount", "currency", "source"], "properties": {"id": {"type": "string"}, "to": {"type": "string"}, "percent": {"type": "integer"}, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "source": maybe}}}},
+            "events": {"budgets.reached": {"description": "A limit reached 80 or 100 percent, once in a period. `to` is who set it, or the person it is for. `person`, `source`, `what` and `item` are what the limit is for; null means all of them", "data": {"type": "object", "additionalProperties": false, "required": ["id", "to", "percent", "period", "amount", "currency", "source", "person", "what", "item"], "properties": {"id": {"type": "string"}, "to": {"type": "string"}, "percent": {"type": "integer"}, "period": {"type": "string"}, "amount": {"type": "number"}, "currency": {"type": "string"}, "source": maybe, "person": maybe, "what": maybe, "item": {"type": ["object", "null"], "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string"}, "id": {"type": "string"}}}}}}},
             "listeners": [{"id": "budgets.watch", "on": ["usage.recorded"], "handler": "budgets.watch"}],
             "hooks": [{"stage": "before", "on": "*", "handler": "budgets.guard", "optional": true, "access": {"veto": true}, "reasons": {"budgets.used_up": "A spending limit is used up"}}],
             "operations": {
@@ -295,9 +300,9 @@ impl Plugin for Budgets {
                 "budgets.set": {"kind": "command", "permission": MANAGE, "description": "Set a limit: for a `person` or everybody, for a `source` or all of them, and in a source for one kind of use (`what`) or one `item`, such as one connection. One on a part counts exactly only what a plugin reserves; a plugin that only asks is stopped as soon as a part of its source is used up, and the guard does not see parts. There is one for each of these, period and currency; setting it again changes it. Without `stop` it only warns. Days and months are those of UTC",
                     "input": {"type": "object", "required": ["period", "amount", "currency"], "additionalProperties": false, "properties": {"person": name(200), "source": name(80), "what": name(120), "item": item, "period": period, "amount": {"type": "number", "minimum": 0.01, "maximum": 1e9}, "currency": name(12), "stop": {"type": "boolean"}, "note": {"type": "string", "maxLength": 200}}}, "output": one},
                 "budgets.remove": {"kind": "command", "permission": MANAGE, "description": "Remove a limit", "input": by_id, "output": {"type": "object", "required": ["removed"], "properties": {"removed": {"type": "boolean"}}}},
-                "budgets.lift": {"kind": "command", "permission": MANAGE, "description": "Let everything through until the period ends", "input": by_id, "output": one},
-                "budgets.check": {"kind": "query", "permission": "budgets.use", "description": "Whether something may be spent now. It keeps nothing aside, so calls that ask at once may all be let through. Without an amount only a limit that is used up says no. An amount is weighed against your own limits; against one for everybody only by budgets.reserve",
-                    "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "cost": cost(json!(["currency"]))}}, "output": answer},
+                "budgets.lift": {"kind": "command", "permission": MANAGE, "description": "Let everything through until the period ends, or until the earlier time `until`, such as the end of today", "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "until": {"type": "integer", "minimum": 0}}}, "output": one},
+                "budgets.check": {"kind": "query", "permission": "budgets.use", "description": "Whether something may be spent now. It keeps nothing aside, so calls that ask at once may all be let through. Without an amount only a limit that is used up says no. An amount is weighed against your own limits; against one for everybody only by budgets.reserve. With `what` or `item` a limit on another kind or item does not say no, and one on an item you did not name is not looked at",
+                    "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "cost": cost(json!(["currency"]))}}, "output": answer},
                 "budgets.reserve": {"kind": "command", "signed_in": true, "description": "Keep the most this can cost aside, or say no. For a plugin that spends, calling as itself. Say the kind of use (`what`) and the `item`, or limits on those cannot count it. Leave `cost` out when it is not known: then the price an administrator gave counts, and without one a limit that stops says no. Never send zero for unknown: zero is free. Then do the work and call budgets.settle. When nobody settles, it counts as spent, in the day and month it was kept aside in",
                     "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "count": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1, "description": "How many of `what`: the price an administrator gave is for one. A `cost` is for all of them"}, "cost": cost(json!(["amount", "currency"]))}}, "output": answer},
                 "budgets.settle": {"kind": "command", "signed_in": true, "description": "End what you kept aside. With `use` the work was done, and it is written down in Usage in the same step: without a `cost` there, what was kept aside counts, as an estimate. Without `use` nothing was spent, or it is written down already. When it cannot be written down, `written` is false, and limits that stop let nothing more through until it is",
@@ -347,7 +352,7 @@ impl Plugin for Budgets {
             }
             let id = key(&of);
             if let Some(old) = tx.get(LIMITS, &id)? {
-                for k in ["lifted", "lifted_by", "told"] {
+                for k in ["lifted", "lifted_until", "lifted_by", "told"] {
                     // another amount has steps of its own to tell of
                     if !old.body[k].is_null() && (k != "told" || old.body["amount"] == amount) {
                         body[k] = old.body[k].clone();
@@ -360,14 +365,26 @@ impl Plugin for Budgets {
         b.op("budgets.remove", |tx, i| Ok(json!({"removed": tx.delete(LIMITS, text(&i, "id"))?})));
         b.op("budgets.lift", |tx, i| {
             let mut d = limit(tx, &i)?;
-            d.body["lifted"] = json!(day::period(text(&d.body, "period"), day::of(tx.now())).0);
+            let (from, end) = day::period(text(&d.body, "period"), day::of(tx.now()));
+            d.body.as_object_mut().expect("a limit is an object").remove("lifted_until");
+            if let Some(t) = i["until"].as_i64() {
+                if t <= tx.now() || t > end * DAY {
+                    return Err(Error::invalid("until", "is a time to come, and not after the end of the period"));
+                }
+                d.body["lifted_until"] = json!(t);
+            }
+            d.body["lifted"] = json!(from);
             d.body["lifted_by"] = json!(tx.who().subject);
             let d = tx.put(LIMITS, &d.id, d.body, Expect::Any)?;
             view(tx, &d, true)
         });
         b.op("budgets.check", |tx, i| {
             let (person, source) = (on_behalf(tx.who()).0, word(&i, "source")?);
-            let ask = Ask { person: &person, source: &[&source], part: Part::Unsaid, cost: cost_of(&i)? };
+            let mut named = json!({});
+            narrowed(&i, &mut named)?;
+            let (what, item) = (text(&named, "what"), part(&named["item"]));
+            let on = if narrow(&named) { Part::Named { what, item: &item } } else { Part::Unsaid };
+            let ask = Ask { person: &person, source: &[&source], part: on, cost: cost_of(&i)? };
             Ok(match refused(tx, &ask)? {
                 Some(no) => json!({"allowed": false, "reason": no["reason"]}),
                 None => json!({"allowed": true}),
@@ -514,7 +531,7 @@ impl Plugin for Budgets {
                 let mut to = vec![text(&b, "by")];
                 to.extend(b["person"].as_str().filter(|p| *p != text(&b, "by")));
                 for p in to {
-                    tx.emit("budgets.reached", Audience::subject(p), json!({"id": d.id, "to": p, "percent": step, "period": b["period"], "amount": money(amount as i64), "currency": b["currency"], "source": b["source"]}))?;
+                    tx.emit("budgets.reached", Audience::subject(p), json!({"id": d.id, "to": p, "percent": step, "period": b["period"], "amount": money(amount as i64), "currency": b["currency"], "source": b["source"], "person": b["person"], "what": b["what"], "item": b["item"]}))?;
                 }
             }
             Ok(())

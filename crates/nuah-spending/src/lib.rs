@@ -35,6 +35,20 @@ pub enum Limits {
 
 /// Ask before anything is sent. `source` is the namespace that spends; `cost` is what it will cost, where that is known.
 pub fn ask(cx: &Outbound, source: &str, cost: Option<&Value>) -> Limits {
+    let mut question = json!({"source": source});
+    if let Some(cost) = cost {
+        question["cost"] = cost.clone();
+    }
+    check(cx, source, question)
+}
+
+/// A first look, for work that has to go out and ask something before it knows what it will be spent on. It stops what is used up already for
+/// this kind of use; a limit on one item is only counted by [`reserve`], which comes after it, before anything is paid.
+pub fn look(cx: &Outbound, source: &str, what: &str) -> Limits {
+    check(cx, source, json!({"source": source, "what": what}))
+}
+
+fn check(cx: &Outbound, source: &str, question: Value) -> Limits {
     let unsure = |why: Value| {
         cx.log(Level::Error, &format!("{source}.budget_unknown"), why);
         Limits::Unknown
@@ -43,10 +57,6 @@ pub fn ask(cx: &Outbound, source: &str, cost: Option<&Value>) -> Limits {
         Partner::Absent => return Limits::Allow,
         Partner::Unfit(u) => return unsure(json!({"why": u.why, "message": u.message})),
         Partner::Ready(_) => {}
-    }
-    let mut question = json!({"source": source});
-    if let Some(cost) = cost {
-        question["cost"] = cost.clone();
     }
     match cx.import(ALIAS, "budgets.check", question) {
         Ok(a) if a["allowed"] == true => Limits::Allow,

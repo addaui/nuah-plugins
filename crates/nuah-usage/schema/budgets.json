@@ -18,6 +18,7 @@
         "note": {"type": "string", "maxLength": 200},
         "by": {"type": "string"},
         "lifted": {"type": "integer", "description": "The first day of the period it is lifted for"},
+        "lifted_until": {"type": "integer", "description": "When it holds again, if that is before the period ends"},
         "lifted_by": {"type": "string"},
         "told": {"type": "object", "description": "The highest step told of, and the first day of the period it was in", "properties": {"from": {"type": "integer"}, "percent": {"type": "integer"}}}
       }

@@ -385,6 +385,69 @@ fn a_limit_stops_whom_it_covers_until_it_is_lifted_or_the_month_ends() {
     assert!(w.allowed("ada", ask(9.0)));
 }
 
+/// Let through until this evening, and tomorrow the limit of the month stops again.
+#[test]
+fn a_limit_can_be_let_through_for_less_than_its_period() {
+    let w = whole();
+    let ask = || json!({"source": "printer", "cost": usd(1.0)});
+    let id = w.limit(json!({"amount": 5}))["id"].clone();
+    w.used("ada", pages(1, 5.0));
+    let (today, month) = (NOW + DAY / 2, NOW + DAY / 2 + DAY);
+    for until in [0, NOW, month + 1] {
+        assert_eq!(w.call("root", "budgets.lift", json!({"id": id, "until": until})).unwrap_err().category, Category::Invalid, "{until}");
+    }
+    assert!(!w.allowed("ada", ask()), "a time that was refused lets nothing through");
+    let b = w.ok("root", "budgets.lift", json!({"id": id, "until": today}));
+    assert_eq!((&b["lifted"], &b["lifted_until"], &b["stopped"]), (&json!(true), &json!(today), &json!(false)));
+    assert!(w.allowed("ada", ask()));
+    // setting it again does not make it longer
+    assert_eq!(w.limit(json!({"amount": 5}))["lifted_until"], today);
+    w.clock.advance(DAY / 2 - 1);
+    assert!(w.allowed("ada", ask()));
+    w.clock.advance(1);
+    assert!(!w.allowed("ada", ask()), "the day is over");
+    let b = w.ok("root", "budgets.list", json!({}))["budgets"][0].clone();
+    assert_eq!((&b["lifted"], &b["lifted_until"], &b["stopped"]), (&json!(false), &Value::Null, &json!(true)));
+    // without an end it is for the whole period, as ever, also after one that had an end
+    let b = w.ok("root", "budgets.lift", json!({"id": id}));
+    assert_eq!((&b["lifted"], &b["lifted_until"]), (&json!(true), &json!(month)));
+    w.clock.advance(DAY - 1);
+    assert!(w.allowed("ada", ask()));
+}
+
+/// Who hears of it has no roles and can ask nothing, so the event says all of it.
+#[test]
+fn a_limit_that_is_reached_says_whose_it_is_and_what_for() {
+    let w = whole();
+    let item = json!({"type": "printers.printer", "id": "p-1"});
+    w.limit(json!({"amount": 10}));
+    w.limit(json!({"person": "ada", "source": "printer", "what": "A4", "item": item, "amount": 10}));
+    let mut page = pages(1, 9.0);
+    page["item"] = item.clone();
+    w.used("ada", page);
+    let told: Vec<(String, Value)> = w.told("budgets.reached").iter().map(|(n, d)| (n.clone(), json!([d["person"], d["source"], d["what"], d["item"]]))).collect();
+    let (own, all) = (json!(["ada", "printer", "A4", item]), json!([null, null, null, null]));
+    assert_eq!((told.len(), told.iter().filter(|t| t.1 == own).count(), told.iter().filter(|t| t.1 == all).count()), (3, 2, 1), "{told:?}");
+    assert!(told.iter().any(|t| t.0 == "ada" && t.1 == own));
+}
+
+/// Looking with the kind of use named, before it is known what it will be spent on.
+#[test]
+fn a_look_that_names_its_kind_is_not_stopped_by_a_limit_on_another_thing() {
+    let w = whole();
+    let item = json!({"type": "printers.printer", "id": "p-1"});
+    w.limit(json!({"source": "printer", "item": item, "amount": 5}));
+    let mut page = pages(1, 5.0);
+    page["item"] = item.clone();
+    w.used("ada", page);
+    assert!(!w.allowed("ada", json!({"source": "printer"})), "it might be that one");
+    assert!(w.allowed("ada", json!({"source": "printer", "what": "A4"})));
+    assert!(!w.allowed("ada", json!({"source": "printer", "what": "A4", "item": item})));
+    w.limit(json!({"source": "printer", "what": "A4", "amount": 5}));
+    assert!(!w.allowed("ada", json!({"source": "printer", "what": "A4"})));
+    assert!(w.allowed("ada", json!({"source": "printer", "what": "A3"})));
+}
+
 #[test]
 fn a_limit_warns_at_80_and_at_100_once_in_a_period() {
     let w = whole();
@@ -502,17 +565,17 @@ fn a_rule_can_be_made_for_a_limit_that_is_reached() {
     let w = plain(vec![Arc::new(Usage), Arc::new(Budgets), Arc::new(Actions), Arc::new(Triggers), Arc::new(bell.clone())]);
     let _on = w.core.start_services().unwrap();
     for n in ["root", "ada"] {
-        w.ok(n, "triggers.save", json!({"name": "Money", "event": "budgets.reached", "action": "bell.ring", "input": {"text": "{percent}% of {amount} {currency}"}}));
+        w.ok(n, "triggers.save", json!({"name": "Money", "event": "budgets.reached", "action": "bell.ring", "input": {"text": "{percent}% of {amount} {currency} for {what} of {person}"}}));
     }
-    w.limit(json!({"amount": 10}));
-    w.used("ada", pages(1, 9.0));
+    w.limit(json!({"person": "root", "source": "printer", "what": "A4", "amount": 10}));
+    w.used("root", pages(1, 9.0));
     let from = std::time::Instant::now();
     while bell.0.lock().unwrap().is_empty() {
         assert!(from.elapsed().as_secs() < 20, "the rule did not run");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     std::thread::sleep(std::time::Duration::from_millis(500));
-    assert_eq!(*bell.0.lock().unwrap(), ["root: 80% of 10.0 USD"], "and only the rule of who set it");
+    assert_eq!(*bell.0.lock().unwrap(), ["root: 80% of 10.0 USD for A4 of root"], "and only the rule of who set it");
 }
 
 #[test]
