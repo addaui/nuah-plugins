@@ -133,6 +133,9 @@ fn begin(tx: &mut Tx, i: &Value) -> Result<Value> {
     let (key, now) = (text(i, "key"), tx.now());
     let before = i["again"].as_str().map(|r| find(tx, RUNS, r, "run")).transpose()?;
     if let Some(d) = &before {
+        if d.body["away"] == true {
+            return Err(Error::not_found("run"));
+        }
         let was = became(tx, d.clone())?;
         if was["run"] != d.id.as_str() || !["lost", "maybe_paid", "not_kept"].contains(&text(&was, "state")) {
             return Ok(was);
@@ -182,6 +185,24 @@ fn begin(tx: &mut Tx, i: &Value) -> Result<Value> {
         tx.put(RUNS, &d.id, d.body, Expect::Rev(d.rev))?;
     }
     Ok(json!({"run": run.id, "state": "new", "order": order}))
+}
+
+/// Take a run that ended badly out of the person's sight for good, with those it stood in for. It stays written down until its time is over,
+/// so its key still says that it may have been paid.
+fn dismiss(tx: &mut Tx, id: &str) -> Result<Value> {
+    let d = find(tx, RUNS, id, "run")?;
+    match state(&d, tx.now()) {
+        "running" | "answered" => return Err(refuse(Category::Conflict, "running", "this picture is still being made")),
+        "done" => return Err(refuse(Category::Conflict, "already_kept", "this one is already kept")),
+        _ => {}
+    }
+    let mut at = Some(d);
+    while let Some(mut d) = at.filter(|d| d.body["away"] != true) {
+        d.body["away"] = json!(true);
+        at = d.body["before"].as_str().map(|b| tx.get(RUNS, b)).transpose()?.flatten();
+        tx.put(RUNS, &d.id, d.body, Expect::Rev(d.rev))?;
+    }
+    Ok(json!({}))
 }
 
 /// Files become a revision: an upload, or what a run made. A project that is gone by then is started anew, so nothing paid for is lost.
@@ -558,7 +579,7 @@ impl Plugin for PictureStudio {
                     "output": {"type": "object", "required": ["projects", "next"], "properties": {"projects": {"type": "array", "items": project}, "next": {"type": ["integer", "null"]}}}},
                 "studio.get": {"kind": "query", "permission": "studio.use", "description": "One project with every version, the oldest first", "input": one, "output": whole},
                 "studio.revision": {"kind": "query", "permission": "studio.use", "description": "One version", "input": one, "output": rev},
-                "studio.runs": {"kind": "query", "permission": "studio.use", "description": "What you asked for that did not end as a version: still being made, lost on the way, perhaps paid for, or not kept",
+                "studio.runs": {"kind": "query", "permission": "studio.use", "description": "What you asked for that did not end as a version: still being made, lost on the way, perhaps paid for, or not kept. Those you put away are left out",
                     "output": {"type": "object", "required": ["runs"], "properties": {"runs": {"type": "array", "items": {"type": "object", "required": ["id", "state", "asked", "created"], "properties": {"state": {"type": "string", "enum": ["running", "answered", "lost", "maybe_paid", "not_kept"]}}}}}}},
                 "studio.create": {"kind": "command", "permission": "studio.use", "description": "Start a project", "input": {"type": "object", "additionalProperties": false, "properties": {"title": title}}, "output": project},
                 "studio.rename": {"kind": "command", "permission": "studio.use", "description": "Rename a project", "input": {"type": "object", "required": ["id", "title"], "additionalProperties": false, "properties": {"id": id, "title": {"type": "string", "minLength": 1, "maxLength": 120}}}, "output": project},
@@ -574,6 +595,9 @@ impl Plugin for PictureStudio {
                     "input": {"type": "object", "required": ["prompt"], "additionalProperties": false, "properties": ask}, "output": made, "effects": effects, "reasons": why},
                 "studio.again": {"kind": "outbound", "permission": "studio.use", "description": "Make once more what a run of studio.runs asked for, when it was lost, perhaps paid for, or not kept. It may cost again. Asked twice at once, it is made once",
                     "input": {"type": "object", "required": ["run"], "additionalProperties": false, "properties": {"run": id, "confirm": confirm}}, "output": made, "effects": effects, "reasons": why},
+                "studio.dismiss": {"kind": "command", "permission": "studio.use", "description": "Put a run of studio.runs away for good, when it was lost, perhaps paid for, or not kept. It changes nothing about the money: what may have been paid stays counted, and asking under the same key still pays nothing twice",
+                    "input": {"type": "object", "required": ["run"], "additionalProperties": false, "properties": {"run": id}}, "output": {"type": "object"},
+                    "reasons": {"studio.running": "This picture is still being made", "studio.already_kept": "This one is already kept"}},
                 "studio.begin": {"kind": "command", "permission": "studio.use", "description": "Write down that a picture is asked for, or say what became of it (a step of studio.make). With `again` it takes the place of that run",
                     "input": {"type": "object", "additionalProperties": false, "properties": {"key": key, "again": id, "asked": {"type": "object", "required": ["prompt"], "additionalProperties": false, "properties": asked}}},
                     "output": {"type": "object", "required": ["run", "state"], "properties": {"run": id, "state": {"type": "string"}, "order": {"type": "object"}}}},
@@ -627,8 +651,8 @@ impl Plugin for PictureStudio {
         });
         b.op("studio.runs", |tx, _| {
             let now = tx.now();
-            let open = tx.query(RUNS, &Query::new().is_in("state", ["running", "answered", "not_kept", "maybe_paid"].map(|s| json!(s)).to_vec()).desc("created").limit(200))?;
-            Ok(json!({"runs": open.items.iter().filter(|d| d.body["next"].is_null()).map(|d| {
+            let open = all(tx, RUNS, Query::new().is_in("state", ["running", "answered", "not_kept", "maybe_paid"].map(|s| json!(s)).to_vec()).desc("created"))?;
+            Ok(json!({"runs": open.iter().filter(|d| d.body["next"].is_null() && d.body["away"] != true).take(200).map(|d| {
                 let mut v = some(d, &["key", "asked", "why", "model", "cost", "created"]);
                 v["state"] = json!(state(d, now));
                 v
@@ -654,6 +678,7 @@ impl Plugin for PictureStudio {
             Ok(json!({}))
         });
         b.op("studio.add", |tx, i| add(tx, &i));
+        b.op("studio.dismiss", |tx, i| dismiss(tx, text(&i, "run")));
         b.op("studio.begin", |tx, i| begin(tx, &i));
         b.op("studio.note", |tx, i| {
             let mut d = find(tx, RUNS, text(&i, "run"), "run")?;

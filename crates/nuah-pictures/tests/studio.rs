@@ -352,3 +352,57 @@ fn projects_are_found_by_the_model_that_made_them() {
     assert_eq!((ids(json!({"model": "fake/a"})), ids(json!({"model": "fake/b", "q": "fox"}))), (vec![a], vec![b]));
     assert!(ids(json!({"model": "fake/c"})).is_empty());
 }
+
+/// Put away is out of sight for good, and changes nothing about the money: the key still leads to what may have been paid.
+#[test]
+fn an_unfinished_run_is_put_away_for_good_and_never_paid_again_for_that() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    m.next(Err(Error::internal("the line went dead")));
+    let ask = json!({"key": "k", "prompt": "x"});
+    w.call("ada", "studio.make", ask.clone()).unwrap_err();
+    let runs = |who: &str| w.ok(who, "studio.runs", json!({}))["runs"].as_array().unwrap().clone();
+    let run = runs("ada")[0]["id"].clone();
+    assert_eq!(w.call("sam", "studio.dismiss", json!({"run": run})).unwrap_err().category, Category::NotFound);
+    assert_eq!(runs("ada").len(), 1);
+    for _ in 0..2 {
+        assert_eq!(w.ok("ada", "studio.dismiss", json!({"run": run})), json!({}), "twice is once");
+    }
+    assert!(runs("ada").is_empty());
+    let e = w.call("ada", "studio.make", ask).unwrap_err();
+    assert_eq!((e.reason.as_deref(), &e.params["run"], m.calls()), (Some("studio.maybe_paid"), &run, 1));
+    // an old screen that still shows it starts nothing
+    assert_eq!(w.call("ada", "studio.again", json!({"run": run})).unwrap_err().category, Category::NotFound);
+    assert_eq!(m.calls(), 1);
+}
+
+#[test]
+fn only_what_has_ended_badly_is_put_away() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    let done = w.ok("ada", "studio.make", json!({"prompt": "x"}));
+    assert_eq!(why(w.call("ada", "studio.dismiss", json!({"run": done["run"]}))), "studio.already_kept");
+    let run = w.ok("ada", "studio.begin", json!({"asked": {"prompt": "slow"}}))["run"].clone();
+    assert_eq!(why(w.call("ada", "studio.dismiss", json!({"run": run}))), "studio.running");
+    w.clock.advance(16 * MINUTE);
+    w.ok("ada", "studio.dismiss", json!({"run": run}));
+    assert_eq!(w.ok("ada", "studio.runs", json!({}))["runs"], json!([]));
+    // its pictures came after all: they are kept as ever
+    let f = w.upload("ada", &png(1));
+    assert_eq!(w.ok("ada", "studio.add", json!({"run": run, "files": [f]}))["revision"]["prompt"], "slow");
+}
+
+/// A second try took the place of the first. Put away, neither comes back, also when the second turns out to have cost nothing.
+#[test]
+fn what_a_run_stood_in_for_goes_away_with_it() {
+    let m = Maker::default();
+    let w = World::studio(&m, vec![]);
+    m.next(Err(Error::internal("the line went dead")));
+    w.call("ada", "studio.make", json!({"prompt": "x"})).unwrap_err();
+    let first = w.ok("ada", "studio.runs", json!({}))["runs"][0]["id"].clone();
+    let second = w.ok("ada", "studio.begin", json!({"again": first}))["run"].clone();
+    w.clock.advance(16 * MINUTE);
+    w.ok("ada", "studio.dismiss", json!({"run": second}));
+    w.ok("ada", "studio.note", json!({"run": second, "state": "free"}));
+    assert_eq!(w.ok("ada", "studio.runs", json!({}))["runs"], json!([]));
+}

@@ -75,6 +75,7 @@
         "next": {"type": "string", "x-ref": {"to": "studio.runs", "as": "link"}, "description": "The run that was made in its place"},
         "before": {"type": "string", "x-ref": {"to": "studio.runs", "as": "link"}},
         "state": {"type": "string", "index": true, "enum": ["running", "answered", "not_kept", "maybe_paid", "done"]},
+        "away": {"type": "boolean", "description": "The person put it away: it is not shown any more, and its key still leads here"},
         "why": {"type": "string"},
         "model": {"type": "string"},
         "cost": {"type": "object", "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}},
