@@ -102,6 +102,8 @@
       "name": "AI accounts",
       "operations": [
         "aiaccounts.ask",
+        "aiaccounts.call",
+        "aiaccounts.call.may",
         "aiaccounts.check",
         "aiaccounts.choose",
         "aiaccounts.connect",
@@ -330,6 +332,14 @@
               "https://opencode.ai/inference/go",
               "https://opencode.ai/zen/go"
             ],
+            "calls": [
+              {
+                "method": "GET",
+                "name": "usage",
+                "paid": false,
+                "path": "/usage"
+              }
+            ],
             "fields": [
               {
                 "hint": "Kept sealed and never shown again",
@@ -359,7 +369,7 @@
       "requires": {
         "capabilities": [],
         "extension_points": [
-          "aiaccounts.vendor@^1"
+          "aiaccounts.vendor@^1.2"
         ],
         "plugins": [],
         "ports": []
@@ -384,6 +394,32 @@
               "anthropic/",
               "~anthropic/"
             ],
+            "calls": [
+              {
+                "method": "POST",
+                "name": "images",
+                "paid": true,
+                "path": "/images"
+              },
+              {
+                "method": "GET",
+                "name": "image_models",
+                "paid": false,
+                "path": "/images/models"
+              },
+              {
+                "method": "GET",
+                "name": "key",
+                "paid": false,
+                "path": "/key"
+              },
+              {
+                "method": "POST",
+                "name": "search",
+                "paid": true,
+                "path": "/chat/completions"
+              }
+            ],
             "charge_path": "generation?id=",
             "charges": true,
             "fields": [
@@ -407,7 +443,7 @@
       "requires": {
         "capabilities": [],
         "extension_points": [
-          "aiaccounts.vendor@^1"
+          "aiaccounts.vendor@^1.2"
         ],
         "plugins": [],
         "ports": []
@@ -732,6 +768,7 @@
       "name": "Budgets",
       "operations": [
         "budgets.check",
+        "budgets.claim",
         "budgets.lift",
         "budgets.list",
         "budgets.price.list",
@@ -775,6 +812,16 @@
                     "name": "source",
                     "path": "source",
                     "title": "Source"
+                  },
+                  {
+                    "name": "what",
+                    "path": "what",
+                    "title": "Kind of use"
+                  },
+                  {
+                    "name": "person",
+                    "path": "person",
+                    "title": "Person"
                   }
                 ],
                 "icon": "gauge",
