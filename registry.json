@@ -995,6 +995,7 @@
         "telegram.remove",
         "telegram.send",
         "telegram.settle",
+        "telegram.state",
         "telegram.take",
         "telegram.target",
         "telegram.trouble",
@@ -1099,6 +1100,7 @@
             "icon": "telegram",
             "id": "telegram",
             "order": 20,
+            "state_op": "telegram.state",
             "title": {
               "ar": "تلغرام",
               "en": "Telegram"
@@ -1108,7 +1110,8 @@
           "operations": [
             "telegram.connect",
             "telegram.check",
-            "telegram.remove"
+            "telegram.remove",
+            "telegram.state"
           ],
           "optional": true,
           "priority": 0
@@ -3383,6 +3386,7 @@
         "studio.begin",
         "studio.create",
         "studio.delete",
+        "studio.dismiss",
         "studio.favourite",
         "studio.get",
         "studio.import",
