@@ -489,12 +489,6 @@ fn clear(core: &Core) {
     }
 }
 
-/// Whether the Core has begun to stop. It waits for calls at work before it tells the services, and refuses calls from outside in that time;
-/// that refusal comes first, before anything about the call is looked at, so an empty one asks without doing anything.
-fn draining(core: &Core) -> bool {
-    core.call(CallRequest { credential: None, op: "runs.status".into(), input: Value::Null, key: None, contract: Some(String::new()) }).is_err_and(|e| e.key == "kernel.draining")
-}
-
 struct RunsService {
     launcher: Arc<Launcher>,
     over: Arc<AtomicBool>,
@@ -901,7 +895,7 @@ impl Plugin for Runs {
             .spawn(move || {
                 let mut looked: Option<Instant> = None;
                 while !flag.load(Ordering::SeqCst) {
-                    if draining(&core) {
+                    if core.is_stopping() {
                         launcher.stopping.store(true, Ordering::SeqCst);
                     } else if looked.is_none_or(|t| t.elapsed() >= LOOK) {
                         clear(&core);
