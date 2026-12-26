@@ -279,6 +279,8 @@ enum Do {
     Write(Vec<String>),
     /// Write these pieces, then break off before the length that was promised.
     Break(Vec<String>),
+    /// Write these pieces, or not even that it answers, then say nothing until the line is closed.
+    Hush(Option<Vec<String>>),
 }
 struct Server {
     at: String,
@@ -317,6 +319,7 @@ fn server(does: Vec<Do>) -> Server {
                 }
             }
             g.lock().push(String::from_utf8_lossy(&all).to_string());
+            let mut hushed = false;
             let (pieces, breaks) = match what {
                 Do::Say(v) => {
                     let b = v.to_string();
@@ -325,6 +328,14 @@ fn server(does: Vec<Do>) -> Server {
                 }
                 Do::Write(p) => (p, false),
                 Do::Break(p) => (p, true),
+                Do::Hush(None) => {
+                    assert_eq!(s.read(&mut buf).expect("the line is closed"), 0);
+                    continue;
+                }
+                Do::Hush(Some(p)) => {
+                    hushed = true;
+                    (p, true)
+                }
             };
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n");
             for p in pieces {
@@ -333,6 +344,9 @@ fn server(does: Vec<Do>) -> Server {
                 }
                 n.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(15));
+            }
+            if hushed {
+                assert!(s.read(&mut buf).map_or_else(|e| e.kind() == std::io::ErrorKind::ConnectionReset, |n| n == 0), "the line is closed");
             }
             if !breaks {
                 let _ = s.write_all(b"0\r\n\r\n");
@@ -423,6 +437,43 @@ fn an_answer_stopped_half_way_closes_the_line_and_keeps_what_came() {
         assert!(s.wrote.load(Ordering::SeqCst) < 300, "{vendor}: the service noticed");
         assert_eq!(s.got.lock().len(), 1);
     }
+}
+
+/// The service thinks and says nothing. Whoever follows is asked about once a second all the same.
+#[test]
+fn a_silent_service_can_be_stopped_and_what_it_cost_is_not_known() {
+    for (before, said) in [(None, ""), (Some(vec![]), ""), (Some(events(&[delta(json!({"content": "Half"}))])), "Half")] {
+        let w = World::new();
+        let s = server(vec![Do::Hush(before)]);
+        let id = w.account("compatible", &s.at, small(json!({"input": 2.0, "output": 10.0, "currency": "USD"})));
+        *w.sheets.enough.lock() = Some(said.into());
+        let started = Instant::now();
+        let a = w.follow(&id, hi("small")).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(4), "it did not wait for the service");
+        assert_eq!((&a["text"], &a["cut"], &a["cut_by"]), (&json!(said), &json!(true), &json!("stop")));
+        assert!(a.get("cost").is_none() && a["usage"].get("output").is_none() && a["guess"].is_object(), "{a}");
+        let used = w.used.lock()[0].clone();
+        assert!(used["units"] == json!({"calls": 1, "partial": 1}) && used.get("cost").is_none(), "{used}");
+        s.end();
+    }
+}
+
+#[test]
+fn a_service_that_thinks_long_is_waited_for_while_somebody_wants_it() {
+    let w = World::new();
+    let s = server(vec![Do::Hush(None)]);
+    let id = w.account("compatible", &s.at, json!([{"model": "small"}]));
+    *w.sheets.enough.lock() = Some("never".into());
+    let sheets = w.sheets.clone();
+    std::thread::scope(|t| {
+        t.spawn(|| {
+            std::thread::sleep(Duration::from_millis(2600));
+            assert!(sheets.heard.lock().len() >= 2, "asked while nothing came");
+            *sheets.enough.lock() = Some("".into());
+        });
+        assert_eq!(w.follow(&id, hi("small")).unwrap()["cut_by"], "stop");
+    });
+    s.end();
 }
 
 #[test]

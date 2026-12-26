@@ -620,6 +620,8 @@ impl Line<'_> {
     fn stream(&self, mut req: NetRequest, a: &mut Answer, follower: Follower) -> Result<(Option<Value>, Option<&'static str>, Option<String>)> {
         req.timeout_ms = PATIENCE_STREAMED;
         req.max_bytes = MOST_STREAMED;
+        // a service that thinks says nothing for minutes, and who follows may have stopped long ago
+        req.ticks = true;
         let (mut lines, mut raw, mut events) = (Lines::default(), vec![], false);
         let (mut hush, mut written, mut last, mut stopped) = (Hush::new(self.key), Written::default(), None::<Instant>, false);
         let mut waiting = String::new();
@@ -660,6 +662,8 @@ impl Line<'_> {
                 self.accept(&req, r)?;
                 (if r.truncated { Some("size") } else { None }, r.header("x-generation-id").map(String::from))
             }
+            // closed before it began to answer
+            Err(_) if stopped => (None, None),
             Err(_) if !events && raw.is_empty() => return Err(no_answer(true)),
             Err(_) => (a.end.is_none().then_some("lost"), None),
         };
