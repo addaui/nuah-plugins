@@ -9,7 +9,7 @@
 //! the same moment.
 
 mod reserve;
-pub use reserve::{imports, reserve, Most, Reserved, Spend, Stopped, Used};
+pub use reserve::{imports, reserve, reserve_for, Most, Reserved, Spend, Stopped, Used};
 
 use nuah_kernel::telemetry::Level;
 use nuah_kernel::*;

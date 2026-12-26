@@ -180,8 +180,9 @@ fn refused(tx: &Tx, ask: &Ask) -> Result<Option<Value>> {
 }
 
 /// The price an administrator gave, the closest one first.
-fn price(tx: &Tx, source: &str, what: &str, item: &str) -> Result<Cost> {
-    for (w, i) in [(what, item), ("", item), (what, ""), ("", "")] {
+fn price(tx: &Tx, source: &str, detail: &str, what: &str, item: &str) -> Result<Cost> {
+    let close = [(detail, item), (detail, "")].into_iter().filter(|_| !detail.is_empty());
+    for (w, i) in close.chain([(what, item), ("", item), (what, ""), ("", "")]) {
         if let Some(d) = tx.get(PRICES, &key(&[source, w, i]))? {
             return Ok(Cost { amount: d.body["amount"].as_i64(), currency: d.body["currency"].as_str().map(String::from) });
         }
@@ -194,8 +195,10 @@ fn price(tx: &Tx, source: &str, what: &str, item: &str) -> Result<Cost> {
 fn write_down(tx: &mut Tx, h: &Value, u: &Value) -> Result<Value> {
     let mut r = u.clone();
     (r["source"], r["what"]) = (h["source"].clone(), h["what"].clone());
-    if h["item"].is_object() {
-        r["item"] = h["item"].clone();
+    for k in ["item", "detail"] {
+        if !h[k].is_null() {
+            r[k] = h[k].clone();
+        }
     }
     if !r["cost"].is_object() && h["cost"].is_i64() {
         r["cost"] = json!({"amount": money(h["cost"].as_i64().unwrap_or(0)), "currency": h["currency"]});
@@ -297,14 +300,14 @@ impl Plugin for Budgets {
             "operations": {
                 "budgets.list": {"kind": "query", "permission": MANAGE, "description": "Every limit, with what it has used", "output": some},
                 "budgets.status": {"kind": "query", "permission": "budgets.use", "description": "The limits you are under. Of one for everybody you see whether it stops you, not what it has used", "output": some},
-                "budgets.set": {"kind": "command", "permission": MANAGE, "description": "Set a limit: for a `person` or everybody, for a `source` or all of them, and in a source for one kind of use (`what`) or one `item`, such as one connection. One on a part counts exactly only what a plugin reserves; a plugin that only asks is stopped as soon as a part of its source is used up, and the guard does not see parts. There is one for each of these, period and currency; setting it again changes it. Without `stop` it only warns. Days and months are those of UTC",
+                "budgets.set": {"kind": "command", "permission": MANAGE, "description": "Set a limit: for a `person` or everybody, for a `source` or all of them, and in a source for one kind of use (`what`) or one `item`, such as one connection. An item without a source counts whatever is spent on it. One on a part counts exactly only what a plugin reserves; a plugin that only asks is stopped as soon as a part of its source is used up, and the guard does not see parts. There is one for each of these, period and currency; setting it again changes it. Without `stop` it only warns. Days and months are those of UTC",
                     "input": {"type": "object", "required": ["period", "amount", "currency"], "additionalProperties": false, "properties": {"person": name(200), "source": name(80), "what": name(120), "item": item, "period": period, "amount": {"type": "number", "minimum": 0.01, "maximum": 1e9}, "currency": name(12), "stop": {"type": "boolean"}, "note": {"type": "string", "maxLength": 200}}}, "output": one},
                 "budgets.remove": {"kind": "command", "permission": MANAGE, "description": "Remove a limit", "input": by_id, "output": {"type": "object", "required": ["removed"], "properties": {"removed": {"type": "boolean"}}}},
                 "budgets.lift": {"kind": "command", "permission": MANAGE, "description": "Let everything through until the period ends, or until the earlier time `until`, such as the end of today", "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "until": {"type": "integer", "minimum": 0}}}, "output": one},
                 "budgets.check": {"kind": "query", "permission": "budgets.use", "description": "Whether something may be spent now. It keeps nothing aside, so calls that ask at once may all be let through. Without an amount only a limit that is used up says no. An amount is weighed against your own limits; against one for everybody only by budgets.reserve. With `what` or `item` a limit on another kind or item does not say no, and one on an item you did not name is not looked at",
                     "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "cost": cost(json!(["currency"]))}}, "output": answer},
                 "budgets.reserve": {"kind": "command", "signed_in": true, "description": "Keep the most this can cost aside, or say no. For a plugin that spends, calling as itself. Say the kind of use (`what`) and the `item`, or limits on those cannot count it. Leave `cost` out when it is not known: then the price an administrator gave counts, and without one a limit that stops says no. Never send zero for unknown: zero is free. Then do the work and call budgets.settle. When nobody settles, it counts as spent, in the day and month it was kept aside in",
-                    "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "item": item, "count": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1, "description": "How many of `what`: the price an administrator gave is for one. A `cost` is for all of them"}, "cost": cost(json!(["amount", "currency"]))}}, "output": answer},
+                    "input": {"type": "object", "required": ["source"], "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "detail": {"type": "string", "minLength": 1, "maxLength": 300, "description": "A closer name within `what`, such as the model. A price given for it as `what` counts first; limits do not"}, "item": item, "count": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 1, "description": "How many of `what`: the price an administrator gave is for one. A `cost` is for all of them"}, "cost": cost(json!(["amount", "currency"]))}}, "output": answer},
                 "budgets.settle": {"kind": "command", "signed_in": true, "description": "End what you kept aside. With `use` the work was done, and it is written down in Usage in the same step: without a `cost` there, what was kept aside counts, as an estimate. Without `use` nothing was spent, or it is written down already. When it cannot be written down, `written` is false, and limits that stop let nothing more through until it is",
                     "input": {"type": "object", "required": ["id"], "additionalProperties": false, "properties": {"id": name(100), "use": {"type": "object", "required": ["units"], "additionalProperties": false, "properties": {"units": {"type": "object", "maxProperties": 20, "additionalProperties": {"type": "number", "minimum": 0}}, "cost": cost(json!(["amount", "currency"])), "ok": {"type": "boolean"}, "shared": {"type": "boolean"}}}}},
                     "output": {"type": "object", "required": ["settled"], "properties": {"settled": {"type": "boolean"}, "written": {"type": "boolean"}, "entry": {"type": "string", "description": "The entry in Usage, to correct when the service tells the cost later"}}}},
@@ -340,8 +343,8 @@ impl Plugin for Budgets {
                 }
             }
             narrowed(&i, &mut body)?;
-            if narrow(&body) && !body["source"].is_string() {
-                return Err(Error::invalid("source", "is needed for a limit on a part of it"));
+            if body["what"].is_string() && !body["source"].is_string() {
+                return Err(Error::invalid("source", "is needed for a limit on one kind of use: another source may mean something else by it"));
             }
             if !text(&i, "note").trim().is_empty() {
                 body["note"] = json!(text(&i, "note").trim());
@@ -412,10 +415,13 @@ impl Plugin for Budgets {
             }
             let mut body = json!({"person": person, "source": source, "by": me});
             narrowed(&i, &mut body)?;
+            if i["detail"].is_string() {
+                body["detail"] = json!(word(&i, "detail")?);
+            }
             let (what, item) = (text(&body, "what").to_string(), part(&body["item"]));
             let mut cost = cost_of(&i)?;
             if cost.amount.is_none() {
-                cost = price(tx, &source, &what, &item)?;
+                cost = price(tx, &source, text(&body, "detail"), &what, &item)?;
                 cost.amount = cost.amount.map(|n| n.saturating_mul(i["count"].as_i64().unwrap_or(1).max(1)));
             }
             if let (Some(n), Some(c)) = (cost.amount, &cost.currency) {

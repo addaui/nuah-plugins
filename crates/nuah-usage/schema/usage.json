@@ -13,6 +13,7 @@
         "by": {"type": "string", "description": "The plugin that wrote it as itself, or who corrected; without it the person's own call did"},
         "source": {"type": "string", "index": true},
         "what": {"type": "string"},
+        "detail": {"type": "string", "description": "A closer name within what, such as the model. Shown, and no sum is kept of it"},
         "units": {"type": "object", "additionalProperties": {"type": "number"}},
         "cost": {"type": "integer", "description": "In billionths, so sums are exact"},
         "currency": {"type": "string"},

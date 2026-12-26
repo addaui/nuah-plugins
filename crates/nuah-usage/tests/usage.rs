@@ -431,6 +431,24 @@ fn a_limit_that_is_reached_says_whose_it_is_and_what_for() {
     assert!(told.iter().any(|t| t.0 == "ada" && t.1 == own));
 }
 
+/// One connection can be used for more than one thing.
+#[test]
+fn a_limit_on_one_item_can_count_every_source_that_spends_on_it() {
+    let w = whole();
+    let item = json!({"type": "printers.printer", "id": "p-1"});
+    w.limit(json!({"item": item, "amount": 5}));
+    assert_eq!(w.call("root", "budgets.set", json!({"what": "A4", "period": "day", "amount": 1, "currency": "USD"})).unwrap_err().category, Category::Invalid, "a kind of use means something only in its source");
+    for source in ["printer", "scanner"] {
+        w.used("ada", json!({"source": source, "what": "A4", "units": {}, "cost": usd(2.0), "item": item}));
+    }
+    w.used("ada", pages(1, 50.0));
+    assert_eq!(w.ok("root", "budgets.list", json!({}))["budgets"][0]["spent"], 4.0);
+    assert!(w.allowed("ada", json!({"source": "copier", "what": "A4", "item": item})));
+    w.used("ada", json!({"source": "scanner", "what": "A4", "units": {}, "cost": usd(1.0), "item": item}));
+    assert!(!w.allowed("ada", json!({"source": "copier", "what": "A4", "item": item})));
+    assert!(w.allowed("ada", json!({"source": "copier", "what": "A4"})));
+}
+
 /// Looking with the kind of use named, before it is known what it will be spent on.
 #[test]
 fn a_look_that_names_its_kind_is_not_stopped_by_a_limit_on_another_thing() {

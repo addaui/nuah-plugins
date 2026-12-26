@@ -6,14 +6,15 @@
 //! this plugin. One that spends a person's own key must run as that person, or it could not open the key; it lets in only who brings a
 //! pass, and gives passes only to this plugin. A maker that is open to the person is not used at all.
 use super::*;
-use nuah_spending::{Most, Spend, Stopped, Used};
+use nuah_spending::{Limits, Most, Spend, Stopped, Used};
 
 /// The contract of the point, in the words whoever writes a maker reads.
 const MAKER: &str = "Something that makes pictures. Its operations are its own and stand under `operations` of the entry too. \
-`models_op` (outbound) takes {} and answers {models: [{id, name, sizes?, max_count?, max_from?, options?, mask?, marks?, shared?}]}; what a model does not list it does not do (one picture, from words only). \
+`models_op` (outbound) takes {} and answers {models: [{id, name, sizes?, max_count?, max_from?, options?, mask?, marks?, shared?, account?, price?, free?}]}; what a model does not list it does not do (one picture, from words only). \
 `options` names what else can be chosen: {<name>: {values: [text]} or {min, max} for whole numbers}; common names are shape (16:9), resolution (2K), quality, background, format, compression and seed. \
 `mask`: it takes a PNG as large as the first picture of `from`, see-through where that may change. `marks`: it takes that picture with a person's marks drawn on it. `shared`: it spends the installation's money, not the person's. \
-`make_op` (outbound) takes {model, prompt, count, size?, options?, from?: [{mime, data}], mask?: {mime, data}, marks?: {mime, data}, pass?} and answers {pictures: [{mime, data}], cost?: {amount, currency}, left_out?: [{reason, message}]}. \
+`account`, {type, id}: the connection or key it is paid with, so a limit can be for one. `price`, {amount, currency}: the most one picture can cost, where that is known; `free`: the service itself says it costs nothing, never for a price that is only missing. These three are kept for the limits and shown to nobody. A maker that names an `account` is given `hold` with the order while limits are installed: the reservation, for the one paid call it makes with `aiaccounts.call`. \
+`make_op` (outbound) takes {model, prompt, count, size?, options?, from?: [{mime, data}], mask?: {mime, data}, marks?: {mime, data}, hold?, pass?} and answers {pictures: [{mime, data}], cost?: {amount, currency}, left_out?: [{reason, message}]}. \
 When some of several pictures fail it answers the good ones and names the others. A maker that is sure nothing was charged fails with `charged: false` in the error's params; `true` (with `cost` when known) when it was; anything else counts as unknown and is not repeated. \
 An answer over 64 MB of JSON is stopped by the platform after it was paid for, so a maker leaves out what does not fit. \
 The limits are asked and the use is counted by who defines this point: a maker does neither, and nobody else may reach `make_op`. A maker is closed in one of two ways, and one that is open to the person is not used. \
@@ -24,6 +25,8 @@ The limits are asked and the use is counted by who defines this point: a maker d
 const POINT: &str = "pictures.maker";
 /// The person's own setting: the model for a picture when none is named.
 const CHOICE: &str = "pictures.model";
+/// What the limits need to know of a model, beside what is listed of it.
+const MONEY: &str = "money";
 /// The most one picture may weigh.
 pub const MAX_PICTURE: usize = 25 * 1024 * 1024;
 /// The most all pictures of one answer weigh together: the platform hands over at most 64 MB of JSON, and base64 adds a third.
@@ -106,6 +109,7 @@ fn model(maker: &Value, x: &Value) -> Value {
     if !options.is_empty() {
         one["options"] = Value::Object(options);
     }
+    one[MONEY] = json!({"account": x["account"], "price": x["price"], "free": x["free"] == true});
     one
 }
 
@@ -202,19 +206,47 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
     if !from.is_empty() {
         order["from"] = json!(from);
     }
-    // before the makers are asked for their models, which may already leave the house; so it is not known yet which one it will be
-    let times = order["count"].as_u64().unwrap_or(1) as u32;
-    let kept = match nuah_spending::reserve(cx, Spend { source: "pictures", what: "picture", times, item: None, most: Most::Unknown }) {
-        Ok(kept) => kept,
-        Err(Stopped::Refused { reason, .. }) => {
-            let mut e = free("pictures.over_budget", "the budget does not allow this now");
-            e.params["why"] = reason;
-            return Err(e);
-        }
-        Err(Stopped::Unknown) => return Err(charged(nuah_spending::unknown("pictures"), json!(false))),
+    let over = |reason: Value| {
+        let mut e = free("pictures.over_budget", "the budget does not allow this now");
+        e.params["why"] = reason;
+        e
     };
+    let unsure = || charged(nuah_spending::unknown("pictures"), json!(false));
+    // before the makers are asked for their models, which may already leave the house; so it is not known yet which one it will be
+    match nuah_spending::look(cx, "pictures", "picture") {
+        Limits::Allow => {}
+        Limits::Refuse(reason) => return Err(over(reason)),
+        Limits::Unknown => return Err(unsure()),
+    }
+    let (makers, models, _) = models(cx).map_err(|e| charged(e, json!(false)))?;
+    let model = choose(cx, &models, text(i, "model"))?;
+    if let Some(what) = not_offered(model, i) {
+        let mut e = free("pictures.not_offered", "this model does not offer that");
+        e.params["what"] = json!(what);
+        return Err(e);
+    }
+    // now it is known what it is paid with and what it can cost, so this is what counts, also for two at the same moment
+    let (money, times) = (&model[MONEY], order["count"].as_u64().unwrap_or(1) as u32);
+    let currency = text(&money["price"], "currency");
+    let currency = if currency.is_empty() && money["free"] == true { "USD" } else { currency };
+    let most = match money["price"]["amount"].as_f64() {
+        _ if money["free"] == true => Most::Free { currency },
+        Some(one) if one > 0.0 && !currency.is_empty() => Most::UpTo { amount: one * f64::from(times), currency },
+        _ => Most::Unknown,
+    };
+    let item = money["account"].is_object().then(|| (text(&money["account"], "type"), text(&money["account"], "id")));
+    let stopped = |s| match s {
+        Stopped::Refused { reason, .. } => over(reason),
+        Stopped::Unknown => unsure(),
+    };
+    let mut kept = nuah_spending::reserve_for(cx, Spend { source: "pictures", what: "picture", times, item, most }, model["id"].as_str()).map_err(stopped)?;
+    if item.is_some() {
+        if let Some(hold) = kept.hold(cx).map_err(stopped)? {
+            order["hold"] = json!(hold);
+        }
+    }
     let mut used = None;
-    let made = paid(cx, i, order, &mut used);
+    let made = paid(cx, i, &makers, model, order, &mut used);
     match used {
         Some(used) => drop(kept.spent(cx, used)),
         None => kept.nothing_spent(cx),
@@ -223,14 +255,7 @@ fn make(cx: &Outbound, i: &Value) -> Result<Value> {
 }
 
 /// The part of [`make`] with money kept aside. `used` stays empty while nothing can have been spent.
-fn paid(cx: &Outbound, i: &Value, mut order: Value, used: &mut Option<Used>) -> Result<Value> {
-    let (makers, models, _) = models(cx).map_err(|e| charged(e, json!(false)))?;
-    let model = choose(cx, &models, text(i, "model"))?;
-    if let Some(what) = not_offered(model, i) {
-        let mut e = free("pictures.not_offered", "this model does not offer that");
-        e.params["what"] = json!(what);
-        return Err(e);
-    }
+fn paid(cx: &Outbound, i: &Value, makers: &[Value], model: &Value, mut order: Value, used: &mut Option<Used>) -> Result<Value> {
     let (maker_id, model_id) = text(model, "id").split_once('/').unwrap_or_default();
     let maker = makers.iter().find(|m| m["id"] == maker_id).ok_or_else(|| Error::internal("a model without its maker"))?;
     // what is spent with the administrator's key counts for everybody
@@ -288,7 +313,7 @@ impl Plugin for Pictures {
                 "model": {"type": "string", "maxLength": 300, "title": "Model for whoever chose none", "description": "The id of a model, as pictures.models lists it. Needed when several plugins make pictures", "x-tier": "owner", "x-apply": "live"}}},
             "person_settings": {"type": "object", "properties": {CHOICE: {"type": "string", "maxLength": 300, "default": "", "x-group": "behaviour",
                 "x-label": {"en": "Model that makes your pictures", "ar": "النموذج الذي يصنع صورك"}}}},
-            "defines": {"extension_points": {"pictures.maker": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
+            "defines": {"extension_points": {"pictures.maker": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                 "description": MAKER,
                 "data": {"type": "object", "required": ["id", "title", "models_op", "make_op"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": title, "models_op": {"type": "string"}, "make_op": {"type": "string"}, "pass_op": {"type": "string"}, "runs_as": {"type": "string", "enum": ["person", "plugin"]}}}}}},
@@ -343,8 +368,11 @@ impl Plugin for Pictures {
             Ok(json!({"makers": makers, "left_out": left}))
         });
         b.outbound("pictures.models", |cx, _| {
-            let (_, models, missing) = models(cx)?;
+            let (_, mut models, missing) = models(cx)?;
             let chosen = choose(cx, &models, "").map_or(Value::Null, |m| m["id"].clone());
+            for m in &mut models {
+                m.as_object_mut().map(|m| m.remove(MONEY));
+            }
             Ok(json!({"models": models, "missing": missing, "chosen": chosen}))
         });
         b.outbound("pictures.make", |cx, i| make(cx, &i));

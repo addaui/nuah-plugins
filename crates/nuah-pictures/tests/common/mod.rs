@@ -39,6 +39,8 @@ pub struct Maker {
     pub listed: Arc<Mutex<usize>>,
     /// Its models, when they are not the usual one.
     pub models: Arc<Mutex<Option<Value>>>,
+    /// What a picture costs, when it is not four cents.
+    pub cost: Arc<Mutex<Option<f64>>>,
     /// What it let through and nobody used yet: the pass, for whom, and on which terms.
     pub passes: Arc<Mutex<Vec<(String, String, Value)>>>,
 }
@@ -97,7 +99,7 @@ impl Plugin for Maker {
             open.remove(n);
             drop(open);
             me.asked.lock().unwrap().push(i);
-            me.says.lock().unwrap().take().unwrap_or_else(|| Ok(json!({"pictures": [picture(1)], "cost": {"amount": 0.04, "currency": "USD"}})))
+            me.says.lock().unwrap().take().unwrap_or_else(|| Ok(json!({"pictures": [picture(1)], "cost": {"amount": me.cost.lock().unwrap().unwrap_or(0.04), "currency": "USD"}})))
         });
     }
 }
@@ -133,7 +135,9 @@ impl Plugin for Budgets {
     }
     fn bind(&self, b: &mut Bindings) {
         let s = self.0.clone();
-        b.op("budgets.check", |_, _| Err(Error::internal("only looking is not enough")));
+        // a look never says no here, so it is keeping money aside that has to
+        let l = self.0.clone();
+        b.op("budgets.check", move |_, _| l.lock().unwrap().map(|_| json!({"allowed": true})).ok_or_else(|| Error::internal("broken")));
         b.op("budgets.settle", |_, _| Ok(json!({"settled": true})));
         b.op("budgets.reserve", move |_, _| match *s.lock().unwrap() {
             Some(true) => Ok(json!({"allowed": true, "id": "h"})),

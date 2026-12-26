@@ -160,7 +160,7 @@ fn rows(docs: &[Doc], by: &str) -> Vec<Value> {
 fn view(d: &Doc) -> Value {
     let b = &d.body;
     let mut v = json!({"id": d.id});
-    for k in ["at", "person", "by", "source", "what", "units", "item", "ok", "shared", "estimated", "corrects", "written"] {
+    for k in ["at", "person", "by", "source", "what", "detail", "units", "item", "ok", "shared", "estimated", "corrects", "written"] {
         if !b[k].is_null() {
             v[k] = b[k].clone();
         }
@@ -218,6 +218,9 @@ fn entry(i: &Value) -> Result<Value> {
         return Err(Error::invalid("units", &format!("names a unit in a few words, not {} characters", k.chars().count())));
     }
     let mut body = json!({"source": word(i, "source")?, "what": word(i, "what")?, "units": i["units"], "ok": i["ok"] != false, "shared": i["shared"] == true});
+    if i["detail"].is_string() {
+        body["detail"] = json!(word(i, "detail")?);
+    }
     if i["item"].is_object() {
         body["item"] = item_of(i)?;
     }
@@ -268,8 +271,10 @@ impl Plugin for Usage {
         let item = json!({"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": name(80), "id": name(200)}});
         let filter = json!({"type": "object", "additionalProperties": false, "properties": {"source": name(80), "what": name(120), "person": name(200)}});
         let row = json!({"type": "object", "required": ["key", "currency", "cost", "count", "failed", "units"], "properties": {"key": {"type": "string"}, "currency": {"type": ["string", "null"]}, "cost": {"type": ["number", "null"]}, "count": {"type": "integer"}, "failed": {"type": "integer"}, "units": units}});
-        let record = json!({"type": "object", "required": ["id", "at", "person", "source", "what", "units", "ok", "shared"], "properties": {"id": {"type": "string"}, "at": {"type": "integer"}, "person": {"type": "string"}, "by": {"type": "string"}, "source": {"type": "string"}, "what": {"type": "string"}, "units": units, "cost": {"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "estimated": {"type": "boolean"}, "corrects": {"type": "string"}, "written": {"type": "integer"}}});
-        let one = json!({"source": name(80), "what": name(120), "units": units, "cost": cost, "estimated": {"type": "boolean"}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "at": {"type": "integer", "minimum": 0}});
+        let record = json!({"type": "object", "required": ["id", "at", "person", "source", "what", "units", "ok", "shared"], "properties": {"id": {"type": "string"}, "at": {"type": "integer"}, "person": {"type": "string"}, "by": {"type": "string"}, "source": {"type": "string"}, "what": {"type": "string"}, "detail": {"type": "string"}, "units": units, "cost": {"type": "object", "required": ["amount", "currency"], "properties": {"amount": {"type": "number"}, "currency": {"type": "string"}}}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "estimated": {"type": "boolean"}, "corrects": {"type": "string"}, "written": {"type": "integer"}}});
+        let mut detail = name(300);
+        detail["description"] = json!("A closer name within `what`, such as the model. Shown, and no sum is kept of it");
+        let one = json!({"source": name(80), "what": name(120), "detail": detail, "units": units, "cost": cost, "estimated": {"type": "boolean"}, "item": item, "ok": {"type": "boolean"}, "shared": {"type": "boolean"}, "at": {"type": "integer", "minimum": 0}});
         let mut old = one.clone();
         (old["key"], old["person"]) = (name(200), name(200));
         serde_json::from_value(json!({
@@ -333,8 +338,10 @@ impl Plugin for Usage {
             }
             let (id, f) = (tx.new_id(), &first.body);
             let mut body = json!({"at": f["at"], "written": tx.now(), "corrects": first.id, "person": f["person"], "by": tx.who().subject, "source": f["source"], "what": f["what"], "units": {}, "cost": more, "currency": c, "ok": f["ok"], "shared": f["shared"]});
-            if f["item"].is_object() {
-                body["item"] = f["item"].clone();
+            for k in ["item", "detail"] {
+                if !f[k].is_null() {
+                    body[k] = f[k].clone();
+                }
             }
             write(tx, &id, body.clone())?;
             announce(tx, &id, &body)?;

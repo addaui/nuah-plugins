@@ -93,6 +93,12 @@ pub struct Reserved {
 /// Keep money aside before anything is sent. Without limits installed, or with them switched off, that is always possible.
 /// After this, every way out of the work says how it ended.
 pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped> {
+    reserve_for(cx, s, None)
+}
+
+/// The same, with a closer name within `what`, such as the model a picture is made with. It is shown in Usage, and an administrator can give
+/// it a price of its own; limits are for `what`.
+pub fn reserve_for(cx: &Outbound, s: Spend, detail: Option<&str>) -> std::result::Result<Reserved, Stopped> {
     let most = match s.most {
         Most::Free { currency } => Some(json!({"amount": 0, "currency": currency})),
         Most::UpTo { amount, currency } if amount.is_finite() && amount > 0.0 => Some(json!({"amount": amount, "currency": currency})),
@@ -101,6 +107,9 @@ pub fn reserve(cx: &Outbound, s: Spend) -> std::result::Result<Reserved, Stopped
     let mut entry = json!({"source": s.source, "what": s.what});
     if let Some((kind, id)) = s.item {
         entry["item"] = json!({"type": kind, "id": id});
+    }
+    if let Some(d) = detail {
+        entry["detail"] = json!(d);
     }
     if let Most::Free { .. } = s.most {
         return Ok(Reserved { id: None, entry, most });
