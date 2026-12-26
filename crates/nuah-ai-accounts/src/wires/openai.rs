@@ -4,8 +4,9 @@ use super::*;
 
 const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-/// `marks` are the beginnings of model names whose cache wants to be told what to keep; the others keep by themselves.
-pub fn body(q: &Value, stream: bool, marks: &[Value]) -> Value {
+/// `marks` are the beginnings of model names whose cache wants to be told what to keep; the others keep by themselves. `max_as` is what the
+/// service calls the most tokens an answer may have.
+pub fn body(q: &Value, stream: bool, marks: &[Value], max_as: &str) -> Value {
     let all = list(q, "messages");
     let marked = q["cache"] == true && marks.iter().filter_map(Value::as_str).any(|m| text(q, "model").starts_with(m));
     let last = all.iter().rposition(|m| m["role"] == "user");
@@ -36,7 +37,7 @@ pub fn body(q: &Value, stream: bool, marks: &[Value]) -> Value {
     }).collect();
     let mut out = json!({"model": q["model"], "messages": messages});
     if q["max"].is_u64() {
-        out["max_tokens"] = q["max"].clone();
+        out[max_as] = q["max"].clone();
     }
     if let Some(("effort", level)) = thinking(q).filter(|(_, l)| EFFORTS.contains(l)) {
         out["reasoning_effort"] = json!(level);

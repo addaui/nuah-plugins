@@ -39,7 +39,7 @@ const MOST_OWED: u64 = 500;
 /// How long a mover has to use a permit.
 const PERMIT: i64 = 5 * 60_000;
 /// Of a vendor's description, what a call needs to know.
-const WAYS: [&str; 5] = ["key_in", "cache_marks", "charges", "charge_path", "session_header"];
+const WAYS: [&str; 6] = ["key_in", "max_as", "cache_marks", "charges", "charge_path", "session_header"];
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim()
@@ -778,12 +778,13 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked about every second, also while the service is silent, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
                     "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
-                "aiaccounts.vendor": {"policy": "many", "version": "1.3.0", "input": {"type": "object"},
+                "aiaccounts.vendor": {"policy": "many", "version": "1.4.0", "input": {"type": "object"},
                 "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. A field `key_in` of the kind `choice` lets the person say in which header the key goes, the first of its `options` when they say nothing. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
                     "also": {"type": "array", "maxItems": 10, "items": word(300), "description": "Other addresses of the same service"},
                     "key_in": {"type": "string", "enum": ["authorization", "x-api-key", "x-goog-api-key"], "description": "The header the key goes in, when it is not the usual one of the format"},
+                    "max_as": {"type": "string", "enum": ["max_tokens", "max_completion_tokens"], "description": "What the `openai` format calls the most tokens an answer may have. Left out, max_completion_tokens at https://api.openai.com and max_tokens anywhere else"},
                     "charges": {"type": "boolean", "description": "It says in dollars what an answer cost, also when that is nothing"}, "charge_path": {"type": "string", "maxLength": 100, "description": "Where to ask what one answer cost; its name is put behind"},
                     "calls": {"type": "array", "maxItems": 20, "items": {"type": "object", "required": ["name", "method", "path", "paid"], "additionalProperties": false, "properties": {
                         "name": {"type": "string", "minLength": 1, "maxLength": 40}, "method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "minLength": 2, "maxLength": 100, "description": "Below the address, such as /images: letters, digits, - _ . and slashes"},

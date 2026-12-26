@@ -71,8 +71,8 @@ struct Lab;
 impl Plugin for Lab {
     fn manifest(&self) -> Manifest {
         let c = |name: &str, method: &str, path: &str, paid: bool| json!({"name": name, "method": method, "path": path, "paid": paid});
-        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.3"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
-            {"id": "lab", "title": "Lab", "wire": "openai", "calls": [c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
+        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.4"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+            {"id": "lab", "title": "Lab", "wire": "openai", "max_as": "max_completion_tokens", "calls": [c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
                 "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true}, {"key": "key", "title": "Key", "kind": "secret", "required": true},
                     {"key": "key_in", "title": "Where", "kind": "choice", "required": false, "options": [{"value": "authorization", "title": "A"}, {"value": "x-api-key", "title": "B"}]}]}}]})).unwrap()
     }
@@ -509,4 +509,55 @@ fn your_own_account_needs_only_the_right_to_have_one_and_a_shared_one_the_right_
     }
     assert_eq!(got.lock().len(), 4);
     w.nowhere(KEY);
+}
+
+/// The bodies a service at this address is sent for one question with an end.
+struct Listens(Mutex<Vec<Value>>);
+impl Net for Listens {
+    fn name(&self) -> &str {
+        "@test/listens"
+    }
+    fn fetch(&self, r: &NetRequest) -> Result<NetResponse> {
+        self.0.lock().push(serde_json::from_slice(r.body.as_deref().unwrap()).unwrap());
+        let body = json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).to_string().into_bytes();
+        Ok(NetResponse { status: 200, url: r.url.clone(), headers: vec![], body, truncated: false })
+    }
+}
+
+/// OpenAI's newer models know only the new name for the end of an answer, and many others only the old one.
+#[test]
+fn the_end_of_an_answer_goes_by_the_name_the_service_knows() {
+    use nuah_ai_accounts::wires::{Line, Wire};
+    let (old, new) = (("max_tokens", "max_completion_tokens"), ("max_completion_tokens", "max_tokens"));
+    let none = json!({});
+    let says = |n: &str| json!({"max_as": n});
+    for (address, ways, (there, not)) in [
+        ("https://api.openai.com/v1", &none, new),
+        ("https://API.openai.com:443/v1/", &none, new),
+        ("https://api.openai.com", &none, new),
+        ("https://api.openai.com.evil.example/v1", &none, old),
+        ("https://eu.api.openai.com/v1", &none, old),
+        ("https://notapi.openai.com/v1", &none, old),
+        ("https://proxy.example/https://api.openai.com/v1", &none, old),
+        ("http://api.openai.com/v1", &none, old),
+        ("https://api.openai.com:8443/v1", &none, old),
+        ("https://ai.example/v1", &none, old),
+        ("https://ai.example/v1", &says("max_completion_tokens"), new),
+        ("https://api.openai.com/v1", &says("max_tokens"), old),
+    ] {
+        let net = Listens(Default::default());
+        let line = Line { net: &net, wire: Wire::OpenAi, address, key: Some(KEY), tell: true, ways };
+        line.ask(&json!({"model": "m", "messages": [{"role": "user", "content": "Hi"}], "max": 7}), None, None).unwrap();
+        line.ask(&json!({"model": "m", "messages": [{"role": "user", "content": "Hi"}]}), None, None).unwrap();
+        let sent = net.0.lock();
+        assert_eq!((&sent[0][there], sent[0].get(not)), (&json!(7), None), "{address} {ways}");
+        assert!(sent[1].get(there).is_none() && sent[1].get(not).is_none());
+    }
+    // and from the data of a vendor to the line
+    let (at, got) = server(vec![page("200 OK", "", &json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).to_string())]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    w.ok("ada", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small"}]}));
+    w.ok("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}], "max": 7}));
+    assert!(got.lock()[0].contains(r#""max_completion_tokens":7"#) && !got.lock()[0].contains("max_tokens"));
 }

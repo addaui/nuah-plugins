@@ -70,7 +70,7 @@ pub struct Line<'a> {
     pub key: Option<&'a str>,
     /// Whether the person may read what the service says of a refusal: it may name the organisation behind the key.
     pub tell: bool,
-    /// What the vendor's description says of its ways: `key_in`, `cache_marks`, `charges`, `charge_path`, `session_header`.
+    /// What the vendor's description says of its ways: `key_in`, `max_as`, `cache_marks`, `charges`, `charge_path`, `session_header`.
     pub ways: &'a Value,
 }
 
@@ -457,6 +457,12 @@ impl Line<'_> {
         if self.wire == Wire::Anthropic && !a.ends_with("/v1") { format!("{a}/v1") } else { a.to_string() }
     }
 
+    /// What the chat format calls the end of an answer here. OpenAI's own newer models know only the new name; others that speak the format
+    /// often know only the old one.
+    fn max_as(&self) -> &str {
+        self.ways["max_as"].as_str().unwrap_or(if origin(self.address) == "https://api.openai.com" { "max_completion_tokens" } else { "max_tokens" })
+    }
+
     fn hush(&self, said: &[u8]) -> Option<Value> {
         let mut v: Value = serde_json::from_slice(said).ok()?;
         if let Some(k) = self.key.filter(|k| !k.is_empty()) {
@@ -552,7 +558,7 @@ impl Line<'_> {
         let streamed = follower.is_some();
         let model = text(q, "model");
         let (path, body) = match self.wire {
-            Wire::OpenAi => ("chat/completions".to_string(), openai::body(q, streamed, list(self.ways, "cache_marks"))),
+            Wire::OpenAi => ("chat/completions".to_string(), openai::body(q, streamed, list(self.ways, "cache_marks"), self.max_as())),
             Wire::Anthropic => ("messages".to_string(), anthropic::body(q, streamed)),
             Wire::Gemini => (gemini::path(model, streamed)?, gemini::body(q)),
         };
