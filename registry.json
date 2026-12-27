@@ -1368,6 +1368,7 @@
       "defines": [
         "channels.inbound",
         "channels.kind",
+        "channels.later",
         "channels.topic"
       ],
       "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
@@ -1424,12 +1425,14 @@
       "requires": {
         "capabilities": [
           "call:channels.kind",
-          "call:channels.inbound"
+          "call:channels.inbound",
+          "call:channels.later"
         ],
         "extension_points": [
           "channels.kind@^1",
           "channels.topic@^1",
-          "channels.inbound@^1"
+          "channels.inbound@^1",
+          "channels.later@^1"
         ],
         "plugins": [],
         "ports": []
@@ -4242,6 +4245,14 @@
       ],
       "provides": [
         {
+          "extension_point": "channels.later",
+          "operations": [
+            "runs.finish"
+          ],
+          "optional": true,
+          "priority": 0
+        },
+        {
           "data": {
             "actions": [
               {
@@ -4343,7 +4354,7 @@
         },
         "type": "object"
       },
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-schedule",

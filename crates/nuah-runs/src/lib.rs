@@ -546,11 +546,12 @@ impl Plugin for Runs {
             op
         };
         manifest(json!({
-            "id": "@nuah/runs", "version": "0.2.0", "name": "Runs", "namespaces": ["runs"],
+            "id": "@nuah/runs", "version": "0.3.0", "name": "Runs", "namespaces": ["runs"],
             "description": "Long work that has an id, steps you can follow, a stop button and survives a restart: a product names the operation that does the work",
             "requires": {"capabilities": ["emit", "serve", "delegate"]},
             // `runs.finish` is no action: it is handed over so that an action of a product, whose work is a run, may name it as `later`
-            "provides": [{"extension_point": "actions.action", "optional": true, "operations": ["runs.begin", "runs.cancel", "runs.finish"], "data": {"actions": [
+            "provides": [
+                {"extension_point": "channels.later", "optional": true, "operations": ["runs.finish"]},{"extension_point": "actions.action", "optional": true, "operations": ["runs.begin", "runs.cancel", "runs.finish"], "data": {"actions": [
                 {"id": "runs.start", "operation": "runs.begin", "title": "Start a run", "icon": "play", "fields": [
                     {"name": "executor", "title": "Work", "type": "choice", "required": true, "choices": {"operation": "runs.startable", "at": "work", "value": "executor", "title": "title"}},
                     {"name": "ref", "title": "What it is for", "type": "text"}, {"name": "text", "title": "Words for the work", "type": "long"}]},
@@ -597,6 +598,7 @@ impl Plugin for Runs {
     }
 
     fn bind(&self, b: &mut Bindings) {
+        b.provide("channels.later", |_, _| Ok(json!({})));
         b.provide("actions.action", |_, _| Ok(json!({})));
         let stamp = self.stamp.clone().unwrap_or_else(|| boot_id().to_string());
         let mine = stamp.clone();

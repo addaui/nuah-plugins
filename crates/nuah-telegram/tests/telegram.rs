@@ -205,17 +205,26 @@ impl Plugin for Lines {
 struct Talker(Arc<Mutex<Vec<Value>>>);
 impl Plugin for Talker {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@test/talker", "version": "1.0.0", "namespaces": ["talker"], "permissions": {"talker.use": {"default": ["member"]}},
-            "provides": [{"extension_point": "channels.inbound", "operations": ["talker.heard"]}],
-            "operations": {"talker.heard": {"kind": "command", "permission": "talker.use", "input": {"type": "object"}}}})).unwrap()
+        serde_json::from_value(json!({"id": "@test/talker", "version": "1.0.0", "namespaces": ["talker"], "permissions": {"talker.use": {"default": ["member"]}}, "requires": {"capabilities": ["delegate"]},
+            "provides": [{"extension_point": "channels.inbound", "operations": ["talker.heard"]}, {"extension_point": "channels.later", "operations": ["talker.work"]}],
+            "operations": {"talker.heard": {"kind": "command", "permission": "talker.use", "input": {"type": "object"}},
+                "talker.work": {"kind": "command", "permission": "talker.use", "description": "Do the work", "input": {"type": "object"}}, "talker.unlisted": {"kind": "command", "permission": "talker.use", "input": {"type": "object"}}}})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
         let heard = self.0.clone();
-        b.provide("channels.inbound", |_, _| Ok(json!({"op": "talker.heard", "more": true})));
-        b.op("talker.heard", move |_, i| {
+        b.provide("channels.later", |_, _| Ok(json!({})));
+        // `talker.unlisted` was never granted, so nobody's yes holds it
+        b.provide("channels.inbound", |_, _| Ok(json!({"op": "talker.heard", "more": true, "later": ["talker.work", "talker.unlisted"]})));
+        b.op("talker.heard", move |tx, i| {
+            // work that goes on is started under a part of the yes the reader has
+            if i["text"] == "work" {
+                tx.delegate(NewDelegation { purpose: "Work".into(), operations: vec!["talker.work".into()], until: tx.now() + 1000 })?;
+            }
             heard.lock().push(i);
             Ok(json!({"handled": true, "reply": "Heard."}))
         });
+        b.op("talker.work", |_, _| Ok(json!({})));
+        b.op("talker.unlisted", |_, _| Ok(json!({})));
     }
 }
 
@@ -1261,4 +1270,18 @@ fn a_first_topic_switches_topics_on_and_a_short_wait_is_waited_out() {
     for (op, input) in [("telegram.topic.open", json!({"id": id, "name": "x"})), ("telegram.edit", json!({"id": id, "message": "1", "text": "x"})), ("telegram.draft", json!({"id": id, "draft": 1, "text": "x"}))] {
         assert_eq!(call(&c, "sam", op, input).unwrap_err().category, Category::NotFound, "{op}");
     }
+}
+
+/// Connecting a bot is a yes to what follows a message too, by name, or nothing written to it could ever start any work.
+#[test]
+fn the_yes_to_reading_covers_the_work_a_message_goes_on_with() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "talker"]);
+    let _services = c.start_services().unwrap();
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let later = ok(&c, "ada", "channels.handlers", json!({}))["later"].clone();
+    assert_eq!(later, json!([{"operation": "talker.work", "description": "Do the work"}]), "only what its owner hands over and the operator granted");
+    s.pretend.says(TOKEN, said(2, 42, "work"));
+    until("heard", || s.talker.0.lock().iter().any(|i| i["text"] == "work"));
+    assert_eq!(view(&c, "ada")["id"], id.as_str());
 }

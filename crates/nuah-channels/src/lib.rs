@@ -70,7 +70,7 @@ impl Plugin for Channels {
         manifest(json!({
             "id": "@nuah/channels", "version": "0.3.0", "name": "Channels", "namespaces": ["channels"],
             "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
-            "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1"]},
+            "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound", "call:channels.later"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1", "channels.later@^1"]},
             "provides": [{"extension_point": "actions.action", "optional": true, "operations": ["channels.message"], "data": {"actions": [
                 {"id": "channels.message", "operation": "channels.message", "title": "Send me a message", "icon": "send", "fields": [
                     {"name": "text", "title": "Message", "type": "long", "required": true}, {"name": "title", "title": "Title", "type": "text"}]}]}}],
@@ -78,7 +78,9 @@ impl Plugin for Channels {
                 "channels.kind": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                     "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. A kind and a field may add `words`, the same words by language: {title: {en, ar?}, description: {en, ar?}} and {label: {en, ar?}, help: {en, ar?}}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
                 "channels.inbound": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
-                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection. One that also answers `more: true` is told of the topic, the pressed button and its message ({topic, press, message}); the others never hear of a press, and get the first 1000 characters"},
+                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection. One that also answers `more: true` is told of the topic, the pressed button and its message ({topic, press, message}); the others never hear of a press, and get the first 1000 characters A provider whose work goes on after it answered (a run it starts) names those operations in `later`; whoever reads for the person asks their yes to them too, and the operator grants each to this plugin."},
+                "channels.later": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
+                    "description": "Hands over, under `operations`, what the work of a `channels.inbound` provider may go on with. Input {}; the answer is not read. Only what a provider names in `later`, its owner hands over here and the operator granted is put to the person"},
                 "channels.topic": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                     "description": "What a product can tell a person about. Input {}; each provider answers {topics: [{topic, title, description, default, words?}]}; `words` says the same by language: {title: {en, ar?}, description: {en, ar?}}"}}},
             "permissions": {"channels.use": {"description": "Manage your own channels and be notified through them", "default": ["admin", "member"]}},
@@ -103,7 +105,7 @@ impl Plugin for Channels {
                     "input": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 3000}, "title": {"type": "string", "maxLength": 200}}, "additionalProperties": false},
                     "output": {"type": "object", "required": ["sent", "failed"], "properties": {"sent": {"type": "integer"}, "failed": {"type": "integer"}}},
                     "reasons": {"channels.nowhere": "You have no channel that is on for this", "channels.limited": "You were sent as many messages as one hour may bring", "channels.not_sent": "None of your channels took the message"}},
-                "channels.handlers": {"kind": "query", "permission": "channels.use", "description": "The operations that handle what a person writes (used by channels.receive)"},
+                "channels.handlers": {"kind": "query", "permission": "channels.use", "description": "The operations that handle what a person writes, and in `later` what their work goes on with: who reads for a person asks their yes to it"},
                 "channels.receive": {"kind": "outbound", "permission": "channels.use", "description": "Words a person wrote on one of their connections: a product's handler decides what they mean and the reply goes back on that connection",
                     "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 4096},
                         "topic": {"type": "string", "maxLength": 100, "description": "The part of the chat it was written in"}, "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; there are no words then"}, "message": {"type": "string", "maxLength": 100, "description": "The message the button is on"}}, "additionalProperties": false}},
@@ -220,7 +222,9 @@ impl Plugin for Channels {
         });
         b.op("channels.handlers", |tx, _| {
             let all = tx.extension_call("channels.inbound", json!({})).unwrap_or_default();
-            let (mut ops, mut more) = (vec![], vec![]);
+            // what a handler's work goes on with counts only when the operator granted it to this plugin, in the words of whose it is
+            let may = tx.callable();
+            let (mut ops, mut more, mut later) = (vec![], vec![], vec![]);
             for out in all.as_array().into_iter().flatten().filter(|a| a["ok"] == true).map(|a| &a["output"]) {
                 // one operation, or a list of them
                 let named: Vec<Value> = out["op"].as_array().cloned().unwrap_or_else(|| vec![out["op"].clone()]).into_iter().filter(|o| o.is_string()).collect();
@@ -228,8 +232,13 @@ impl Plugin for Channels {
                     more.extend(named.iter().cloned());
                 }
                 ops.extend(named);
+                for op in out["later"].as_array().into_iter().flatten() {
+                    if let Some(o) = may.iter().find(|o| o["operation"] == *op).filter(|_| !later.iter().any(|l: &Value| l["operation"] == *op)) {
+                        later.push(json!({"operation": op, "description": text(o, "description")}));
+                    }
+                }
             }
-            Ok(json!({"ops": ops, "more": more}))
+            Ok(json!({"ops": ops, "more": more, "later": later}))
         });
         b.outbound("channels.receive", |cx, i| {
             let kinds = cx.call("channels.kinds", json!({}))?;

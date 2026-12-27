@@ -54,7 +54,7 @@ pub fn manifest() -> Manifest {
         "manifest": 2, "id": ID, "version": "0.5.0", "name": "Telegram", "publisher": "nuah", "namespaces": ["telegram"],
         "description": "Your own Telegram bot: it writes to you and to chats you linked, and what you write to it reaches your apps",
         "requires": {"capabilities": ["net", "secrets", "serve", "delegate", "emit"]},
-        "imports": {"channels": {"plugin": "@nuah/channels", "version": ">=0.1.0, <1.0.0", "operations": ["channels.receive"], "optional": true},
+        "imports": {"channels": {"plugin": "@nuah/channels", "version": ">=0.1.0, <1.0.0", "operations": ["channels.handlers", "channels.receive"], "optional": true},
             "connection_news": {"plugin": "@nuah/connections", "version": ">=0.1, <1", "operations": ["connections.check"], "optional": true}},
         "provides": [
             {"extension_point": "channels.kind", "optional": true, "operations": ["telegram.send"]},

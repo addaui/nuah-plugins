@@ -303,7 +303,16 @@ fn start_reading(tx: &mut Tx, d: &Doc) -> Result<()> {
         return Err(fail(Category::Conflict, "telegram.bot_taken", "This bot is already connected here"));
     }
     let until = tx.now() + YES_MS;
-    let yes = tx.delegate(NewDelegation { purpose: format!("Read what is written to your Telegram bot @{}", text(&d.body, "bot")), operations: vec!["telegram.poll".into()], until })?;
+    // what is written may start work that goes on after it was read: the person says yes to that here, by name
+    let (mut purpose, mut operations) = (format!("Read what is written to your Telegram bot @{}", text(&d.body, "bot")), vec!["telegram.poll".to_string()]);
+    let heard = tx.import("channels", "channels.handlers", json!({})).unwrap_or_default();
+    for (n, o) in heard["later"].as_array().into_iter().flatten().enumerate() {
+        let (op, said) = (text(o, "operation"), text(o, "description"));
+        purpose += if n == 0 { ". What you write may go on with: " } else { "; " };
+        purpose += if said.is_empty() { op } else { said };
+        operations.push(op.into());
+    }
+    let yes = tx.delegate(NewDelegation { purpose, operations, until })?;
     tx.put(WATCH, bot, json!({"connection": d.id, "delegation": yes}), Expect::Absent)?;
     Ok(())
 }
