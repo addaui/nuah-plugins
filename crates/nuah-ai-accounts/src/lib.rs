@@ -17,6 +17,7 @@ use nuah_kernel::*;
 use nuah_spending::{Most, Reserved, Spend, Stopped, Used};
 use serde_json::{json, Value};
 
+mod lines;
 pub mod vendors;
 pub mod wires;
 pub use vendors::*;
@@ -422,6 +423,7 @@ fn target(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
         out["method"] = c["method"].clone();
         out["path"] = json!(text(c, "path").trim_start_matches('/'));
         out["at"] = c["at"].clone();
+        out["protocol"] = c["protocol"].clone();
     }
     if let Some(m) = given(i, "model") {
         if asks_for(&v, "confirmed").is_some() && !d.body["confirmed"].is_i64() {
@@ -495,6 +497,12 @@ fn run(cx: &Outbound, shared: bool, i: &Value, sent: &mut bool) -> Result<Value>
     }
     if given(i, "call").is_some() {
         *sent = true;
+        if (t["method"] == "SOCKET") != lines::named(i) {
+            return Err(Error::reason(Category::NotFound, "aiaccounts.no_such_call", "The vendor of this account has no such call"));
+        }
+        if lines::named(i) {
+            return lines::hold(cx, line.net, line.asks(&t), key.as_deref(), text(i, "who"), i);
+        }
         return line.call(&t, i);
     }
     if model.is_none() {
@@ -715,6 +723,7 @@ fn save(cx: &Outbound, shared: bool, prepared: &Value, i: Value) -> Result<Value
 fn reasons() -> Value {
     json!({
         "aiaccounts.not_found": "There is no such account", "aiaccounts.not_offered": "This model is not one you can use", "aiaccounts.unknown_vendor": "That vendor is not installed here",
+        "aiaccounts.no_line": "This line is not open", "aiaccounts.line_taken": "A line with this name is open already",
         "aiaccounts.no_such_call": "The vendor of this account has no such call", "aiaccounts.hold_needed": "This call costs money, and none was kept aside for it",
         "aiaccounts.hold_refused": "The money kept aside does not stand for this call: it has ended, was used, or is for another person or account",
         "aiaccounts.two_vendors": "Two plugins describe a vendor of this name", "aiaccounts.bad_address": "The address is not a safe one to send a key to", "aiaccounts.key_needed": "A new address needs the key again",
@@ -820,10 +829,14 @@ impl Plugin for AiAccounts {
             }
             p
         };
+        let line_name = json!({"type": "string", "minLength": 8, "maxLength": 80, "description": "A name you make up. Nobody else can use your line"});
+        let line_params = json!({"type": "object", "maxProperties": 10, "additionalProperties": word(300), "description": "What goes behind the address, such as the model"});
+        let line_messages = json!({"type": "array", "maxItems": 200, "description": "Sent in this order", "items": {"type": "object", "additionalProperties": false, "properties": {"text": {"type": "string"}, "data": {"type": "string", "description": "Bytes, in base64"}}}});
+        let line_remember = json!({"type": "array", "maxItems": 5, "items": word(80), "description": "Pieces of text: the last message with each is in `last` of the answer, such as the one that says what it cost"});
         let answered = json!({"type": "object", "required": ["status", "body", "headers"], "properties": {"status": {"type": "integer"}, "body": {"description": "The JSON as it came, null when a refusal was in another form"}, "headers": {"type": "object", "properties": {"retry-after": {"type": "string"}}},
             "mime": {"type": "string"}, "data": {"type": "string", "description": "In base64, only with `raw` and only when the answer was not JSON"}}});
         serde_json::from_value(json!({
-            "id": ID, "version": "0.1.1", "name": "AI accounts", "namespaces": ["aiaccounts"],
+            "id": ID, "version": "0.1.2", "name": "AI accounts", "namespaces": ["aiaccounts"],
             "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
             "requires": {"capabilities": ["net", "secrets", "emit", "call:aiaccounts.follower"], "optional": ["call:aiaccounts.follower"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1", "aiaccounts.follower@^1"]},
             "imports": imports,
@@ -831,7 +844,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked about every second, also while the service is silent, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
                     "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
-                "aiaccounts.vendor": {"policy": "many", "version": "1.5.0", "input": {"type": "object"},
+                "aiaccounts.vendor": {"policy": "many", "version": "1.6.0", "input": {"type": "object"},
                 "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. A field `key_in` of the kind `choice` lets the person say in which header the key goes, the first of its `options` when they say nothing. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
@@ -840,8 +853,9 @@ impl Plugin for AiAccounts {
                     "max_as": {"type": "string", "enum": ["max_tokens", "max_completion_tokens"], "description": "What the `openai` format calls the most tokens an answer may have. Left out, max_completion_tokens at https://api.openai.com and max_tokens anywhere else"},
                     "charges": {"type": "boolean", "description": "It says in dollars what an answer cost, also when that is nothing"}, "charge_path": {"type": "string", "maxLength": 100, "description": "Where to ask what one answer cost; its name is put behind"},
                     "calls": {"type": "array", "maxItems": 20, "items": {"type": "object", "required": ["name", "method", "path", "paid"], "additionalProperties": false, "properties": {
-                        "name": {"type": "string", "minLength": 1, "maxLength": 40}, "method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "minLength": 2, "maxLength": 100, "description": "Below the address, such as /images: letters, digits, - _ . and slashes"},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 40}, "method": {"type": "string", "enum": ["GET", "POST", "SOCKET"], "description": "`SOCKET` is a line that stays open, for `aiaccounts.line`"}, "path": {"type": "string", "minLength": 2, "maxLength": 100, "description": "Below the address, such as /images: letters, digits, - _ . and slashes"},
                         "paid": {"type": "boolean", "description": "Whether it can cost money. It then goes only on money that was kept aside"},
+                        "protocol": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Only for a `SOCKET`: the subprotocol to ask for"},
                         "at": {"type": "string", "enum": ["address", "server"], "description": "Where the path starts. Left out, at the address. `server` is the root of the same server, and only for accounts at the vendor's own `address`"}}}},
                     "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
                     "fields": {"type": "array", "maxItems": 4, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
@@ -877,6 +891,13 @@ impl Plugin for AiAccounts {
                 "aiaccounts.owed.of": op("query", "aiaccounts.self", "One piece of work whose cost was not known when it ended", &json!({"type": "object", "required": ["account", "request"], "additionalProperties": false, "properties": {"account": id, "request": word(200), "any": {"type": "boolean"}}}), &done),
                 "aiaccounts.call": by_account("outbound", "Make one of the calls the vendor of an account declared, with the key of the account. Your own account needs the permission aiaccounts.use, a shared one aiaccounts.call; without it a shared one answers as if it were not there. A plugin that calls as itself reaches shared ones only. Answers what the service said, a refusal too. A paid one needs `hold`, the id of what you kept aside with budgets.reserve for this person, naming the account as its `item`; it carries one call. This writes nothing in Usage: whoever kept the money aside settles it. An error whose `outcome` is `no` cost nothing; one that is `unknown` may have been paid for. Calling again calls twice",
                     &json!({"type": "object", "required": ["account", "call"], "additionalProperties": false, "properties": limits(json!({"account": id, "hold": word(100)}))}), &answered),
+                "aiaccounts.line": by_account("outbound", "Open a line the vendor of an account declared as a `SOCKET`, with the key of the account, and hold it: this call ends when the line does. Meanwhile `aiaccounts.line.send` and `aiaccounts.line.next` use it by the name you give it here. The rights are those of `aiaccounts.call`. A line nobody takes anything from ends by itself",
+                    &json!({"type": "object", "required": ["account", "call", "line"], "additionalProperties": false, "properties": {"account": id, "call": word(40), "line": line_name, "params": line_params, "messages": line_messages, "remember": line_remember, "hold": word(100)}}),
+                    &json!({"type": "object", "required": ["opened", "ended"], "properties": {"opened": {"type": "boolean"}, "ended": {"type": "string", "description": "refused, closed (by the service), enough (you said so), left (nobody took anything), too_long, too_much, or broken"}, "status": {"type": "integer"}, "ms": {"type": "integer"}, "reason": {"type": "string"}, "last": {"type": "object"}}})),
+                "aiaccounts.line.send": by_account("outbound", "Send on a line you hold. `enough` ends it after this. `begin` waits for a line that is being opened", &json!({"type": "object", "required": ["line"], "additionalProperties": false, "properties": {"line": line_name, "begin": {"type": "boolean"}, "enough": {"type": "boolean"},
+                    "messages": line_messages}}), &json!({"type": "object", "required": ["sent"]})),
+                "aiaccounts.line.next": by_account("outbound", "What came on a line you hold, or wait for it", &json!({"type": "object", "required": ["line"], "additionalProperties": false, "properties": {"line": line_name, "begin": {"type": "boolean"}, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 20000}}}),
+                    &json!({"type": "object", "required": ["messages", "open"], "properties": {"messages": {"type": "array", "items": {"type": "object"}}, "open": {"type": "boolean"}, "ended": {"type": "object"}}})),
                 "aiaccounts.call.may": by_account("query", "Whether you may make a call, and whether it costs money (used by call, and asks for the same permissions)", &json!({"type": "object", "required": ["account", "call"], "additionalProperties": false, "properties": {"account": id, "call": word(40), "body": {"type": "object"}}}), &json!({"type": "object", "required": ["shared", "paid"]})),
                 "aiaccounts.import": op("outbound", "aiaccounts.import", "Bring a shared account that was kept elsewhere, under its own id. The service is not asked. One that is here already stays as it is", &bring(Value::Null), &brought),
                 "aiaccounts.import.permit": op("command", "aiaccounts.import", "Let the person you work for bring one private account of theirs, once and within five minutes, with `aiaccounts.mine.import`", &json!({"type": "object", "additionalProperties": false}), &json!({"type": "object", "required": ["permit"], "properties": {"permit": id}})),
@@ -893,7 +914,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.shared.forget": op("command", "aiaccounts.self", "Forget a shared account and its key", &only_id, &done),
                 "aiaccounts.shared.target": op("query", "aiaccounts.self", "Where a call on a shared account goes", &aim, &aimed),
                 "aiaccounts.shared.run": op("outbound", "aiaccounts.self", "Make a call with a shared key", &json!({"type": "object", "required": ["id"], "additionalProperties": false,
-                    "properties": limits(json!({"id": id, "model": word(200), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item, "session": session, "request": word(200)}))}), &done),
+                    "properties": limits(json!({"id": id, "line": line_name, "params": {"type": ["object", "null"]}, "first": {"type": ["array", "null"]}, "remember": {"type": ["array", "null"]}, "who": word(200), "model": word(200), "messages": messages, "max": max, "tools": tools, "thinking": thinking, "cache": cache, "item": item, "session": session, "request": word(200)}))}), &done),
                 "aiaccounts.owed.keep": op("command", "aiaccounts.self", "Remember to ask what one piece of work cost", &json!({"type": "object", "required": ["account", "entry", "request"], "additionalProperties": false, "properties": {"account": id, "entry": word(200), "request": word(200)}}), &done),
                 "aiaccounts.owed.list": op("query", "aiaccounts.self", "The work of one person on one account whose cost is not known yet", &json!({"type": "object", "required": ["account"], "additionalProperties": false, "properties": {"account": id}}), &json!({"type": "object", "required": ["owed"]})),
                 "aiaccounts.owed.done": op("command", "aiaccounts.self", "Its cost is known now", &json!({"type": "object", "required": ["id", "charged"], "additionalProperties": false, "properties": {"id": id, "charged": {"type": "number", "minimum": 0}}}), &done)
@@ -1087,6 +1108,17 @@ impl Plugin for AiAccounts {
             }
             reach(cx, p["shared"] == true, run)
         });
+        b.outbound("aiaccounts.line", |cx, i| {
+            let p = cx.call("aiaccounts.call.may", json!({"account": i["account"], "call": i["call"]}))?;
+            if p["paid"] == true {
+                on_hold(cx, &i)?;
+            }
+            // a shared key is opened by this plugin as itself, and the line is still that of whoever asked
+            let run = json!({"id": i["account"], "call": i["call"], "line": i["line"], "params": i["params"], "first": i["messages"], "remember": i["remember"], "who": cx.who().subject});
+            reach(cx, p["shared"] == true, run)
+        });
+        b.outbound("aiaccounts.line.send", |cx, i| lines::send(cx, &i));
+        b.outbound("aiaccounts.line.next", |cx, i| lines::next(cx, &i));
         b.op("aiaccounts.owed.keep", |tx, i| owe(tx, &i));
         b.op("aiaccounts.owed.list", |tx, i| owed(tx, &i));
         b.op("aiaccounts.owed.of", |tx, i| owed_of(tx, &i));

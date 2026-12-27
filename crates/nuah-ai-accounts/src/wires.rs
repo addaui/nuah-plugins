@@ -91,7 +91,7 @@ fn unreadable() -> Error {
     refusal(Category::Internal, "aiaccounts.bad_answer", "The service answered something that is not in the format this account speaks", "unknown")
 }
 
-fn no_answer(asked: bool) -> Error {
+pub(super) fn no_answer(asked: bool) -> Error {
     match asked {
         true => refusal(Category::Internal, "aiaccounts.no_answer", "The service did not answer. Whether it did the work, and charged for it, is not known", "unknown"),
         false => refusal(Category::Internal, "aiaccounts.no_answer", "The service did not answer", "no"),
@@ -528,6 +528,18 @@ impl Line<'_> {
 
     /// A call the vendor declared: `{status, body, headers}`, also when the service refused, because only the caller knows what its refusal
     /// means. Sent once, and never on to another address.
+    /// The request that opens a declared line.
+    pub fn asks(&self, to: &Value) -> NetRequest {
+        let mut req = self.request(text(to, "path"), None);
+        if to["at"] == "server" {
+            req.url = format!("{}/{}", origin(self.address), text(to, "path"));
+        }
+        if let Some(p) = to["protocol"].as_str() {
+            req = req.header("sec-websocket-protocol", p);
+        }
+        req
+    }
+
     pub fn call(&self, to: &Value, i: &Value) -> Result<Value> {
         let path = text(to, "path");
         let none = json!({});

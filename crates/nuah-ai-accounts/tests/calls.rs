@@ -65,14 +65,18 @@ impl Net for Near {
         assert!(r.url.starts_with("http://127.0.0.1:"), "a test wanted to leave this machine");
         self.0.fetch(r)
     }
+    fn open_socket(&self, r: &NetRequest) -> Result<NetOpened> {
+        assert!(r.url.starts_with("ws://127.0.0.1:"), "a test wanted to leave this machine");
+        self.0.open_socket(r)
+    }
 }
 
 struct Lab;
 impl Plugin for Lab {
     fn manifest(&self) -> Manifest {
         let c = |name: &str, method: &str, path: &str, paid: bool| json!({"name": name, "method": method, "path": path, "paid": paid});
-        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.4"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
-            {"id": "lab", "title": "Lab", "wire": "openai", "max_as": "max_completion_tokens", "calls": [c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
+        serde_json::from_value(json!({"id": "@test/lab", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.6"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+            {"id": "lab", "title": "Lab", "wire": "openai", "max_as": "max_completion_tokens", "calls": [c("talk", "SOCKET", "/talk", false), c("dear", "SOCKET", "/talk", true), c("images", "POST", "/images", true), c("key", "GET", "/key", false), c("out", "GET", "/../admin", false), c("ask", "GET", "/key?all=1", false)],
                 "fields": [{"key": "address", "title": "Address", "kind": "text", "required": true}, {"key": "key", "title": "Key", "kind": "secret", "required": true},
                     {"key": "key_in", "title": "Where", "kind": "choice", "required": false, "options": [{"value": "authorization", "title": "A"}, {"value": "x-api-key", "title": "B"}]}]}}]})).unwrap()
     }
@@ -84,8 +88,8 @@ impl Plugin for Lab {
 struct Fixed(String);
 impl Plugin for Fixed {
     fn manifest(&self) -> Manifest {
-        serde_json::from_value(json!({"id": "@test/fixed", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.5"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
-            {"id": "fixed", "title": "Fixed", "wire": "openai", "address": self.0, "calls": [{"name": "live", "method": "GET", "path": "/alpha/live/models", "paid": false, "at": "server"}],
+        serde_json::from_value(json!({"id": "@test/fixed", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.6"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+            {"id": "fixed", "title": "Fixed", "wire": "openai", "address": self.0, "calls": [{"name": "live", "method": "GET", "path": "/alpha/live/models", "paid": false, "at": "server"}, {"name": "talk", "method": "SOCKET", "path": "/alpha/live", "paid": false, "at": "server", "protocol": "with-costs"}],
                 "fields": [{"key": "key", "title": "Key", "kind": "secret", "required": true}]}}]})).unwrap()
     }
     fn bind(&self, b: &mut Bindings) {
@@ -618,4 +622,132 @@ fn openrouter_lists_its_live_models_beside_its_address() {
     let v = VendorOpenRouter.manifest();
     let calls = serde_json::to_value(&v).unwrap()["provides"][0]["data"]["calls"].clone();
     assert!(calls.as_array().unwrap().contains(&json!({"name": "live_models", "method": "GET", "path": "/api/alpha/realtime/models", "paid": false, "at": "server"})), "{calls}");
+}
+
+/// A service that speaks and listens on an open line: it says back what it hears, and `bye` ends it.
+fn talker() -> (String, Arc<Mutex<Vec<String>>>) {
+    use tungstenite::{accept_hdr, handshake::server::{Request, Response}, Message};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (at, got) = (format!("http://{}/v1", l.local_addr().unwrap()), Arc::new(Mutex::new(vec![])));
+    let g: Arc<Mutex<Vec<String>>> = got.clone();
+    std::thread::spawn(move || {
+        while let Ok((s, _)) = l.accept() {
+            let g = g.clone();
+            std::thread::spawn(move || {
+                #[allow(clippy::result_large_err)]
+                let Ok(mut ws) = accept_hdr(s, |r: &Request, mut a: Response| {
+                    g.lock().push(format!("{} {}", r.uri(), r.headers()["authorization"].to_str().unwrap()));
+                    if let Some(p) = r.headers().get("sec-websocket-protocol") {
+                        a.headers_mut().insert("sec-websocket-protocol", p.clone());
+                    }
+                    Ok(a)
+                }) else { return };
+                while let Ok(m) = ws.read() {
+                    if m.is_close() {
+                        g.lock().push("closed".into());
+                    }
+                    let _ = match &m {
+                        Message::Text(t) if t.as_str() == "bye" => ws.close(Some(tungstenite::protocol::CloseFrame { code: 1000.into(), reason: "bye".into() })),
+                        Message::Text(t) if t.as_str() == "key" => ws.send(Message::text(format!("your key is {KEY}"))),
+                        Message::Text(_) | Message::Binary(_) => ws.send(m),
+                        _ => Ok(()),
+                    };
+                }
+            });
+        }
+    });
+    (at, got)
+}
+/// Opens a line in the background, as the page of a call does.
+fn hold(w: &Arc<World>, who: &'static str, i: Value) -> std::thread::JoinHandle<Result<Value>> {
+    let w = w.clone();
+    std::thread::spawn(move || w.call(who, "aiaccounts.line", i))
+}
+
+#[test]
+fn a_line_stays_open_and_both_sides_speak() {
+    let (at, got) = talker();
+    let w = Arc::new(World::new());
+    for shared in [false, true] {
+        got.lock().clear();
+        let name = if shared { "line-0001-shared" } else { "line-0001-own" };
+        let id = w.account("ada", shared, &at);
+        let held = hold(&w, "ada", json!({"account": id, "call": "talk", "line": name, "params": {"model": "in/stt 1:free"}, "messages": [{"text": "first"}], "remember": ["cost", "nowhere"]}));
+        let line = |more: Value| {
+            let mut i = json!({"line": name});
+            i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            i
+        };
+        w.ok("ada", "aiaccounts.line.send", line(json!({"begin": true, "messages": [{"text": "hello"}, {"data": "AQID"}, {"text": "key"}]})));
+        let mut came = vec![];
+        while came.len() < 4 {
+            came.extend(w.ok("ada", "aiaccounts.line.next", line(json!({"wait_ms": 5000})))["messages"].as_array().unwrap().clone());
+        }
+        assert_eq!(came, [json!({"text": "first"}), json!({"text": "hello"}), json!({"data": "AQID"}), json!({"text": "your key is [secret]"})]);
+        assert!(got.lock()[0].starts_with(&format!("/v1/talk?model=in/stt%201:free Bearer {KEY}")), "{:?}", got.lock());
+        // it is nobody else's, and its name is taken while it is open
+        assert_eq!(why(w.call("kim", "aiaccounts.line.next", line(json!({})))), "aiaccounts.no_line");
+        assert_eq!(why(w.call("ada", "aiaccounts.line", json!({"account": id, "call": "talk", "line": name}))), "aiaccounts.line_taken");
+        // the service ends it, and that can be read once more by whoever waits
+        w.ok("ada", "aiaccounts.line.send", line(json!({"messages": [{"text": "cost 1"}, {"text": "cost 2"}, {"text": "bye"}]})));
+        let mut end = json!({"open": true});
+        while end["open"] == true {
+            end = w.ok("ada", "aiaccounts.line.next", line(json!({"wait_ms": 5000})));
+        }
+        assert_eq!((end["open"].clone(), end["ended"]["ended"].clone(), end["ended"]["code"].clone()), (json!(false), json!("closed"), json!(1000)));
+        let done = held.join().unwrap().unwrap();
+        assert_eq!((done["opened"].clone(), done["reason"].clone(), done["last"].clone()), (json!(true), json!("bye"), json!({"cost": "cost 2"})));
+        assert_eq!(why(w.call("ada", "aiaccounts.line.send", line(json!({"messages": []})))), "aiaccounts.no_line");
+    }
+    w.nowhere(KEY);
+}
+
+#[test]
+fn a_line_at_the_vendors_own_server_asks_for_its_protocol() {
+    let (at, got) = talker();
+    let w = Arc::new(World::beside(true, Some(Arc::new(Fixed(at.clone())))));
+    let i = json!({"vendor": "fixed", "title": "Here", "address": at, "key": KEY});
+    let id = w.core.call_as(&Identity::new("ada", "ada", &["admin"]), "aiaccounts.mine.keep", i, None).unwrap().output["id"].clone();
+    let r = w.ok("ada", "aiaccounts.line", json!({"account": id, "call": "talk", "line": "line-0005", "messages": [{"text": "bye"}]}));
+    assert_eq!((r["opened"].clone(), r["ended"].clone()), (json!(true), json!("closed")));
+    assert!(got.lock()[0].starts_with("/alpha/live "), "{:?}", got.lock());
+}
+
+#[test]
+fn enough_ends_a_line_after_the_last_word() {
+    let (at, got) = talker();
+    let w = Arc::new(World::new());
+    let id = w.account("ada", false, &at);
+    let held = hold(&w, "ada", json!({"account": id, "call": "talk", "line": "line-0002", "remember": ["cost"]}));
+    w.ok("ada", "aiaccounts.line.send", json!({"line": "line-0002", "begin": true, "messages": [{"text": "last cost"}], "enough": true}));
+    let done = held.join().unwrap().unwrap();
+    // what the service said after it was enough still counts
+    assert_eq!((done["ended"].clone(), done["last"].clone()), (json!("enough"), json!({"cost": "last cost"})));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(got.lock().last().unwrap(), "closed");
+}
+
+#[test]
+fn a_line_needs_the_rights_and_the_money_of_a_call_and_is_not_one() {
+    let (at, got) = talker();
+    let w = Arc::new(World::new());
+    let (own, shared) = (w.account("ada", false, &at), w.account("ada", true, &at));
+    let line = |account: &str, call: &str| json!({"account": account, "call": call, "line": "line-0003"});
+    // kim may not call with shared accounts
+    assert_eq!(why(w.call("kim", "aiaccounts.line", line(&shared, "talk"))), "aiaccounts.not_found");
+    assert_eq!(why(w.call("ada", "aiaccounts.line", line(&own, "dear"))), "aiaccounts.hold_needed");
+    assert_eq!(why(w.call("ada", "aiaccounts.line", line(&own, "key"))), "aiaccounts.no_such_call");
+    assert_eq!(why(w.call("ada", "aiaccounts.call", json!({"account": own, "call": "talk"}))), "aiaccounts.no_such_call");
+    assert!(got.lock().is_empty());
+}
+
+#[test]
+fn a_refused_line_says_with_what() {
+    let (at, _) = server(vec![page("402 Payment Required", "", "{}")]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    let r = w.ok("ada", "aiaccounts.line", json!({"account": id, "call": "talk", "line": "line-0004"}));
+    assert_eq!((r["opened"].clone(), r["ended"].clone(), r["status"].clone()), (json!(false), json!("refused"), json!(402)));
+    let end = w.ok("ada", "aiaccounts.line.next", json!({"line": "line-0004"}));
+    assert_eq!(end["ended"]["status"], 402);
 }

@@ -114,6 +114,9 @@
         "aiaccounts.import",
         "aiaccounts.import.permit",
         "aiaccounts.kinds",
+        "aiaccounts.line",
+        "aiaccounts.line.next",
+        "aiaccounts.line.send",
         "aiaccounts.list",
         "aiaccounts.mine.forget",
         "aiaccounts.mine.import",
@@ -184,7 +187,7 @@
         ]
       },
       "settings_schema": null,
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "crate": "nuah-ai-accounts",
@@ -457,6 +460,14 @@
                 "name": "live_models",
                 "paid": false,
                 "path": "/api/alpha/realtime/models"
+              },
+              {
+                "at": "server",
+                "method": "SOCKET",
+                "name": "live",
+                "paid": true,
+                "path": "/api/alpha/realtime",
+                "protocol": "openrouter-events"
               }
             ],
             "charge_path": "generation?id=",
@@ -482,13 +493,13 @@
       "requires": {
         "capabilities": [],
         "extension_points": [
-          "aiaccounts.vendor@^1.5"
+          "aiaccounts.vendor@^1.6"
         ],
         "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-appearance",
