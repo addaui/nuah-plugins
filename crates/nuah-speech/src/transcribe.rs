@@ -5,6 +5,8 @@ use crate::*;
 pub const MAX_BYTES: usize = 4 << 20;
 /// The kinds of sound taken, and the end of the name each is sent under.
 pub const SOUNDS: [(&str, &str); 6] = [("audio/webm", "webm"), ("audio/ogg", "ogg"), ("audio/mp4", "mp4"), ("audio/mpeg", "mp3"), ("audio/wav", "wav"), ("audio/x-wav", "wav")];
+/// The fewest bytes a second of speech takes in any of these kinds: how long a sound is, is not known here, only how long it can be.
+const LEAST_A_SECOND: f64 = 750.0;
 const POINT: &str = "transcribe.engine";
 const NS: &str = "transcribe";
 
@@ -12,7 +14,10 @@ fn engines(tx: &mut Tx) -> Result<Vec<Value>> {
     let mut out = vec![];
     for (plugin, d, said) in ready(tx, POINT)? {
         let id = format!("{plugin}:{}", text(&d, "id"));
-        let one = json!({"id": id, "title": d["title"], "op": d["op"], "plugin": plugin});
+        let mut one = json!({"id": id, "title": d["title"], "op": d["op"], "plugin": plugin});
+        if said["price"].is_object() {
+            one["price"] = said["price"].clone();
+        }
         match said["models"].as_array() {
             None => out.push(one),
             Some(names) => out.extend(names.iter().filter_map(|n| n.as_str()).map(|n| {
@@ -77,14 +82,14 @@ impl Plugin for Transcribe {
         let mut imports = nuah_spending::imports();
         imports["files"] = json!({"plugin": "@nuah/files", "version": ">=0.2, <1", "operations": ["files.info", "files.read"], "optional": true});
         manifest(json!({
-            "id": "@nuah/transcribe", "version": "0.2.0", "name": "Speech to text", "namespaces": ["transcribe"],
+            "id": "@nuah/transcribe", "version": "0.3.0", "name": "Speech to text", "namespaces": ["transcribe"],
             "description": "Turns a sound into text, with whichever plugin can",
             "requires": {"capabilities": ["call:transcribe.engine"], "extension_points": ["transcribe.engine@^1"]},
             "imports": imports,
-            "defines": {"extension_points": {"transcribe.engine": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
-                "description": "Turns a sound into text. `op` is the plugin's own outbound operation, stands under `operations` of the entry too, and is for this plugin only (its permission is by default `plugin:@nuah/transcribe`): it takes {mime, data (base64), name, model?}, at most 4 MB, answers {text}, and fails with a reason that ends in `.unreachable`, `.refused` or `.bad_answer`. The answer at the point says whether it is set up, and names its models when it has several; `model` is one of those",
+            "defines": {"extension_points": {"transcribe.engine": {"policy": "many", "version": "1.2.0", "input": {"type": "object"},
+                "description": "Turns a sound into text. `op` is the plugin's own outbound operation, stands under `operations` of the entry too, and is for this plugin only (its permission is by default `plugin:@nuah/transcribe`): it takes {mime, data (base64), name, model?}, at most 4 MB, answers {text}, and fails with a reason that ends in `.unreachable`, `.refused` or `.bad_answer`. The answer at the point says whether it is set up, and names its models when it has several; `model` is one of those. It may name the `price` of one second; an answer with a `cost` ({amount, currency}), as the vendor charged it, goes before that",
                 "data": offer_data(),
-                "output": {"type": "object", "required": ["ready"], "properties": {"ready": {"type": "boolean"}, "models": {"type": "array", "maxItems": 100, "items": {"type": "string"}}}}}}},
+                "output": {"type": "object", "required": ["ready"], "properties": {"ready": {"type": "boolean"}, "models": {"type": "array", "maxItems": 100, "items": {"type": "string"}}, "price": price()}}}}},
             "permissions": {"transcribe.use": {"description": "Have a sound turned into text", "default": ["admin", "member"]}},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "engine": {"type": "string", "maxLength": 300, "title": "Which one to use", "description": "The id of one, as transcribe.engines lists it. Needed when there are several", "x-tier": "owner", "x-apply": "live"}}},
@@ -134,7 +139,7 @@ impl Plugin for Transcribe {
             if engine["name"].is_string() {
                 ask["model"] = engine["name"].clone();
             }
-            let got = work(cx, NS, &engine, ask, json!({"bytes": bytes}), file.map(|id| json!({"type": "files.file", "id": id})))?;
+            let got = work(cx, NS, &engine, ask, json!({"bytes": bytes}), (bytes as f64 / LEAST_A_SECOND).ceil(), file.map(|id| json!({"type": "files.file", "id": id})))?;
             Ok(json!({"text": got["text"]}))
         });
     }

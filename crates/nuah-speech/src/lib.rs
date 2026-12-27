@@ -26,6 +26,11 @@ pub(crate) fn manifest(v: Value) -> Manifest {
     serde_json::from_value(v).expect("a valid manifest")
 }
 
+/// What one letter or one second costs, as a plugin may say in its answer at either point.
+pub(crate) fn price() -> Value {
+    json!({"type": "object", "required": ["amount", "currency"], "additionalProperties": false, "properties": {"amount": {"type": "number", "minimum": 0}, "currency": {"type": "string", "maxLength": 3}}})
+}
+
 /// What a plugin says about itself at either point, without code.
 pub(crate) fn offer_data() -> Value {
     json!({"type": "object", "required": ["id", "title", "op"], "additionalProperties": false, "properties": {
@@ -64,7 +69,7 @@ pub(crate) fn named(s: &Value, k: &str) -> Vec<String> {
 
 /// One of the list as a person sees it.
 pub(crate) fn shown(mut v: Value) -> Value {
-    v.as_object_mut().map(|o| (o.remove("op"), o.remove("plugin")));
+    v.as_object_mut().map(|o| (o.remove("op"), o.remove("plugin"), o.remove("price")));
     v
 }
 
@@ -88,11 +93,15 @@ pub(crate) fn reasons(ns: &str, more: &[(&str, &str)]) -> Value {
     Value::Object(shared.iter().chain(more).map(|(k, v)| (format!("{ns}.{k}"), json!(v))).collect())
 }
 
-/// One paid piece of work at a vendor's plugin: the money is kept aside, then the work, then what became of it. No vendor here says what it
-/// costs, so an administrator gives a price for one, or limits that stop say no.
-pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Value, item: Option<Value>) -> Result<Value> {
+/// One paid piece of work at a vendor's plugin: the money is kept aside, then the work, then what became of it. `times` is how many letters or
+/// seconds it can be at most. A vendor's plugin that knows no price leaves it to the one an administrator gave, or limits that stop say no.
+pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Value, times: f64, item: Option<Value>) -> Result<Value> {
     let item = item.as_ref().map(|i| (text(i, "type"), text(i, "id")));
-    let kept = match nuah_spending::reserve(cx, Spend { source: ns, what: text(by, "id"), times: 1, item, most: Most::Unknown }) {
+    let most = match (by["price"]["amount"].as_f64(), by["price"]["currency"].as_str()) {
+        (Some(one), Some(currency)) => Most::UpTo { amount: one * times, currency },
+        _ => Most::Unknown,
+    };
+    let kept = match nuah_spending::reserve(cx, Spend { source: ns, what: text(by, "id"), times: 1, item, most }) {
         Ok(kept) => kept,
         Err(Stopped::Refused { reason, .. }) => return Err(refuse(Category::Denied, ns, "over_budget", "the budget for this is used up").with_params(json!({"why": reason}))),
         Err(Stopped::Unknown) => return Err(nuah_spending::unknown(ns)),
@@ -103,7 +112,7 @@ pub(crate) fn work(cx: &Outbound, ns: &str, by: &Value, input: Value, units: Val
         kept.nothing_spent(cx);
     } else {
         // called as this plugin, a vendor can only spend what the administrator set up for everyone
-        kept.spent(cx, Used { units, cost: None, ok: done.is_ok(), shared: true });
+        kept.spent(cx, Used { units, cost: done.as_ref().ok().map(|d| d["cost"].clone()).filter(Value::is_object), ok: done.is_ok(), shared: true });
     }
     done.map_err(|e| told(ns, &e))
 }

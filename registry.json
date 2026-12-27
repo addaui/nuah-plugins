@@ -438,6 +438,18 @@
                 "name": "search",
                 "paid": true,
                 "path": "/chat/completions"
+              },
+              {
+                "method": "POST",
+                "name": "speech",
+                "paid": true,
+                "path": "/audio/speech"
+              },
+              {
+                "method": "POST",
+                "name": "transcriptions",
+                "paid": true,
+                "path": "/audio/transcriptions"
               }
             ],
             "charge_path": "generation?id=",
@@ -469,7 +481,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-appearance",
@@ -4502,7 +4514,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-speech",
@@ -4956,7 +4968,7 @@
         },
         "type": "object"
       },
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-speech",

@@ -23,7 +23,10 @@ fn voices(tx: &mut Tx) -> Result<Vec<Value>> {
     let mut out = vec![];
     for (plugin, data, said) in ready(tx, POINT)? {
         let id = format!("{plugin}:{}", text(&data, "id"));
-        let one = json!({"id": id, "title": data["title"], "op": data["op"], "plugin": plugin});
+        let mut one = json!({"id": id, "title": data["title"], "op": data["op"], "plugin": plugin});
+        if said["price"].is_object() {
+            one["price"] = said["price"].clone();
+        }
         match said["voices"].as_array() {
             None => out.push(one),
             Some(names) => out.extend(names.iter().filter_map(|n| n.as_str()).map(|n| {
@@ -57,14 +60,14 @@ impl Plugin for Speak {
         let mut imports = nuah_spending::imports();
         imports["prefs"] = json!({"plugin": "@nuah/prefs", "version": ">=0.5, <1", "operations": ["prefs.get"], "optional": true});
         manifest(json!({
-            "id": "@nuah/speak", "version": "0.1.0", "name": "Reading aloud", "namespaces": ["speak"],
+            "id": "@nuah/speak", "version": "0.2.0", "name": "Reading aloud", "namespaces": ["speak"],
             "description": "Reads any text aloud, with a voice of whichever plugin has one",
             "requires": {"capabilities": ["call:speak.voice"], "extension_points": ["speak.voice@^1"]},
             "imports": imports,
-            "defines": {"extension_points": {"speak.voice": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                "description": "Voices that read a text aloud. `op` is the plugin's own outbound operation, stands under `operations` of the entry too, and is for this plugin only (its permission is by default `plugin:@nuah/speak`): it takes {text, voice?}, at most 4096 letters, answers {mime, data (base64)}, and fails with a reason that ends in `.unreachable`, `.refused` or `.bad_answer`. The answer at the point says whether it is set up, and names its voices when it has several; `voice` is one of those",
+            "defines": {"extension_points": {"speak.voice": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                "description": "Voices that read a text aloud. `op` is the plugin's own outbound operation, stands under `operations` of the entry too, and is for this plugin only (its permission is by default `plugin:@nuah/speak`): it takes {text, voice?}, at most 4096 letters, answers {mime, data (base64)}, and fails with a reason that ends in `.unreachable`, `.refused` or `.bad_answer`. The answer at the point says whether it is set up, and names its voices when it has several; `voice` is one of those. It may name the `price` of one letter, which is then what a reading counts as; an answer with a `cost` ({amount, currency}), as the vendor charged it, goes before that",
                 "data": offer_data(),
-                "output": {"type": "object", "required": ["ready"], "properties": {"ready": {"type": "boolean"}, "voices": {"type": "array", "maxItems": 100, "items": {"type": "string"}}}}}}},
+                "output": {"type": "object", "required": ["ready"], "properties": {"ready": {"type": "boolean"}, "voices": {"type": "array", "maxItems": 100, "items": {"type": "string"}}, "price": price()}}}}},
             "permissions": {"speak.use": {"description": "Have text read aloud", "default": ["admin", "member"]}},
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "voice": {"type": "string", "maxLength": 300, "title": "Voice for whoever chose none", "description": "The id of a voice, as speak.voices lists it. Needed when several plugins have voices", "x-tier": "owner", "x-apply": "live"}}},
@@ -113,7 +116,7 @@ impl Plugin for Speak {
             if voice["name"].is_string() {
                 ask["voice"] = voice["name"].clone();
             }
-            let got = work(cx, "speak", &voice, ask, json!({"letters": words.chars().count()}), None)?;
+            let got = work(cx, "speak", &voice, ask, json!({"letters": words.chars().count()}), words.chars().count() as f64, None)?;
             Ok(json!({"mime": got["mime"], "data": got["data"], "cut": words.len() < all.len()}))
         });
     }
