@@ -6,6 +6,8 @@
 //!
 //! [ADR 0145]: https://madar.addaui.com/#/p/c732d1c1f2a8405da02ddc3cf964557c?tab=knowledge&page=019c1e2dc7714c8f969d13686678351a
 
+#![recursion_limit = "256"]
+
 use nuah_kernel::*;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -66,7 +68,7 @@ impl Plugin for Channels {
     fn manifest(&self) -> Manifest {
         let kind_in = json!({"type": "object", "required": ["kind", "id"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}}, "additionalProperties": false});
         manifest(json!({
-            "id": "@nuah/channels", "version": "0.2.0", "name": "Channels", "namespaces": ["channels"],
+            "id": "@nuah/channels", "version": "0.3.0", "name": "Channels", "namespaces": ["channels"],
             "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
             "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1"]},
             "provides": [{"extension_point": "actions.action", "optional": true, "operations": ["channels.message"], "data": {"actions": [
@@ -75,8 +77,8 @@ impl Plugin for Channels {
             "defines": {"extension_points": {
                 "channels.kind": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                     "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. A kind and a field may add `words`, the same words by language: {title: {en, ar?}, description: {en, ar?}} and {label: {en, ar?}, help: {en, ar?}}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
-                "channels.inbound": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
-                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection"},
+                "channels.inbound": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
+                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection. One that also answers `more: true` is told of the topic, the pressed button and its message ({topic, press, message}); the others never hear of a press, and get the first 1000 characters"},
                 "channels.topic": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                     "description": "What a product can tell a person about. Input {}; each provider answers {topics: [{topic, title, description, default, words?}]}; `words` says the same by language: {title: {en, ar?}, description: {en, ar?}}"}}},
             "permissions": {"channels.use": {"description": "Manage your own channels and be notified through them", "default": ["admin", "member"]}},
@@ -95,14 +97,16 @@ impl Plugin for Channels {
                 "channels.record": {"kind": "command", "permission": "channels.use", "description": "Note a delivery (used by channels.notify)",
                     "input": {"type": "object", "required": ["topic", "ok"], "properties": {"topic": {"type": "string"}, "kind": {"type": "string"}, "label": {"type": "string"}, "ok": {"type": "boolean"}, "error": {"type": "string"}, "title": {"type": "string"}}, "additionalProperties": false}},
                 "channels.notify": {"kind": "outbound", "permission": "channels.use", "description": "Tell the person something on the channels they chose for the topic; a failing channel never fails the caller",
-                    "input": {"type": "object", "required": ["topic", "text"], "properties": {"topic": {"type": "string", "maxLength": 80}, "title": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": 3000}, "link": {"type": "string", "maxLength": 500}, "reply_hint": {"type": "string", "maxLength": 300}}, "additionalProperties": false}},
+                    "input": {"type": "object", "required": ["topic", "text"], "properties": {"topic": {"type": "string", "maxLength": 80}, "title": {"type": "string", "maxLength": 200}, "text": {"type": "string", "maxLength": 3000}, "link": {"type": "string", "maxLength": 500}, "reply_hint": {"type": "string", "maxLength": 300},
+                        "buttons": {"type": "array", "maxItems": 8, "description": "Answers to press, on a kind that says `buttons: true`; the hint is left out there", "items": {"type": "object", "required": ["title", "press"], "properties": {"title": {"type": "string", "maxLength": 100}, "press": {"type": "string", "maxLength": 64}, "style": {"type": "string", "enum": ["primary", "success", "danger"]}}, "additionalProperties": false}}}, "additionalProperties": false}},
                 "channels.message": {"kind": "outbound", "permission": "channels.use", "description": "Send yourself a message on the channels you chose for the topic `message`, or on all of them; refused when it reached none",
                     "input": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 3000}, "title": {"type": "string", "maxLength": 200}}, "additionalProperties": false},
                     "output": {"type": "object", "required": ["sent", "failed"], "properties": {"sent": {"type": "integer"}, "failed": {"type": "integer"}}},
                     "reasons": {"channels.nowhere": "You have no channel that is on for this", "channels.limited": "You were sent as many messages as one hour may bring", "channels.not_sent": "None of your channels took the message"}},
                 "channels.handlers": {"kind": "query", "permission": "channels.use", "description": "The operations that handle what a person writes (used by channels.receive)"},
                 "channels.receive": {"kind": "outbound", "permission": "channels.use", "description": "Words a person wrote on one of their connections: a product's handler decides what they mean and the reply goes back on that connection",
-                    "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 1000}}, "additionalProperties": false}},
+                    "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 4096},
+                        "topic": {"type": "string", "maxLength": 100, "description": "The part of the chat it was written in"}, "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; there are no words then"}, "message": {"type": "string", "maxLength": 100, "description": "The message the button is on"}}, "additionalProperties": false}},
                 "channels.test": {"kind": "outbound", "permission": "channels.use", "description": "Send a test message to one of your connections",
                     "input": kind_in}
             }
@@ -157,7 +161,7 @@ impl Plugin for Channels {
             for k in kinds_of(tx) {
                 for c in k["connections"].as_array().into_iter().flatten().filter(|c| c["enabled"] != false) {
                     if chosen.as_ref().is_none_or(|ch| ch.iter().any(|x| x == text(c, "id"))) {
-                        targets.push(json!({"kind": k["kind"], "id": c["id"], "label": c["label"], "send_op": k["ops"]["send"], "inbound": k["inbound"] == true}));
+                        targets.push(json!({"kind": k["kind"], "id": c["id"], "label": c["label"], "send_op": k["ops"]["send"], "inbound": k["inbound"] == true, "buttons": k["buttons"] == true}));
                     }
                 }
             }
@@ -182,11 +186,17 @@ impl Plugin for Channels {
             let (mut sent, mut failed) = (0, 0);
             for t in plan["targets"].as_array().into_iter().flatten() {
                 // a hint on how to answer goes only where an answer can come back
+                let press = t["buttons"] == true && i["buttons"].as_array().is_some_and(|b| !b.is_empty());
                 let said = match text(&i, "reply_hint") {
+                    _ if press => text(&i, "text").to_string(),
                     h if t["inbound"] == true && !h.is_empty() => format!("{}\n{h}", text(&i, "text")),
                     _ => text(&i, "text").to_string(),
                 };
-                let r = cx.call(text(t, "send_op"), json!({"id": t["id"], "title": i["title"], "text": said, "link": i["link"]}));
+                let mut message = json!({"id": t["id"], "title": i["title"], "text": said, "link": i["link"]});
+                if press {
+                    message["buttons"] = json!([i["buttons"]]);
+                }
+                let r = cx.call(text(t, "send_op"), message);
                 let (ok, error) = match &r {
                     Ok(_) => (true, String::new()),
                     Err(e) => (false, e.message.chars().take(300).collect()),
@@ -209,8 +219,17 @@ impl Plugin for Channels {
             }
         });
         b.op("channels.handlers", |tx, _| {
-            let ops: Vec<Value> = answers(tx, "channels.inbound", "op").into_iter().filter(|o| o.is_string()).collect();
-            Ok(json!({"ops": ops}))
+            let all = tx.extension_call("channels.inbound", json!({})).unwrap_or_default();
+            let (mut ops, mut more) = (vec![], vec![]);
+            for out in all.as_array().into_iter().flatten().filter(|a| a["ok"] == true).map(|a| &a["output"]) {
+                // one operation, or a list of them
+                let named: Vec<Value> = out["op"].as_array().cloned().unwrap_or_else(|| vec![out["op"].clone()]).into_iter().filter(|o| o.is_string()).collect();
+                if out["more"] == true {
+                    more.extend(named.iter().cloned());
+                }
+                ops.extend(named);
+            }
+            Ok(json!({"ops": ops, "more": more}))
         });
         b.outbound("channels.receive", |cx, i| {
             let kinds = cx.call("channels.kinds", json!({}))?;
@@ -219,12 +238,25 @@ impl Plugin for Channels {
             let handlers = cx.call("channels.handlers", json!({}))?;
             for op in handlers["ops"].as_array().into_iter().flatten().filter_map(|o| o.as_str()) {
                 // a handler that fails is passed over, so one broken product plugin cannot silence the others
-                let Ok(r) = cx.call(op, json!({"kind": i["kind"], "id": i["id"], "label": label, "text": i["text"]})) else { continue };
+                let more = handlers["more"].as_array().is_some_and(|m| m.iter().any(|o| o == op));
+                if !more && !text(&i, "press").is_empty() {
+                    continue;
+                }
+                let words = if more { text(&i, "text").to_string() } else { text(&i, "text").chars().take(1000).collect() };
+                let mut said = json!({"kind": i["kind"], "id": i["id"], "label": label, "text": words});
+                for k in ["topic", "press", "message"].into_iter().filter(|k| more && i[*k].is_string()) {
+                    said[k] = i[k].clone();
+                }
+                let Ok(r) = cx.call(op, said) else { continue };
                 if r["handled"] != true {
                     continue;
                 }
                 let reply = text(&r, "reply");
-                let replied = !reply.is_empty() && cx.call(text(&k["ops"], "send"), json!({"id": i["id"], "text": reply})).is_ok();
+                let mut back = json!({"id": i["id"], "text": reply});
+                if !text(&i, "topic").is_empty() {
+                    back["topic"] = i["topic"].clone();
+                }
+                let replied = !reply.is_empty() && cx.call(text(&k["ops"], "send"), back).is_ok();
                 return Ok(json!({"handled": true, "replied": replied}));
             }
             Ok(json!({"handled": false, "replied": false}))

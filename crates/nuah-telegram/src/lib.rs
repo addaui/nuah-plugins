@@ -36,7 +36,13 @@ pub const KEEP: usize = 300;
 pub(crate) const TEXT_LIMIT: usize = 4096;
 pub(crate) const NAME_LIMIT: usize = 100;
 /// The longest text `channels.receive` takes.
-const HAND_ON: usize = 1000;
+const HAND_ON: usize = TEXT_LIMIT;
+/// The longest message with formatting Telegram takes, in bytes.
+pub(crate) const RICH_LIMIT: usize = 32_768;
+/// The longest wait Telegram may ask for that is waited out here.
+const PATIENCE_S: u64 = 10;
+/// What the Stop button of a draft stands for.
+pub const STOP: &str = "stop";
 const MAX_BOTS: usize = 10;
 const DAY_MS: i64 = 86_400_000;
 const CODE_MS: i64 = 60 * 60 * 1000;
@@ -129,6 +135,17 @@ fn token_ok(t: &str) -> bool {
 /// One call to Telegram; `None` when no answer came. The address holds the token, so nothing of the request or of a network error is ever
 /// told, and the token is taken out of what Telegram says.
 fn ask(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
+    match ask_once(cx, given_for, token, method, query, body.clone()) {
+        // it was not done, and Telegram says when to come again
+        Err(e) if is(&e, "telegram.slow_down") && e.params["seconds"].as_u64().is_some_and(|s| s <= PATIENCE_S) => {
+            std::thread::sleep(std::time::Duration::from_secs(e.params["seconds"].as_u64().unwrap_or(1)));
+            ask_once(cx, given_for, token, method, query, body)
+        }
+        r => r,
+    }
+}
+
+fn ask_once(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
     let (api, origin) = service(&cx.settings()).ok_or_else(bad_api)?;
     if origin != given_for {
         return Err(api_changed());
@@ -159,6 +176,11 @@ fn ask(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, b
     let why = short(&text(&v, "description").replace(token, "…").replace(secret, "…"), 200);
     Err(match r.status {
         401 => needs_key(),
+        429 => {
+            let mut e = fail(Category::Conflict, "telegram.slow_down", "Telegram asks to wait before the next message");
+            e.params["seconds"] = json!(v["parameters"]["retry_after"].as_u64().unwrap_or(1));
+            e
+        }
         409 => fail(Category::Conflict, "telegram.webhook", "Another program reads this bot's messages"),
         _ => fail(Category::Invalid, "telegram.refused", &format!("Telegram refused: {why}")),
     })
@@ -383,20 +405,27 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
     let own = text(&i, "kind") == "private" && chat == home(&d);
     let linked = own || tx.get(PLACES, &format!("{}:{chat}", d.id))?.is_some();
     // Telegram tells whole seconds
-    let late = number(&i, "at") + 999 < d.body["since"].as_i64().or(d.body["created"].as_i64()).unwrap_or(0);
+    let press = text(&i, "press");
+    let late = press.is_empty() && number(&i, "at") + 999 < d.body["since"].as_i64().or(d.body["created"].as_i64()).unwrap_or(0);
     let key = format!("{}:{chat}:{}", d.id, text(&i, "message"));
     let id = d.id.clone();
     tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
-    if !linked || late || said.is_empty() || tx.get(RECEIVED, &key)?.is_some() {
+    // a button is the owner's to press, in their own chat
+    let empty = if press.is_empty() { said.is_empty() } else { !own };
+    if !linked || late || empty || tx.get(RECEIVED, &key)?.is_some() {
         return dropped;
     }
     let state = if own && tx.provider("channels").is_some() { "waiting" } else { "kept" };
-    tx.put(
-        RECEIVED,
-        &key,
-        json!({"connection": id, "chat": chat, "title": text(&i, "title"), "from": text(&i, "from"), "text": said, "at": number(&i, "at").max(0), "state": state, "changed": now}),
-        Expect::Absent,
-    )?;
+    let mut kept = json!({"connection": id, "chat": chat, "title": text(&i, "title"), "from": text(&i, "from"), "text": said, "at": number(&i, "at").max(0), "state": state, "changed": now});
+    for k in ["topic", "press", "on"] {
+        if !text(&i, k).is_empty() {
+            kept[k] = i[k].clone();
+        }
+    }
+    tx.put(RECEIVED, &key, kept, Expect::Absent)?;
+    if !press.is_empty() {
+        return Ok(json!({"received": true}));
+    }
     for old in tx.query(RECEIVED, &Query::new().eq("connection", id.as_str()).desc("at").offset(KEEP).limit(50))?.items {
         if old.body["state"] != "waiting" {
             tx.delete(RECEIVED, &old.id)?;
@@ -408,13 +437,25 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
 }
 
 /// What one update says, or nothing when it is not a message with words.
-fn read(id: &str, u: &Value) -> Value {
+fn read(id: &str, u: &Value, now: i64) -> Value {
+    let number_of = |v: &Value| v.as_i64().map(|n| n.to_string()).unwrap_or_default();
+    let (pressed, ended) = (&u["callback_query"], &u["stopped_message_generation"]);
+    if pressed.is_object() || ended.is_object() {
+        let (on, press, key) = if pressed.is_object() { (&pressed["message"], text(pressed, "data"), text(pressed, "id").to_string()) } else { (ended, STOP, format!("stop{}", number_of(&u["update_id"]))) };
+        let mut out = json!({"id": id, "update": u["update_id"], "chat": number_of(&on["chat"]["id"]), "kind": text(&on["chat"], "type"), "title": "", "from": "", "message": short(&format!("press:{key}"), 100), "at": now, "text": "",
+            "press": short(press, 64), "topic": number_of(&on["message_thread_id"]), "on": number_of(&on["message_id"])});
+        if text(&out, "chat").is_empty() {
+            out["chat"] = json!("0");
+        }
+        return out;
+    }
     let m = if u["message"].is_object() { &u["message"] } else { &u["channel_post"] };
     let chat = &m["chat"];
     let name = |v: &Value| short(["title", "first_name", "username"].iter().map(|k| text(v, k)).find(|s| !s.is_empty()).unwrap_or(""), NAME_LIMIT);
     let said = if text(m, "text").is_empty() { text(m, "caption") } else { text(m, "text") };
     json!({"id": id, "update": u["update_id"], "chat": chat["id"].as_i64().unwrap_or(0).to_string(), "kind": text(chat, "type"), "title": name(chat), "from": name(&m["from"]),
-        "message": m["message_id"].as_i64().unwrap_or(0).to_string(), "at": number(m, "date") * 1000, "text": fitted(said).0})
+        "message": m["message_id"].as_i64().unwrap_or(0).to_string(), "at": number(m, "date") * 1000, "text": fitted(said).0,
+        "topic": number_of(&m["message_thread_id"])})
 }
 
 /// Fetch what is new and take it in, in Telegram's order.
@@ -433,7 +474,7 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
     }
     let Some((origin, token)) = kept_token(cx, id)? else { return Ok(0) };
     let from = look["offset"].as_i64().map(|o| format!("&offset={o}")).unwrap_or_default();
-    let found = match ask(cx, &origin, &token, "getUpdates", &format!("?timeout=0&limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D{from}"), None) {
+    let found = match ask(cx, &origin, &token, "getUpdates", &format!("?timeout=0&limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%2C%22callback_query%22%2C%22stopped_message_generation%22%5D{from}"), None) {
         Ok(Some(v)) => v,
         Ok(None) => return Err(unreachable()),
         Err(e) => {
@@ -461,7 +502,11 @@ fn fetch(cx: &Outbound, id: &str) -> Result<u64> {
     updates.sort_by_key(|u| u["update_id"].as_i64());
     let (mut received, mut linked) = (0, false);
     for u in updates {
-        let took = cx.call("telegram.take", read(id, u))?;
+        let took = cx.call("telegram.take", read(id, u, cx.now()))?;
+        // the button stops waiting at once, whatever its press comes to
+        if let Some(press) = u["callback_query"]["id"].as_str() {
+            let _ = ask(cx, &origin, &token, "answerCallbackQuery", "", Some(json!({"callback_query_id": press})));
+        }
         received += u64::from(took["received"] == true);
         linked |= took["own_chat"] == true;
     }
@@ -479,7 +524,13 @@ fn hand_on(cx: &Outbound, id: &str) -> Result<u64> {
         if next["message"].is_null() {
             break;
         }
-        let state = match cx.import("channels", "channels.receive", json!({"kind": "telegram", "id": id, "text": short(text(&next, "text"), HAND_ON)})) {
+        let mut said = json!({"kind": "telegram", "id": id, "text": short(text(&next, "text"), HAND_ON)});
+        for (k, from) in [("topic", "topic"), ("press", "press"), ("message", "on")] {
+            if !text(&next, from).is_empty() {
+                said[k] = next[from].clone();
+            }
+        }
+        let state = match cx.import("channels", "channels.receive", said) {
             Ok(r) if r["handled"] == true => "handled",
             Ok(_) => "not_handled",
             Err(_) => "failed",
@@ -510,7 +561,15 @@ fn connect(cx: &Outbound, id: &str, label: &str, fields: &Value) -> Result<Value
     cx.call("telegram.keep", i)
 }
 
-fn send(cx: &Outbound, i: Value) -> Result<Value> {
+/// A bot of the person's and the chat it writes to, with what opens the way there.
+struct Desk {
+    id: String,
+    chat: String,
+    origin: String,
+    token: String,
+}
+
+fn desk(cx: &Outbound, i: &Value) -> Result<Desk> {
     let mut asked = json!({});
     for k in ["id", "chat"] {
         if i[k].is_string() {
@@ -519,19 +578,96 @@ fn send(cx: &Outbound, i: Value) -> Result<Value> {
     }
     let to = cx.call("telegram.target", asked)?;
     let (origin, token) = kept_token(cx, text(&to, "id"))?.ok_or_else(needs_key)?;
-    let parts: Vec<&str> = ["title", "text", "link"].iter().map(|k| text(&i, k)).filter(|s| !s.is_empty()).collect();
-    let (said, cut) = fitted(&parts.join("\n"));
-    match ask(cx, &origin, &token, "sendMessage", "", Some(json!({"chat_id": to["chat"], "text": said}))) {
-        Ok(Some(m)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
-        Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
-        Err(e) if is(&e, "telegram.needs_key") => {
-            let _ = dead_token(cx, text(&to, "id"));
-            Err(e)
+    Ok(Desk { id: text(&to, "id").into(), chat: text(&to, "chat").into(), origin, token })
+}
+
+/// A number of Telegram's, which travels here as text.
+fn whole(i: &Value, k: &str) -> Result<i64> {
+    text(i, k).parse().map_err(|_| Error::invalid(k, "is a number that Telegram gave"))
+}
+
+fn topic(body: &mut Value, i: &Value) -> Result<()> {
+    if !text(i, "topic").is_empty() {
+        body["message_thread_id"] = json!(whole(i, "topic")?);
+    }
+    Ok(())
+}
+
+/// Rows of buttons as Telegram takes them. One that has neither a press nor an address is left out.
+fn keyboard(rows: &Value) -> Value {
+    let button = |b: &Value| {
+        let mut out = json!({"text": b["title"]});
+        match (text(b, "press"), text(b, "url")) {
+            ("", "") => return None,
+            ("", url) => out["url"] = json!(url),
+            (press, _) => out["callback_data"] = json!(press),
         }
-        Err(e) if is(&e, "telegram.api_changed") || is(&e, "telegram.bad_api") => {
-            tell_list(cx, text(&to, "id"));
-            Err(e)
+        if !text(b, "style").is_empty() {
+            out["style"] = b["style"].clone();
         }
+        Some(out)
+    };
+    let rows: Vec<Vec<Value>> = rows.as_array().into_iter().flatten().map(|r| r.as_array().into_iter().flatten().filter_map(button).collect::<Vec<_>>()).filter(|r| !r.is_empty()).collect();
+    json!({"inline_keyboard": rows})
+}
+
+/// As many bytes as fit, never half a letter.
+fn within(s: &str, bytes: usize) -> &str {
+    let mut end = s.len().min(bytes);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+impl Desk {
+    fn ask(&self, cx: &Outbound, method: &str, body: Value) -> Result<Value> {
+        match ask(cx, &self.origin, &self.token, method, "", Some(body)) {
+            Ok(Some(v)) => Ok(v),
+            Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so it may have been done")),
+            Err(e) => {
+                if is(&e, "telegram.needs_key") {
+                    let _ = dead_token(cx, &self.id);
+                } else if is(&e, "telegram.api_changed") || is(&e, "telegram.bad_api") {
+                    tell_list(cx, &self.id);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Words with their formatting, by `rich`; what Telegram cannot read as formatting goes out as it is written, by `plain`.
+    /// Answers what Telegram said, and whether the end was left out.
+    fn write(&self, cx: &Outbound, rich: &str, plain: &str, mut body: Value, i: &Value, said: &str) -> Result<(Value, bool)> {
+        if i["buttons"].is_array() {
+            body["reply_markup"] = keyboard(&i["buttons"]);
+        }
+        if i["markdown"] == true && !said.is_empty() {
+            let mut b = body.clone();
+            let fits = within(said, RICH_LIMIT);
+            b["rich_message"] = json!({"markdown": fits});
+            match self.ask(cx, rich, b) {
+                Err(e) if is(&e, "telegram.refused") => {}
+                r => return r.map(|v| (v, fits.len() < said.len())),
+            }
+        }
+        let (fits, cut) = fitted(said);
+        body["text"] = json!(fits);
+        self.ask(cx, plain, body).map(|v| (v, cut))
+    }
+}
+
+fn send(cx: &Outbound, i: Value) -> Result<Value> {
+    let at = desk(cx, &i)?;
+    let title = text(&i, "title");
+    let head = if i["markdown"] == true && !title.is_empty() { format!("**{title}**\n") } else { title.to_string() };
+    let parts: Vec<&str> = [head.as_str(), text(&i, "text"), text(&i, "link")].into_iter().filter(|s| !s.is_empty()).collect();
+    let mut body = json!({"chat_id": at.chat});
+    topic(&mut body, &i)?;
+    match at.write(cx, "sendRichMessage", "sendMessage", body, &i, &parts.join("\n")) {
+        Ok((m, cut)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
+        Err(e) if is(&e, "telegram.unsure") => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
+        Err(e) if ["telegram.needs_key", "telegram.api_changed", "telegram.bad_api"].iter().any(|r| is(&e, r)) => Err(e),
         Err(e) => Err(fail(Category::Invalid, "telegram.send_failed", &e.message)),
     }
 }
@@ -593,7 +729,7 @@ impl Plugin for Telegram {
             for d in tx.query(CONNECTIONS, &Query::new().asc("created").limit(MAX_BOTS))?.items {
                 list.push(json!({"id": d.id, "label": d.body["label"], "enabled": d.body["enabled"] != false && !home(&d).is_empty()}));
             }
-            Ok(json!({"kind": "telegram", "title": "Telegram", "description": "Your own Telegram bot writes to you, and you can answer it", "inbound": true, "connections": list,
+            Ok(json!({"kind": "telegram", "title": "Telegram", "description": "Your own Telegram bot writes to you, and you can answer it", "inbound": true, "buttons": true, "connections": list,
                 "words": {"title": {"en": "Telegram", "ar": "تلغرام"}, "description": {"en": "Your own Telegram bot writes to you, and you can answer it", "ar": "روبوتك في تلغرام يكتب إليك، ويمكنك أن تجيبه"}},
                 "fields": [
                     {"name": "token", "label": "Bot token", "secret": true, "required": true, "help": "From @BotFather when you create the bot",
@@ -716,6 +852,46 @@ impl Plugin for Telegram {
             Ok(json!({"id": d.id, "chat": chat}))
         });
         b.outbound("telegram.send", |cx, i| send(cx, i));
+        b.outbound("telegram.edit", |cx, i| {
+            let at = desk(cx, &i)?;
+            let on = json!({"chat_id": at.chat, "message_id": whole(&i, "message")?});
+            at.write(cx, "editMessageText", "editMessageText", on, &i, text(&i, "text"))?;
+            Ok(json!({"ok": true}))
+        });
+        b.outbound("telegram.draft", |cx, i| {
+            let at = desk(cx, &i)?;
+            let mut on = json!({"chat_id": whole(&json!({"chat": at.chat}), "chat")?, "draft_id": i["draft"], "can_stop": i["can_stop"] == true});
+            topic(&mut on, &i)?;
+            at.write(cx, "sendRichMessageDraft", "sendMessageDraft", on, &i, text(&i, "text"))?;
+            Ok(json!({"ok": true}))
+        });
+        b.outbound("telegram.topic.open", |cx, i| {
+            let at = desk(cx, &i)?;
+            let make = || at.ask(cx, "createForumTopic", json!({"chat_id": at.chat, "name": short(text(&i, "name"), 128)}));
+            let made = match make() {
+                // a new bot has topics switched off; its owner asked for one now
+                Err(e) if is(&e, "telegram.refused") => {
+                    at.ask(cx, "setMySettings", json!({"has_topics_enabled": true}))?;
+                    make()?
+                }
+                r => r?,
+            };
+            Ok(json!({"topic": made["message_thread_id"].as_i64().ok_or_else(unreachable)?.to_string()}))
+        });
+        b.outbound("telegram.topic.rename", |cx, i| {
+            let at = desk(cx, &i)?;
+            at.ask(cx, "editForumTopic", json!({"chat_id": at.chat, "message_thread_id": whole(&i, "topic")?, "name": short(text(&i, "name"), 128)}))?;
+            Ok(json!({"ok": true}))
+        });
+        b.outbound("telegram.commands.set", |cx, i| {
+            let at = desk(cx, &i)?;
+            let named = |c: &Value| text(c, "command").bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+            if !i["commands"].as_array().is_some_and(|all| all.iter().all(named)) {
+                return Err(Error::invalid("commands", "are written with small letters, digits and _"));
+            }
+            at.ask(cx, "setMyCommands", json!({"commands": i["commands"], "scope": {"type": "chat", "chat_id": at.chat}}))?;
+            Ok(json!({"ok": true}))
+        });
         b.op("telegram.messages", |tx, i| {
             let mut q = Query::new().desc("at").limit(i["limit"].as_u64().unwrap_or(30) as usize);
             for (k, f) in [("id", "connection"), ("chat", "chat")] {
@@ -724,7 +900,7 @@ impl Plugin for Telegram {
                 }
             }
             let now = tx.now();
-            let list: Vec<Value> = tx.query(RECEIVED, &q)?.items.iter().map(|d| {
+            let list: Vec<Value> = tx.query(RECEIVED, &q)?.items.iter().filter(|d| text(&d.body, "press").is_empty()).map(|d| {
                 let b = &d.body;
                 let lost = b["state"] == "handing" && now - number(b, "changed") > LOST_MS;
                 json!({"id": d.id, "connection": b["connection"], "chat": b["chat"], "title": text(b, "title"), "from": text(b, "from"), "text": b["text"], "at": b["at"], "state": if lost { json!("unknown") } else { b["state"].clone() }})
@@ -774,7 +950,7 @@ impl Plugin for Telegram {
                 m.body["changed"] = json!(now);
                 tx.put(RECEIVED, &m.id, m.body.clone(), Expect::Any)?;
                 if !old {
-                    return Ok(json!({"message": m.id, "text": m.body["text"]}));
+                    return Ok(json!({"message": m.id, "text": m.body["text"], "topic": text(&m.body, "topic"), "press": text(&m.body, "press"), "on": text(&m.body, "on")}));
                 }
             }
             Ok(json!({}))
@@ -812,7 +988,7 @@ impl Plugin for Telegram {
     }
 
     fn serve(&self, ctx: ServiceContext) -> Result<Option<Box<dyn Service>>> {
-        let wait = std::time::Duration::from_secs(ctx.settings["poll_seconds"].as_u64().unwrap_or(3).max(1));
+        let wait = std::time::Duration::from_secs(ctx.settings["poll_seconds"].as_u64().unwrap_or(1).max(1));
         let (stop, busy) = (Arc::new(AtomicBool::new(false)), Arc::<Mutex<BTreeSet<String>>>::default());
         let (flag, held, core) = (stop.clone(), busy.clone(), ctx.core);
         let handle = std::thread::Builder::new()

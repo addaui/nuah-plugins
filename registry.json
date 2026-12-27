@@ -1078,8 +1078,11 @@
       "operations": [
         "telegram.add",
         "telegram.check",
+        "telegram.commands.set",
         "telegram.connect",
+        "telegram.draft",
         "telegram.drop",
+        "telegram.edit",
         "telegram.keep",
         "telegram.link",
         "telegram.list",
@@ -1093,6 +1096,8 @@
         "telegram.state",
         "telegram.take",
         "telegram.target",
+        "telegram.topic.open",
+        "telegram.topic.rename",
         "telegram.trouble",
         "telegram.unlink",
         "telegram.update",
@@ -1238,7 +1243,7 @@
             "x-tier": "operator"
           },
           "poll_seconds": {
-            "default": 3,
+            "default": 1,
             "maximum": 60,
             "minimum": 1,
             "title": "Seconds between looks for new messages",
@@ -1250,7 +1255,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "crate": "nuah-channels",
@@ -1430,7 +1435,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-comments",

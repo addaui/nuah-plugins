@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "collections": {
     "telegram.connections": {
       "type": "object",
@@ -57,6 +57,9 @@
         "title": {"type": "string", "maxLength": 200},
         "from": {"type": "string", "maxLength": 200},
         "text": {"type": "string", "maxLength": 4096},
+        "topic": {"type": "string", "maxLength": 40, "description": "The topic of the chat it was written in"},
+        "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; such an entry has no words"},
+        "on": {"type": "string", "maxLength": 40, "description": "The message the pressed button is on"},
         "at": {"type": "integer", "index": true},
         "state": {"type": "string", "index": true, "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed"]},
         "changed": {"type": "integer"}

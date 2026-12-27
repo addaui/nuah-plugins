@@ -26,6 +26,14 @@ struct World {
     /// By token: what waits to be fetched. As the real one does, asking from an offset forgets everything before it.
     waiting: HashMap<String, Vec<Value>>,
     sent: Vec<(String, Value)>,
+    /// Everything else that was asked, with its method.
+    did: Vec<(String, Value)>,
+    /// The bot has topics in its private chats.
+    topics: bool,
+    /// Formatting cannot be read.
+    plain_only: bool,
+    /// Come again later, once.
+    busy: bool,
     /// The offset of each look, by token.
     looks: Vec<(String, Option<i64>)>,
     revoked: bool,
@@ -108,6 +116,19 @@ fn answer(mut s: std::net::TcpStream, w: &Mutex<World>) {
                 let n = w.sent.len();
                 (200, json!({"ok": true, "result": {"message_id": 9000 + n}}))
             }
+            "sendRichMessage" | "editMessageText" | "sendRichMessageDraft" | "sendMessageDraft" | "createForumTopic" | "editForumTopic" | "setMySettings" | "setMyCommands" | "answerCallbackQuery" => {
+                let b: Value = serde_json::from_slice(&body).unwrap();
+                let refused = method == "createForumTopic" && !w.topics || w.plain_only && b["rich_message"].is_object();
+                w.topics |= method == "setMySettings" && b["has_topics_enabled"] == true;
+                w.did.push((method.into(), b));
+                if std::mem::take(&mut w.busy) {
+                    (429, json!({"ok": false, "error_code": 429, "description": "Too Many Requests", "parameters": {"retry_after": 1}}))
+                } else if refused {
+                    (400, json!({"ok": false, "error_code": 400, "description": "Bad Request"}))
+                } else {
+                    (200, json!({"ok": true, "result": if method == "createForumTopic" { json!({"message_thread_id": 77, "name": "x"}) } else if method.contains("Draft") || method.starts_with("set") { json!(true) } else { json!({"message_id": 500}) }}))
+                }
+            }
             "getUpdates" if w.webhook => (409, json!({"ok": false, "error_code": 409, "description": "Conflict"})),
             "getUpdates" => {
                 let from = query.split('&').find_map(|p| p.strip_prefix("offset=")).map(|o| o.parse::<i64>().unwrap());
@@ -176,6 +197,25 @@ impl Plugin for Lines {
     }
     fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
         Ok(Some(PortImpl::Log(Arc::new(self.clone()))))
+    }
+}
+
+/// A product that talks: it writes down all it is told, topics and buttons too.
+#[derive(Clone, Default)]
+struct Talker(Arc<Mutex<Vec<Value>>>);
+impl Plugin for Talker {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/talker", "version": "1.0.0", "namespaces": ["talker"], "permissions": {"talker.use": {"default": ["member"]}},
+            "provides": [{"extension_point": "channels.inbound", "operations": ["talker.heard"]}],
+            "operations": {"talker.heard": {"kind": "command", "permission": "talker.use", "input": {"type": "object"}}}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        let heard = self.0.clone();
+        b.provide("channels.inbound", |_, _| Ok(json!({"op": "talker.heard", "more": true})));
+        b.op("talker.heard", move |_, i| {
+            heard.lock().push(i);
+            Ok(json!({"handled": true, "reply": "Heard."}))
+        });
     }
 }
 
@@ -281,6 +321,7 @@ struct Setup {
     gone: Everybody,
     lines: Lines,
     ear: Ear,
+    talker: Talker,
     dir: std::path::PathBuf,
 }
 
@@ -289,7 +330,7 @@ impl Setup {
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!("nuah-telegram-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
-        Setup { api: None, relay: None, pretend: Pretend::start(), clock: FixedClock::at(START), gone: Default::default(), lines: Default::default(), ear: Default::default(), dir }
+        Setup { api: None, relay: None, pretend: Pretend::start(), clock: FixedClock::at(START), gone: Default::default(), lines: Default::default(), ear: Default::default(), talker: Default::default(), dir }
     }
     /// An instance on this setup's own database file, with these plugins beside the bot.
     fn with(&self, beside: &[&str]) -> Core {
@@ -306,6 +347,7 @@ impl Setup {
                 "channels" => Arc::new(Channels),
                 "shopping" => Arc::new(Shopping),
                 "ear" => Arc::new(self.ear.clone()),
+                "talker" => Arc::new(self.talker.clone()),
                 "connections" => Arc::new(Connections),
                 "list" => Arc::new(nuah_connections::Connections),
                 "actions" => Arc::new(Actions),
@@ -1110,4 +1152,113 @@ fn an_address_that_sends_on_is_not_followed() {
         assert_eq!(reason(call(&c, "ada", "telegram.add", json!({"fields": {"token": "1002:pretend-token-of-ada"}}))), "telegram.refused");
     }
     assert_eq!(hits(&elsewhere), 0);
+}
+
+// ---- topics, buttons and formatting -------------------------------------------------------------------------------------
+
+fn did(s: &Setup, method: &str) -> Vec<Value> {
+    s.pretend.world.lock().did.iter().filter(|(m, _)| m == method).map(|(_, b)| b.clone()).collect()
+}
+fn pressed(update: i64, chat: i64, data: &str) -> Value {
+    json!({"update_id": update, "callback_query": {"id": format!("q{update}"), "from": {"id": chat}, "data": data, "message": {"message_id": 31, "message_thread_id": 77, "chat": {"id": chat, "type": "private"}}}})
+}
+
+/// What is written in a topic is told with its topic, and the answer goes back there.
+#[test]
+fn a_topic_is_told_and_the_answer_stays_in_it() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "shopping", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let mut u = said(2, 42, "hello");
+    u["message"]["message_thread_id"] = json!(77);
+    s.pretend.says(TOKEN, u);
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!((heard.len(), &heard[0]["topic"], &heard[0]["text"]), (1, &json!("77"), &json!("hello")));
+    let sent = s.pretend.world.lock().sent.clone();
+    assert_eq!((&sent[0].1["message_thread_id"], &sent[0].1["text"]), (&json!(77), &json!("Heard.")));
+}
+
+/// A press reaches the product once, with its message; a stranger's press and a press in a group reach nobody.
+#[test]
+fn only_the_owner_presses_a_button_and_each_press_counts_once() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "shopping", "talker", "ear"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.world.lock().forgetful = true;
+    let mut group = pressed(4, 42, "yes:1");
+    group["callback_query"]["message"]["chat"] = json!({"id": -7, "type": "supergroup"});
+    for u in [pressed(2, 42, "yes:1"), pressed(3, 99, "yes:1"), group] {
+        s.pretend.says(TOKEN, u);
+    }
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!((&heard[0]["press"], &heard[0]["message"], &heard[0]["topic"]), (&json!("yes:1"), &json!("31"), &json!("77")));
+    assert_eq!(did(&s, "answerCallbackQuery")[0]["callback_query_id"], "q2", "the button stops waiting");
+    assert_eq!(ok(&c, "ada", "telegram.messages", json!({}))["messages"].as_array().unwrap().iter().filter(|m| m["text"] == "").count(), 0, "a press is no message");
+}
+
+/// A product that knows nothing of buttons is never handed one.
+#[test]
+fn an_older_product_hears_words_only() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "shopping"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, pressed(2, 42, "buy poison"));
+    s.pretend.says(TOKEN, said(3, 42, "buy milk"));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(list(&c, "ada"), json!(["milk"]));
+}
+
+#[test]
+fn stop_on_a_draft_is_told_as_a_press() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    ok(&c, "ada", "telegram.draft", json!({"id": id, "topic": "77", "draft": 5, "text": "# So far", "markdown": true, "can_stop": true}));
+    let d = did(&s, "sendRichMessageDraft");
+    assert_eq!((&d[0]["chat_id"], &d[0]["message_thread_id"], &d[0]["draft_id"], &d[0]["can_stop"]), (&json!(42), &json!(77), &json!(5), &json!(true)));
+    s.pretend.says(TOKEN, json!({"update_id": 2, "stopped_message_generation": {"chat": {"id": 42, "type": "private"}, "message_thread_id": 77, "draft_id": 5}}));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!((&heard[0]["press"], &heard[0]["topic"]), (&json!("stop"), &json!("77")));
+}
+
+/// A table goes out as one; what Telegram cannot read as formatting still arrives, as it is written.
+#[test]
+fn formatting_and_buttons_go_out_and_words_arrive_even_when_the_formatting_does_not() {
+    let s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    let input = json!({"id": id, "text": table, "title": "Sums", "markdown": true, "topic": "77", "buttons": [[{"title": "Yes", "press": "yes:1", "style": "success"}, {"title": "nothing"}], [{"title": "Open", "url": "https://example.org"}]]});
+    assert_eq!(ok(&c, "ada", "telegram.send", input.clone())["message"], "500");
+    let rich = did(&s, "sendRichMessage")[0].clone();
+    assert_eq!(rich["rich_message"]["markdown"], format!("**Sums**\n\n{table}"));
+    assert_eq!(rich["reply_markup"]["inline_keyboard"], json!([[{"text": "Yes", "callback_data": "yes:1", "style": "success"}], [{"text": "Open", "url": "https://example.org"}]]));
+    s.pretend.world.lock().plain_only = true;
+    ok(&c, "ada", "telegram.send", input);
+    let sent = s.pretend.world.lock().sent[0].1.clone();
+    assert!(sent["text"].as_str().unwrap().contains("| 1 | 2 |") && sent["reply_markup"].is_object() && sent["rich_message"].is_null(), "{sent}");
+    ok(&c, "ada", "telegram.edit", json!({"id": id, "message": "500", "text": "Done"}));
+    let e = did(&s, "editMessageText").pop().unwrap();
+    assert_eq!((&e["message_id"], &e["text"], &e["reply_markup"]), (&json!(500), &json!("Done"), &Value::Null));
+}
+
+#[test]
+fn a_first_topic_switches_topics_on_and_a_short_wait_is_waited_out() {
+    let s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    assert_eq!(ok(&c, "ada", "telegram.topic.open", json!({"id": id, "name": "Madar · Fix login"}))["topic"], "77");
+    assert_eq!(did(&s, "setMySettings").len(), 1);
+    s.pretend.world.lock().busy = true;
+    ok(&c, "ada", "telegram.commands.set", json!({"id": id, "commands": [{"command": "agent", "description": "Switch the agent"}]}));
+    let set = did(&s, "setMyCommands");
+    assert_eq!((set.len(), &set[1]["scope"]), (2, &json!({"type": "chat", "chat_id": "42"})));
+    for (op, input) in [("telegram.topic.open", json!({"id": id, "name": "x"})), ("telegram.edit", json!({"id": id, "message": "1", "text": "x"})), ("telegram.draft", json!({"id": id, "draft": 1, "text": "x"}))] {
+        assert_eq!(call(&c, "sam", op, input).unwrap_err().category, Category::NotFound, "{op}");
+    }
 }
