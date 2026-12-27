@@ -199,3 +199,19 @@ fn the_pretend_voice_needs_no_network() {
     let wav = STANDARD.decode(got["data"].as_str().unwrap()).unwrap();
     assert_eq!((wav.len(), &wav[..4], &wav[36..40]), (44, &b"RIFF"[..], &b"data"[..]));
 }
+
+/// Each model of a vendor reads with each of its voices. The first model's voices keep the names they had alone.
+#[test]
+fn several_models_of_one_vendor_give_more_voices() {
+    let v = sound();
+    let c = start(vec![Arc::new(Speak), Arc::new(SpeakCompat)], &[("@nuah/speak-compat", set_up(&v.url, json!({"model": "tts-1, tts-hd", "voice": "alloy, nova"})))]);
+    let all = call(&c, "ada", "speak.voices", json!({})).unwrap();
+    let names: Vec<&str> = all["voices"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["alloy", "nova", "alloy (tts-hd)", "nova (tts-hd)"]);
+    call(&c, "ada", "speak.read", json!({"text": "Hi", "voice": all["voices"][3]["id"]})).unwrap();
+    let said: Value = serde_json::from_slice(&v.last().2).unwrap();
+    assert_eq!((&said["model"], &said["voice"]), (&json!("tts-hd"), &json!("nova")));
+    call(&c, "ada", "speak.read", json!({"text": "Hi", "voice": all["voices"][0]["id"]})).unwrap();
+    let said: Value = serde_json::from_slice(&v.last().2).unwrap();
+    assert_eq!((&said["model"], &said["voice"]), (&json!("tts-1"), &json!("alloy")));
+}

@@ -57,6 +57,11 @@ pub(crate) fn pick(ns: &str, list: &[Value], asked: &str) -> Result<Value> {
     Ok(first.clone())
 }
 
+/// The names somebody wrote with commas between, in their order.
+pub(crate) fn named(s: &Value, k: &str) -> Vec<String> {
+    text(s, k).split(',').map(str::trim).filter(|v| !v.is_empty()).map(String::from).collect()
+}
+
 /// One of the list as a person sees it.
 pub(crate) fn shown(mut v: Value) -> Value {
     v.as_object_mut().map(|o| (o.remove("op"), o.remove("plugin")));

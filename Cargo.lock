@@ -2240,6 +2240,7 @@ dependencies = [
 name = "nuah-telegram"
 version = "0.24.0"
 dependencies = [
+ "base64 0.22.1",
  "nuah-actions",
  "nuah-adapters",
  "nuah-channels",

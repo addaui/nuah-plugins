@@ -44,6 +44,12 @@ struct World {
     rude: bool,
     /// Hand over what was handed over already, whatever offset is asked for.
     forgetful: bool,
+    /// What was sent as a form: its method and the whole of it.
+    forms: Vec<(String, String)>,
+    /// Refuse a form for this method.
+    no: String,
+    /// The bytes of the file that is asked for, and the path Telegram names for it.
+    file: (String, Vec<u8>),
     /// Every request that arrived.
     hits: usize,
     /// Send every request on to the same path there, with this status.
@@ -94,6 +100,13 @@ fn answer(mut s: std::net::TcpStream, w: &Mutex<World>) {
         }
     };
     let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+    if let Some(asked) = path.strip_prefix("/file/bot") {
+        let bytes = w.lock().file.clone();
+        assert_eq!(asked, format!("{TOKEN}/{}", bytes.0));
+        let _ = write!(s, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", bytes.1.len());
+        let _ = s.write_all(&bytes.1);
+        return;
+    }
     let (token, rest) = path.trim_start_matches("/bot").split_once('/').unwrap_or(("", ""));
     let (method, query) = rest.split_once('?').unwrap_or((rest, ""));
     let mut w = w.lock();
@@ -128,6 +141,14 @@ fn answer(mut s: std::net::TcpStream, w: &Mutex<World>) {
                 } else {
                     (200, json!({"ok": true, "result": if method == "createForumTopic" { json!({"message_thread_id": 77, "name": "x"}) } else if method.contains("Draft") || method.starts_with("set") { json!(true) } else { json!({"message_id": 500}) }}))
                 }
+            }
+            "getFile" => {
+                w.did.push((method.into(), serde_json::from_slice(&body).unwrap()));
+                (200, json!({"ok": true, "result": {"file_id": "F", "file_path": w.file.0}}))
+            }
+            "sendPhoto" | "sendDocument" | "sendVoice" => {
+                w.forms.push((method.into(), String::from_utf8_lossy(&body).to_string()));
+                if w.no == method { (400, json!({"ok": false, "error_code": 400, "description": "Bad Request: PHOTO_INVALID_DIMENSIONS"})) } else { (200, json!({"ok": true, "result": {"message_id": 600}})) }
             }
             "getUpdates" if w.webhook => (409, json!({"ok": false, "error_code": 409, "description": "Conflict"})),
             "getUpdates" => {
@@ -1284,4 +1305,111 @@ fn the_yes_to_reading_covers_the_work_a_message_goes_on_with() {
     s.pretend.says(TOKEN, said(2, 42, "work"));
     until("heard", || s.talker.0.lock().iter().any(|i| i["text"] == "work"));
     assert_eq!(view(&c, "ada")["id"], id.as_str());
+}
+
+/// Someone sends a photo, a file or a voice note, with words or without.
+fn sent_file(update: i64, chat: i64, words: &str, what: Value) -> Value {
+    let mut u = said(update, chat, "");
+    u["message"].as_object_mut().unwrap().remove("text");
+    if !words.is_empty() {
+        u["message"]["caption"] = json!(words);
+    }
+    u["message"].as_object_mut().unwrap().extend(what.as_object().unwrap().clone());
+    u
+}
+
+/// A photo without a word reaches the product that knows files, which then fetches it; one that knows only words is not handed it.
+#[test]
+fn a_photo_is_handed_on_and_its_bytes_are_fetched_only_by_its_owner() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "shopping", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, sent_file(2, 42, "", json!({"photo": [{"file_id": "small", "file_size": 10}, {"file_id": "large", "file_size": 20}]})));
+    s.pretend.says(TOKEN, sent_file(3, 42, "Read it", json!({"document": {"file_id": "D", "file_name": "a/b\u{202e}.pdf", "mime_type": "application/pdf", "file_size": 7}})));
+    s.pretend.says(TOKEN, sent_file(4, 42, "", json!({"voice": {"file_id": "V", "duration": 3, "mime_type": "audio/ogg", "file_size": 5}})));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!(heard.len(), 3, "{heard:?}");
+    let of = |n: usize| (heard[n]["text"].clone(), heard[n]["files"][0]["kind"].clone(), heard[n]["files"][0]["name"].clone(), heard[n]["files"][0]["mime"].clone(), heard[n]["files"][0]["size"].clone());
+    assert_eq!(of(0), (json!(""), json!("photo"), json!("photo.jpg"), json!("image/jpeg"), json!(20)));
+    assert_eq!(of(1), (json!("Read it"), json!("file"), json!("a_b_.pdf"), json!("application/pdf"), json!(7)));
+    assert_eq!(of(2), (json!(""), json!("voice"), json!("voice.ogg"), json!("audio/ogg"), json!(5)));
+    assert!(!heard[0].to_string().contains("large"), "what Telegram calls a file stays here");
+
+    s.pretend.world.lock().file = ("photos/file_1.jpg".into(), b"\xff\xd8 picture".to_vec());
+    let file = heard[0]["files"][0]["id"].clone();
+    let got = ok(&c, "ada", "telegram.file.get", json!({"file": file}));
+    assert_eq!((&got["name"], &got["mime"], &got["data"]), (&json!("photo.jpg"), &json!("image/jpeg"), &json!("/9ggcGljdHVyZQ==")));
+    assert_eq!(did(&s, "getFile")[0]["file_id"], "large", "the largest one");
+    assert_eq!(call(&c, "sam", "telegram.file.get", json!({"file": file})).unwrap_err().category, Category::NotFound);
+    // a path that leads elsewhere is not followed
+    for odd in ["../../etc", "/var/lib/x", "a?b", "a b"] {
+        s.pretend.world.lock().file.0 = odd.into();
+        assert_eq!(call(&c, "ada", "telegram.file.get", json!({"file": file})).unwrap_err().reason.as_deref(), Some("telegram.refused"), "{odd}");
+    }
+    let all = ok(&c, "ada", "telegram.messages", json!({}));
+    assert_eq!(all["messages"].as_array().unwrap().iter().filter(|m| m["file"]["name"] == "photo.jpg").count(), 1, "{all}");
+}
+
+#[test]
+fn a_file_larger_than_telegram_hands_out_is_refused_before_it_is_asked_for() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    s.pretend.says(TOKEN, sent_file(2, 42, "", json!({"video": {"file_id": "V", "file_size": 30 << 20}})));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let file = s.talker.0.lock()[0]["files"][0]["id"].clone();
+    assert_eq!(call(&c, "ada", "telegram.file.get", json!({"file": file})).unwrap_err().reason.as_deref(), Some("telegram.file_too_big"));
+    assert!(did(&s, "getFile").is_empty());
+}
+
+/// Photos sent together are one message to the product, also when they arrive in two looks.
+#[test]
+fn an_album_is_handed_on_as_one_message() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let one = |n: i64, words: &str| sent_file(n, 42, words, json!({"media_group_id": "G", "photo": [{"file_id": format!("P{n}"), "file_size": n}]}));
+    s.pretend.says(TOKEN, one(2, "Which is best?"));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    assert_eq!(s.talker.0.lock().len(), 0, "the rest may be on its way");
+    s.pretend.says(TOKEN, one(3, ""));
+    s.clock.advance(3000);
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    s.clock.advance(3000);
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!((heard.len(), &heard[0]["text"]), (1, &json!("Which is best?")), "{heard:?}");
+    assert_eq!(heard[0]["files"].as_array().unwrap().iter().map(|f| f["size"].as_i64().unwrap()).collect::<Vec<_>>(), [2, 3]);
+    let all = ok(&c, "ada", "telegram.messages", json!({}));
+    assert!(all["messages"].as_array().unwrap().iter().all(|m| m["state"] == "handled"), "{all}");
+}
+
+#[test]
+fn a_file_goes_out_as_a_photo_a_voice_note_or_a_document() {
+    let s = Setup::new();
+    let c = s.with(&[]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let send = |name: &str, mime: &str, more: Value| {
+        let mut i = json!({"id": id, "topic": "77", "name": name, "mime": mime, "data": "aGVsbG8="});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        call(&c, "ada", "telegram.file.send", i)
+    };
+    assert_eq!(send("cat\".png", "image/png", json!({"text": "A cat"})).unwrap()["message"], "600");
+    send("answer.mp3", "audio/mpeg", json!({"voice": true})).unwrap();
+    send("song.mp3", "audio/mpeg", json!({})).unwrap();
+    send("answer.wav", "audio/wav", json!({"voice": true})).unwrap();
+    let forms = s.pretend.world.lock().forms.clone();
+    assert_eq!(forms.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["sendPhoto", "sendVoice", "sendDocument", "sendDocument"]);
+    for part in ["name=\"chat_id\"\r\n\r\n42\r\n", "name=\"message_thread_id\"\r\n\r\n77\r\n", "name=\"caption\"\r\n\r\nA cat\r\n", "name=\"photo\"; filename=\"cat_.png\"\r\nContent-Type: image/png\r\n\r\nhello\r\n--"] {
+        assert!(forms[0].1.contains(part), "{part:?} in {}", forms[0].1);
+    }
+    // a picture Telegram does not show as one still arrives as a file
+    s.pretend.world.lock().no = "sendPhoto".into();
+    send("wide.png", "image/png", json!({})).unwrap();
+    assert_eq!(s.pretend.world.lock().forms.last().unwrap().0, "sendDocument");
+    s.pretend.world.lock().no = "sendDocument".into();
+    assert_eq!(send("a.zip", "application/zip", json!({})).unwrap_err().reason.as_deref(), Some("telegram.send_failed"));
+    assert_eq!(send("a.zip\r\nX: y", "text/plain\r\nX: y", json!({})).unwrap_err().reason.as_deref(), Some("telegram.bad_file"));
+    assert_eq!(call(&c, "ada", "telegram.file.send", json!({"id": id, "name": "a", "mime": "text/plain", "data": "no!"})).unwrap_err().reason.as_deref(), Some("telegram.bad_file"));
 }

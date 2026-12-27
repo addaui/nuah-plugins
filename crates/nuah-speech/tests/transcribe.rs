@@ -150,3 +150,28 @@ fn nothing_can_be_kept() {
         assert!(m.data.collections.is_empty() && m.events.is_empty(), "{}", m.id);
     }
 }
+
+/// An administrator who names several models lets people choose; whoever does not gets the first, also under the name it had alone.
+#[test]
+fn several_models_of_one_vendor_are_several_to_choose_from() {
+    let v = hears();
+    let c = start(vec![Arc::new(Transcribe), Arc::new(TranscribeCompat)], &[(COMPAT, set_up(&v.url, json!({"model": "fast-1, exact-2"})))]);
+    let all = call(&c, "ada", "transcribe.engines", json!({})).unwrap();
+    let ids: Vec<&str> = all["engines"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["@nuah/transcribe-compat:compat:fast-1", "@nuah/transcribe-compat:compat:exact-2"]);
+    assert_eq!((&all["engines"][1]["name"], &all["chosen"]), (&json!("exact-2"), &json!(ids[0])));
+    let asks = |engine: Option<&str>| {
+        let mut i = voice(b"x");
+        if let Some(e) = engine {
+            i["engine"] = json!(e);
+        }
+        call(&c, "ada", "transcribe.text", i).unwrap();
+        String::from_utf8_lossy(&v.last().2).to_string()
+    };
+    assert!(asks(None).contains("name=\"model\"\r\n\r\nfast-1\r\n"));
+    assert!(asks(Some(ids[1])).contains("name=\"model\"\r\n\r\nexact-2\r\n"));
+    assert!(asks(Some("@nuah/transcribe-compat:compat")).contains("fast-1"), "what was chosen before there were several still works");
+    let mut gone = voice(b"x");
+    gone["engine"] = json!("@nuah/transcribe-compat:compat:none");
+    assert_eq!(reason(call(&c, "ada", "transcribe.text", gone)), "transcribe.gone");
+}

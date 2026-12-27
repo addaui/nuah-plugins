@@ -26,8 +26,12 @@ pub fn manifest() -> Manifest {
     let place = object(&["id", "title", "kind"], json!({"id": id, "title": name, "kind": name}));
     let connection = object(&["id", "label", "account", "state", "message", "chats"], json!({"id": id, "label": name, "account": name, "state": state, "message": words, "until": time,
         "chats": {"type": "array", "items": place}}));
-    let message = object(&["id", "connection", "chat", "title", "from", "text", "at", "state"], json!({"id": {"type": "string"}, "connection": id, "chat": id, "title": name, "from": name,
+    let mut message = object(&["id", "connection", "chat", "title", "from", "text", "at", "state"], json!({"id": {"type": "string"}, "connection": id, "chat": id, "title": name, "from": name,
         "text": {"type": "string"}, "at": time, "state": {"type": "string", "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed", "unknown"]}}));
+
+    let file = object(&["id", "kind", "name", "mime", "size"], json!({"id": {"type": "string"}, "kind": {"type": "string", "enum": ["photo", "voice", "audio", "video", "file"]}, "name": name, "mime": name, "size": time}));
+    message["properties"]["file"] = file.clone();
+    let brought = object(&["kind", "name", "mime", "size", "file_id"], json!({"kind": {"type": "string"}, "name": name, "mime": name, "size": time, "file_id": {"type": "string", "maxLength": 300}}));
 
     let refused = json!({"telegram.bad_token": "Telegram did not accept that bot token", "telegram.unreachable": "Telegram could not be reached", "telegram.refused": "Telegram refused the request",
         "telegram.bot_taken": "This bot is already connected here", "telegram.too_many": "At most 10 bots for one person", "telegram.bad_chat": "That is not a chat's number",
@@ -48,6 +52,13 @@ pub fn manifest() -> Manifest {
     };
     let writes = json!({"telegram.not_connected": "You have no Telegram bot connected", "telegram.api_changed": "The address of the bot service changed; give the bot's token again", "telegram.bad_api": "The address of the bot service cannot be used", "telegram.off": "This bot is switched off", "telegram.needs_chat": "Link your chat first",
         "telegram.unknown_chat": "That chat is not linked to this bot", "telegram.needs_key": "Telegram no longer accepts this bot's token", "telegram.refused": "Telegram refused the request", "telegram.slow_down": "Telegram asks to wait before the next message", "telegram.unsure": "Telegram did not answer, so it may have been done"});
+    let more = |of: &Value, also: Value| {
+        let mut all = of.clone();
+        all.as_object_mut().unwrap().extend(also.as_object().unwrap().clone());
+        all
+    };
+    let sends = more(&writes, json!({"telegram.bad_file": "That is not a file that can be sent", "telegram.file_too_big": "A file is at most 20 MB", "telegram.send_failed": "Telegram did not accept the message"}));
+    let gets = more(&writes, json!({"telegram.file_too_big": "A bot can fetch files of at most 20 MB", "telegram.unreachable": "Telegram could not be reached"}));
     let at_telegram = |changes: &str, retry: &str| json!({"changes": changes, "external": "Writes to a Telegram chat as your bot", "recovery": "irreversible", "retry": retry, "unknown_outcome": "telegram.unsure"});
 
     serde_json::from_value(json!({
@@ -104,6 +115,15 @@ pub fn manifest() -> Manifest {
                 "reasons": {"telegram.not_connected": "You have no Telegram bot connected", "telegram.api_changed": "The address of the bot service changed; give the bot's token again", "telegram.bad_api": "The address of the bot service cannot be used", "telegram.off": "This bot is switched off", "telegram.needs_chat": "Link your chat first", "telegram.unknown_chat": "That chat is not linked to this bot",
                     "telegram.needs_key": "Telegram no longer accepts this bot's token", "telegram.send_failed": "Telegram did not accept the message", "telegram.unsure": "Telegram did not answer, so the message may have been sent"},
                 "effects": {"changes": "Sends a message", "external": "Writes to a Telegram chat as your bot", "recovery": "irreversible", "retry": "unsafe", "unknown_outcome": "telegram.unsure"}},
+            "telegram.file.send": {"kind": "outbound", "permission": "telegram.use", "description": "Send a file as your bot, to your own chat or to a linked one: a picture is shown, a sound with `voice` is a voice note, anything else is a document",
+                "input": object(&["name", "mime", "data"], json!({"id": id, "chat": id, "topic": topic, "name": {"type": "string", "minLength": 1, "maxLength": 400}, "mime": {"type": "string", "maxLength": 200}, "data": {"type": "string", "maxLength": 28_000_000, "description": "The file in base64, at most 20 MB"},
+                    "text": {"type": "string", "maxLength": 4096, "description": "Words under the file; what is over 1024 letters is left out"}, "voice": {"type": "boolean"}})),
+                "output": object(&["ok"], json!({"ok": {"type": "boolean"}, "message": id})), "reasons": sends, "effects": at_telegram("Sends a file", "unsafe")},
+            "telegram.file.get": {"kind": "outbound", "permission": "telegram.use", "description": "Fetch a file somebody sent to a linked chat, by the id a message has for it. At most 20 MB. Nothing is kept",
+                "input": object(&["file"], json!({"file": {"type": "string", "maxLength": 400}})), "output": object(&["name", "mime", "data"], json!({"name": name, "mime": name, "data": {"type": "string"}})),
+                "reasons": gets, "effects": {"changes": "Nothing here", "external": "Asks Telegram for the file", "recovery": "irreversible", "retry": "safe"}},
+            "telegram.file.look": {"kind": "query", "permission": "telegram.use", "description": "Where a file came from (used by telegram.file.get)", "input": object(&["file"], json!({"file": {"type": "string"}})),
+                "output": object(&["connection", "chat", "file"], json!({"connection": id, "chat": id, "file": brought}))},
             "telegram.edit": {"kind": "outbound", "permission": "telegram.use", "description": "Change a message your bot wrote: its words and its buttons. Without `buttons` they go away",
                 "input": object(&["message", "text"], with(json!({"message": id}))), "output": done, "reasons": writes, "effects": at_telegram("Changes a message", "safe")},
             "telegram.draft": {"kind": "outbound", "permission": "telegram.use", "description": "Show words that are still being written, in your own chat. They go away by themselves after about 30 seconds: send the finished message with telegram.send. The same `draft` number changes what is shown. A press on its Stop button reaches your apps as the press `stop`",
@@ -132,10 +152,10 @@ pub fn manifest() -> Manifest {
             "telegram.trouble": {"kind": "command", "permission": "telegram.use", "description": "Keep why a bot cannot be read (used by telegram.poll and telegram.send)",
                 "input": object(&["id", "problem"], json!({"id": id, "problem": {"type": "string", "enum": ["", "needs_key", "webhook", "api_changed"]}})), "output": done, "effects": own("Changes how the bot is shown")},
             "telegram.take": {"kind": "command", "permission": "telegram.use", "description": "Take in one update, once (used by telegram.poll)",
-                "input": object(&["id", "update", "chat", "kind", "message", "at", "text"], json!({"id": id, "update": number, "chat": id, "kind": name, "title": name, "from": name, "message": id, "at": number, "text": {"type": "string", "maxLength": TEXT_LIMIT}, "topic": spot, "press": press, "on": spot})),
+                "input": object(&["id", "update", "chat", "kind", "message", "at", "text"], json!({"id": id, "update": number, "chat": id, "kind": name, "title": name, "from": name, "message": id, "at": number, "text": {"type": "string", "maxLength": TEXT_LIMIT}, "topic": spot, "press": press, "on": spot, "group": {"type": "string", "maxLength": 60}, "file": brought})),
                 "output": object(&["received"], json!({"received": {"type": "boolean"}, "own_chat": {"type": "boolean"}})), "effects": own("Keeps the message when its chat is linked")},
             "telegram.next": {"kind": "command", "permission": "telegram.use", "description": "The oldest message still to be handed on, marked as being handed on (used by telegram.poll)", "input": by_id,
-                "output": object(&[], json!({"message": {"type": "string"}, "text": {"type": "string"}, "topic": spot, "press": press, "on": spot})), "effects": own("Marks the message")},
+                "output": object(&[], json!({"message": {"type": "string"}, "text": {"type": "string"}, "files": {"type": "array", "items": file}, "topic": spot, "press": press, "on": spot})), "effects": own("Marks the message")},
             "telegram.settle": {"kind": "command", "permission": "telegram.use", "description": "How handing a message on ended (used by telegram.poll)",
                 "input": object(&["message", "state"], json!({"message": {"type": "string"}, "state": {"type": "string", "enum": ["handled", "not_handled", "failed"]}})), "output": done, "effects": own("Marks the message")},
             "telegram.watching": {"kind": "query", "permission": "telegram.clock", "description": "The bots to read, each with its owner's approval", "input": object(&[], json!({})),

@@ -11,6 +11,7 @@
 
 mod manifest;
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use nuah_kernel::*;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -39,6 +40,13 @@ pub(crate) const NAME_LIMIT: usize = 100;
 const HAND_ON: usize = TEXT_LIMIT;
 /// The longest message with formatting Telegram takes, in bytes.
 pub(crate) const RICH_LIMIT: usize = 32_768;
+/// The largest file a bot may fetch, and the largest picture that is shown as one.
+const FILE_LIMIT: usize = 20 << 20;
+const PHOTO_LIMIT: usize = 10 << 20;
+/// The longest text under a file, in Telegram's own count.
+const CAPTION_LIMIT: usize = 1024;
+/// How long the rest of photos sent together is waited for.
+const TOGETHER_MS: i64 = 2500;
 /// The longest wait Telegram may ask for that is waited out here.
 const PATIENCE_S: u64 = 10;
 /// What the Stop button of a draft stands for.
@@ -66,7 +74,10 @@ fn short(s: &str, n: usize) -> String {
 }
 /// As much as Telegram takes in one message, and whether something was left out.
 fn fitted(s: &str) -> (String, bool) {
-    let mut left = TEXT_LIMIT;
+    fitted_to(s, TEXT_LIMIT)
+}
+fn fitted_to(s: &str, most: usize) -> (String, bool) {
+    let mut left = most;
     let out: String = s.chars().take_while(|c| left.checked_sub(c.len_utf16()).map(|n| left = n).is_some()).collect();
     let cut = out.len() < s.len();
     (out, cut)
@@ -135,6 +146,13 @@ fn token_ok(t: &str) -> bool {
 /// One call to Telegram; `None` when no answer came. The address holds the token, so nothing of the request or of a network error is ever
 /// told, and the token is taken out of what Telegram says.
 fn ask(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
+    ask_with(cx, given_for, token, method, query, body.map(|b| ("application/json".to_string(), serde_json::to_vec(&b).unwrap_or_default())))
+}
+
+/// What is sent: its type and its bytes.
+type Sent = Option<(String, Vec<u8>)>;
+
+fn ask_with(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Sent) -> Result<Option<Value>> {
     match ask_once(cx, given_for, token, method, query, body.clone()) {
         // it was not done, and Telegram says when to come again
         Err(e) if is(&e, "telegram.slow_down") && e.params["seconds"].as_u64().is_some_and(|s| s <= PATIENCE_S) => {
@@ -145,19 +163,22 @@ fn ask(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, b
     }
 }
 
-fn ask_once(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Option<Value>) -> Result<Option<Value>> {
+fn ask_once(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &str, body: Sent) -> Result<Option<Value>> {
     let (api, origin) = service(&cx.settings()).ok_or_else(bad_api)?;
     if origin != given_for {
         return Err(api_changed());
     }
     let mut req = NetRequest::get(&format!("{api}/bot{token}/{method}{query}"));
-    if let Some(b) = body {
+    req.timeout_ms = 20_000;
+    if let Some((kind, bytes)) = body {
+        if kind != "application/json" {
+            req.timeout_ms = 120_000;
+        }
         req.method = "POST".into();
-        req = req.header("content-type", "application/json");
-        req.body = Some(serde_json::to_vec(&b).unwrap_or_default());
+        req = req.header("content-type", &kind);
+        req.body = Some(bytes);
     }
     req.max_bytes = 1 << 20;
-    req.timeout_ms = 20_000;
     // the token is in the path: it goes nowhere but where it was sent
     req.follow = false;
     let Ok(r) = cx.net()?.fetch(&req) else { return Ok(None) };
@@ -184,6 +205,64 @@ fn ask_once(cx: &Outbound, given_for: &str, token: &str, method: &str, query: &s
         409 => fail(Category::Conflict, "telegram.webhook", "Another program reads this bot's messages"),
         _ => fail(Category::Invalid, "telegram.refused", &format!("Telegram refused: {why}")),
     })
+}
+
+/// The bytes of a file Telegram named the path of. The address holds the token here too.
+fn bytes_of(cx: &Outbound, given_for: &str, token: &str, path: &str) -> Result<Vec<u8>> {
+    let (api, origin) = service(&cx.settings()).ok_or_else(bad_api)?;
+    if origin != given_for {
+        return Err(api_changed());
+    }
+    let plain = !path.is_empty() && path.split('/').all(|p| !p.is_empty() && p != "." && p != "..") && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
+    if !plain {
+        return Err(fail(Category::Invalid, "telegram.refused", "Telegram named no file that can be fetched"));
+    }
+    let mut req = NetRequest::get(&format!("{api}/file/bot{token}/{path}"));
+    req.max_bytes = FILE_LIMIT;
+    req.timeout_ms = 120_000;
+    req.follow = false;
+    let r = cx.net()?.fetch(&req).map_err(|_| unreachable())?;
+    if r.truncated {
+        return Err(too_big());
+    }
+    if !(200..300).contains(&r.status) {
+        return Err(fail(Category::Invalid, "telegram.refused", "Telegram did not hand out the file"));
+    }
+    Ok(r.body)
+}
+fn too_big() -> Error {
+    fail(Category::Invalid, "telegram.file_too_big", "A bot can fetch files of at most 20 MB")
+}
+
+/// A name that is only a name: nothing in it leads elsewhere, ends a line or turns what follows around.
+fn plain_name(s: &str) -> String {
+    let odd = |c: char| c.is_control() || matches!(c, '/' | '\\' | '"' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    short(&s.chars().map(|c| if odd(c) { '_' } else { c }).collect::<String>(), NAME_LIMIT)
+}
+fn mime_ok(s: &str) -> bool {
+    s.len() <= 100 && s.split_once('/').is_some_and(|(a, b)| [a, b].iter().all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric() || b".+-_".contains(&c))))
+}
+
+/// The file a message brings, if it has one: what it is, and what Telegram calls it.
+fn file_in(m: &Value) -> Option<Value> {
+    // the last size of a photo is the largest
+    let (kind, f, name, mime) = if let Some(p) = m["photo"].as_array().and_then(|p| p.last()) {
+        ("photo", p, "photo.jpg", "image/jpeg")
+    } else {
+        let all = [("voice", "voice", "voice.ogg", "audio/ogg"), ("audio", "audio", "audio.mp3", "audio/mpeg"), ("video", "video", "video.mp4", "video/mp4"), ("video_note", "video", "video.mp4", "video/mp4"), ("document", "file", "file", "application/octet-stream")];
+        let (k, kind, name, mime) = all.into_iter().find(|(k, ..)| m[*k].is_object())?;
+        (kind, &m[k], name, mime)
+    };
+    let named = plain_name(text(f, "file_name"));
+    let said = text(f, "mime_type").to_lowercase();
+    (!text(f, "file_id").is_empty()).then(|| {
+        json!({"kind": kind, "name": if named.trim().is_empty() { name } else { named.as_str() }, "mime": if mime_ok(&said) { said.as_str() } else { mime }, "size": number(f, "file_size").max(0), "file_id": f["file_id"]})
+    })
+}
+
+/// A file as others see it: named by its message, without what Telegram calls it.
+fn file_shown(id: &str, f: &Value) -> Value {
+    json!({"id": id, "kind": f["kind"], "name": f["name"], "mime": f["mime"], "size": f["size"]})
 }
 
 /// A list of connections, when there is one, asks how this bot is now and writes it down. It may be absent or not know this bot.
@@ -420,16 +499,19 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
     let id = d.id.clone();
     tx.put(CONNECTIONS, &d.id, d.body, Expect::Any)?;
     // a button is the owner's to press, in their own chat
-    let empty = if press.is_empty() { said.is_empty() } else { !own };
+    let empty = if press.is_empty() { said.is_empty() && !i["file"].is_object() } else { !own };
     if !linked || late || empty || tx.get(RECEIVED, &key)?.is_some() {
         return dropped;
     }
     let state = if own && tx.provider("channels").is_some() { "waiting" } else { "kept" };
     let mut kept = json!({"connection": id, "chat": chat, "title": text(&i, "title"), "from": text(&i, "from"), "text": said, "at": number(&i, "at").max(0), "state": state, "changed": now});
-    for k in ["topic", "press", "on"] {
+    for k in ["topic", "press", "on", "group"] {
         if !text(&i, k).is_empty() {
             kept[k] = i[k].clone();
         }
+    }
+    if i["file"].is_object() {
+        kept["file"] = i["file"].clone();
     }
     tx.put(RECEIVED, &key, kept, Expect::Absent)?;
     if !press.is_empty() {
@@ -445,7 +527,7 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
     Ok(json!({"received": true}))
 }
 
-/// What one update says, or nothing when it is not a message with words.
+/// What one update says, or nothing when it is not a message with words or a file.
 fn read(id: &str, u: &Value, now: i64) -> Value {
     let number_of = |v: &Value| v.as_i64().map(|n| n.to_string()).unwrap_or_default();
     let (pressed, ended) = (&u["callback_query"], &u["stopped_message_generation"]);
@@ -462,9 +544,13 @@ fn read(id: &str, u: &Value, now: i64) -> Value {
     let chat = &m["chat"];
     let name = |v: &Value| short(["title", "first_name", "username"].iter().map(|k| text(v, k)).find(|s| !s.is_empty()).unwrap_or(""), NAME_LIMIT);
     let said = if text(m, "text").is_empty() { text(m, "caption") } else { text(m, "text") };
-    json!({"id": id, "update": u["update_id"], "chat": chat["id"].as_i64().unwrap_or(0).to_string(), "kind": text(chat, "type"), "title": name(chat), "from": name(&m["from"]),
+    let mut out = json!({"id": id, "update": u["update_id"], "chat": chat["id"].as_i64().unwrap_or(0).to_string(), "kind": text(chat, "type"), "title": name(chat), "from": name(&m["from"]),
         "message": m["message_id"].as_i64().unwrap_or(0).to_string(), "at": number(m, "date") * 1000, "text": fitted(said).0,
-        "topic": number_of(&m["message_thread_id"])})
+        "topic": number_of(&m["message_thread_id"]), "group": short(text(m, "media_group_id"), 60)});
+    if let Some(f) = file_in(m) {
+        out["file"] = f;
+    }
+    out
 }
 
 /// Fetch what is new and take it in, in Telegram's order.
@@ -538,6 +624,9 @@ fn hand_on(cx: &Outbound, id: &str) -> Result<u64> {
             if !text(&next, from).is_empty() {
                 said[k] = next[from].clone();
             }
+        }
+        if next["files"].as_array().is_some_and(|f| !f.is_empty()) {
+            said["files"] = next["files"].clone();
         }
         let state = match cx.import("channels", "channels.receive", said) {
             Ok(r) if r["handled"] == true => "handled",
@@ -631,7 +720,12 @@ fn within(s: &str, bytes: usize) -> &str {
 
 impl Desk {
     fn ask(&self, cx: &Outbound, method: &str, body: Value) -> Result<Value> {
-        match ask(cx, &self.origin, &self.token, method, "", Some(body)) {
+        self.told(cx, ask(cx, &self.origin, &self.token, method, "", Some(body)))
+    }
+
+    /// What came of it; a token that no longer holds is written down.
+    fn told(&self, cx: &Outbound, r: Result<Option<Value>>) -> Result<Value> {
+        match r {
             Ok(Some(v)) => Ok(v),
             Ok(None) => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so it may have been done")),
             Err(e) => {
@@ -675,9 +769,64 @@ fn send(cx: &Outbound, i: Value) -> Result<Value> {
     topic(&mut body, &i)?;
     match at.write(cx, "sendRichMessage", "sendMessage", body, &i, &parts.join("\n")) {
         Ok((m, cut)) => Ok(json!({"ok": true, "message": m["message_id"].to_string(), "cut": cut})),
-        Err(e) if is(&e, "telegram.unsure") => Err(fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent")),
-        Err(e) if ["telegram.needs_key", "telegram.api_changed", "telegram.bad_api"].iter().any(|r| is(&e, r)) => Err(e),
-        Err(e) => Err(fail(Category::Invalid, "telegram.send_failed", &e.message)),
+        Err(e) => Err(not_sent(e)),
+    }
+}
+
+/// A form with these words and one file.
+fn form(boundary: &str, words: &[(&str, String)], field: &str, name: &str, mime: &str, bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() + 1000);
+    for (k, v) in words {
+        out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+    }
+    out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
+}
+
+/// Send a file as what it is: a picture is shown, a voice note is played, and what Telegram does not take as one of those is a document.
+fn send_file(cx: &Outbound, i: Value) -> Result<Value> {
+    let bad = |say: &str| fail(Category::Invalid, "telegram.bad_file", say);
+    let mime = text(&i, "mime").split(';').next().unwrap_or("").trim().to_lowercase();
+    if !mime_ok(&mime) {
+        return Err(bad("That is not a type of file"));
+    }
+    let bytes = STANDARD.decode(text(&i, "data")).ok().filter(|b| !b.is_empty()).ok_or_else(|| bad("The file is empty or not in base64"))?;
+    if bytes.len() > FILE_LIMIT {
+        return Err(too_big());
+    }
+    let at = desk(cx, &i)?;
+    let name = plain_name(text(&i, "name"));
+    let mut words = vec![("chat_id", at.chat.clone())];
+    if !text(&i, "topic").is_empty() {
+        words.push(("message_thread_id", whole(&i, "topic")?.to_string()));
+    }
+    let caption = fitted_to(text(&i, "text").trim(), CAPTION_LIMIT).0;
+    if !caption.is_empty() {
+        words.push(("caption", caption));
+    }
+    let shown = match mime.as_str() {
+        "image/png" | "image/jpeg" | "image/webp" if bytes.len() <= PHOTO_LIMIT => Some(("sendPhoto", "photo")),
+        "audio/ogg" | "audio/mpeg" | "audio/mp4" if i["voice"] == true => Some(("sendVoice", "voice")),
+        _ => None,
+    };
+    let boundary = format!("----nuah{}", cx.new_id());
+    let go = |(method, field): (&str, &str)| at.told(cx, ask_with(cx, &at.origin, &at.token, method, "", Some((format!("multipart/form-data; boundary={boundary}"), form(&boundary, &words, field, &name, &mime, &bytes)))));
+    let sent = match shown.map(go) {
+        // too wide to show, or the person takes no voice notes
+        Some(Err(e)) if is(&e, "telegram.refused") => go(("sendDocument", "document")),
+        Some(r) => r,
+        None => go(("sendDocument", "document")),
+    };
+    sent.map(|m| json!({"ok": true, "message": m["message_id"].to_string()})).map_err(not_sent)
+}
+
+fn not_sent(e: Error) -> Error {
+    match e.reason.as_deref() {
+        Some("telegram.unsure") => fail(Category::Internal, "telegram.unsure", "Telegram did not answer, so the message may have been sent"),
+        Some("telegram.needs_key" | "telegram.api_changed" | "telegram.bad_api") => e,
+        _ => fail(Category::Invalid, "telegram.send_failed", &e.message),
     }
 }
 
@@ -861,6 +1010,22 @@ impl Plugin for Telegram {
             Ok(json!({"id": d.id, "chat": chat}))
         });
         b.outbound("telegram.send", |cx, i| send(cx, i));
+        b.outbound("telegram.file.send", |cx, i| send_file(cx, i));
+        b.op("telegram.file.look", |tx, i| {
+            let d = tx.get(RECEIVED, text(&i, "file"))?.filter(|d| d.body["file"].is_object()).ok_or_else(|| Error::not_found("file"))?;
+            Ok(json!({"connection": d.body["connection"], "chat": d.body["chat"], "file": d.body["file"]}))
+        });
+        b.outbound("telegram.file.get", |cx, i| {
+            let it = cx.call("telegram.file.look", json!({"file": i["file"]}))?;
+            let f = &it["file"];
+            if number(f, "size") as usize > FILE_LIMIT {
+                return Err(too_big());
+            }
+            let at = desk(cx, &json!({"id": it["connection"], "chat": it["chat"]}))?;
+            let named = at.ask(cx, "getFile", json!({"file_id": f["file_id"]}))?;
+            let bytes = bytes_of(cx, &at.origin, &at.token, text(&named, "file_path"))?;
+            Ok(json!({"name": f["name"], "mime": f["mime"], "data": STANDARD.encode(bytes)}))
+        });
         b.outbound("telegram.edit", |cx, i| {
             let at = desk(cx, &i)?;
             let on = json!({"chat_id": at.chat, "message_id": whole(&i, "message")?});
@@ -912,7 +1077,11 @@ impl Plugin for Telegram {
             let list: Vec<Value> = tx.query(RECEIVED, &q)?.items.iter().filter(|d| text(&d.body, "press").is_empty()).map(|d| {
                 let b = &d.body;
                 let lost = b["state"] == "handing" && now - number(b, "changed") > LOST_MS;
-                json!({"id": d.id, "connection": b["connection"], "chat": b["chat"], "title": text(b, "title"), "from": text(b, "from"), "text": b["text"], "at": b["at"], "state": if lost { json!("unknown") } else { b["state"].clone() }})
+                let mut m = json!({"id": d.id, "connection": b["connection"], "chat": b["chat"], "title": text(b, "title"), "from": text(b, "from"), "text": b["text"], "at": b["at"], "state": if lost { json!("unknown") } else { b["state"].clone() }});
+                if b["file"].is_object() {
+                    m["file"] = file_shown(&d.id, &b["file"]);
+                }
+                m
             }).collect();
             Ok(json!({"messages": list}))
         });
@@ -953,22 +1122,54 @@ impl Plugin for Telegram {
             }
             let now = tx.now();
             for mut m in tx.query(RECEIVED, &Query::new().eq("connection", d.id.as_str()).eq("state", "waiting").asc("at").limit(KEEP * 2))?.items {
+                let mut together = vec![];
+                if !text(&m.body, "group").is_empty() {
+                    together = tx.query(RECEIVED, &Query::new().eq("connection", d.id.as_str()).eq("state", "waiting").asc("at").limit(KEEP * 2))?.items;
+                    together.retain(|o| o.id != m.id && o.body["group"] == m.body["group"] && o.body["chat"] == m.body["chat"]);
+                    // the rest may still be on its way
+                    if together.iter().chain([&m]).any(|o| now - number(&o.body, "changed") < TOGETHER_MS) {
+                        return Ok(json!({}));
+                    }
+                }
                 // a "yes" from days ago answers a question nobody asks any more
                 let old = now - number(&m.body, "at") > DAY_MS;
                 m.body["state"] = json!(if old { "not_handled" } else { "handing" });
                 m.body["changed"] = json!(now);
                 tx.put(RECEIVED, &m.id, m.body.clone(), Expect::Any)?;
                 if !old {
-                    return Ok(json!({"message": m.id, "text": m.body["text"], "topic": text(&m.body, "topic"), "press": text(&m.body, "press"), "on": text(&m.body, "on")}));
+                    let mut said = m.body["text"].clone();
+                    let mut files: Vec<Value> = m.body["file"].is_object().then(|| file_shown(&m.id, &m.body["file"])).into_iter().collect();
+                    for mut o in together {
+                        if said == "" {
+                            said = o.body["text"].clone();
+                        }
+                        files.push(file_shown(&o.id, &o.body["file"]));
+                        o.body["state"] = json!("handing");
+                        o.body["changed"] = json!(now);
+                        tx.put(RECEIVED, &o.id, o.body, Expect::Any)?;
+                    }
+                    files.truncate(10);
+                    return Ok(json!({"message": m.id, "text": said, "files": files, "topic": text(&m.body, "topic"), "press": text(&m.body, "press"), "on": text(&m.body, "on")}));
                 }
             }
             Ok(json!({}))
         });
         b.op("telegram.settle", |tx, i| {
             if let Some(mut m) = tx.get(RECEIVED, text(&i, "message"))?.filter(|m| m.body["state"] == "handing") {
+                let now = tx.now();
+                let mut all = vec![];
+                if !text(&m.body, "group").is_empty() {
+                    all = tx.query(RECEIVED, &Query::new().eq("connection", text(&m.body, "connection")).eq("state", "handing").limit(KEEP))?.items;
+                    all.retain(|o| o.id != m.id && o.body["group"] == m.body["group"]);
+                }
                 m.body["state"] = i["state"].clone();
-                m.body["changed"] = json!(tx.now());
+                m.body["changed"] = json!(now);
                 tx.put(RECEIVED, &m.id, m.body, Expect::Any)?;
+                for mut o in all {
+                    o.body["state"] = i["state"].clone();
+                    o.body["changed"] = json!(now);
+                    tx.put(RECEIVED, &o.id, o.body, Expect::Any)?;
+                }
             }
             Ok(json!({"ok": true}))
         });

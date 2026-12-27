@@ -108,7 +108,9 @@ impl Plugin for Channels {
                 "channels.handlers": {"kind": "query", "permission": "channels.use", "description": "The operations that handle what a person writes, and in `later` what their work goes on with: who reads for a person asks their yes to it"},
                 "channels.receive": {"kind": "outbound", "permission": "channels.use", "description": "Words a person wrote on one of their connections: a product's handler decides what they mean and the reply goes back on that connection",
                     "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 4096},
-                        "topic": {"type": "string", "maxLength": 100, "description": "The part of the chat it was written in"}, "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; there are no words then"}, "message": {"type": "string", "maxLength": 100, "description": "The message the button is on"}}, "additionalProperties": false}},
+                        "topic": {"type": "string", "maxLength": 100, "description": "The part of the chat it was written in"}, "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; there are no words then"}, "message": {"type": "string", "maxLength": 100, "description": "The message the button is on"},
+                        "files": {"type": "array", "maxItems": 10, "description": "What was sent along; there may be no words then. The plugin of the connection fetches one by its id", "items": {"type": "object", "required": ["id", "kind", "name", "mime", "size"], "additionalProperties": false,
+                            "properties": {"id": {"type": "string", "maxLength": 400}, "kind": {"type": "string", "enum": ["photo", "voice", "audio", "video", "file"]}, "name": {"type": "string", "maxLength": 400}, "mime": {"type": "string", "maxLength": 200}, "size": {"type": "integer", "minimum": 0}}}}}, "additionalProperties": false}},
                 "channels.test": {"kind": "outbound", "permission": "channels.use", "description": "Send a test message to one of your connections",
                     "input": kind_in}
             }
@@ -248,12 +250,13 @@ impl Plugin for Channels {
             for op in handlers["ops"].as_array().into_iter().flatten().filter_map(|o| o.as_str()) {
                 // a handler that fails is passed over, so one broken product plugin cannot silence the others
                 let more = handlers["more"].as_array().is_some_and(|m| m.iter().any(|o| o == op));
-                if !more && !text(&i, "press").is_empty() {
+                // one that knows words only is handed nothing without any
+                if !more && (!text(&i, "press").is_empty() || text(&i, "text").is_empty()) {
                     continue;
                 }
                 let words = if more { text(&i, "text").to_string() } else { text(&i, "text").chars().take(1000).collect() };
                 let mut said = json!({"kind": i["kind"], "id": i["id"], "label": label, "text": words});
-                for k in ["topic", "press", "message"].into_iter().filter(|k| more && i[*k].is_string()) {
+                for k in ["topic", "press", "message", "files"].into_iter().filter(|k| more && !i[*k].is_null()) {
                     said[k] = i[k].clone();
                 }
                 let Ok(r) = cx.call(op, said) else { continue };

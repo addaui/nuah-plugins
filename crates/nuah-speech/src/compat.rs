@@ -10,7 +10,7 @@ const MAX_SOUND: usize = 16 << 20;
 fn settings_schema(more: Value) -> Value {
     let mut s = json!({"type": "object", "additionalProperties": false, "properties": {
         "base_url": {"type": "string", "maxLength": 500, "title": "Address", "description": "For example https://api.example.com/v1", "x-tier": "operator", "x-apply": "live"},
-        "model": {"type": "string", "maxLength": 200, "title": "Model", "description": "As the vendor names it", "x-tier": "operator", "x-apply": "live"},
+        "model": {"type": "string", "maxLength": 200, "title": "Model", "description": "As the vendor names it. Several, with commas between, let people choose; the first is for whoever chose none", "x-tier": "operator", "x-apply": "live"},
         "api_key": {"type": "string", "maxLength": 1000, "x-secret": true, "title": "Key", "description": "The host of the address, a space, and the key: api.example.com sk-1234. It is sent to that host only, so with another address the key is given again. Kept secret", "x-tier": "operator", "x-apply": "live"},
         "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600, "default": 120, "title": "Wait at most (seconds)", "x-tier": "operator", "x-apply": "live"}}});
     s["properties"].as_object_mut().expect("properties").extend(more.as_object().cloned().unwrap_or_default());
@@ -21,9 +21,11 @@ fn is_set(s: &Value, keys: &[&str]) -> bool {
     keys.iter().all(|k| !text(s, k).trim().is_empty())
 }
 
-/// The voices the administrator named, in their order.
-fn voices(s: &Value) -> Vec<&str> {
-    text(s, "voice").split(',').map(str::trim).filter(|v| !v.is_empty()).collect()
+/// Every voice with the model that reads with it: `(name, model, voice)`. The first model's voices need no more than their own name.
+fn voices(s: &Value) -> Vec<(String, String, String)> {
+    let voices = named(s, "voice");
+    let models = named(s, "model").into_iter().enumerate();
+    models.flat_map(|(n, m)| voices.iter().map(move |v| (if n == 0 { v.clone() } else { format!("{v} ({m})") }, m.clone(), v.clone())).collect::<Vec<_>>()).take(100).collect()
 }
 
 type Origin = (String, Option<u16>);
@@ -33,7 +35,7 @@ fn origin(u: &Url) -> Option<Origin> {
 }
 
 /// The host an administrator wrote, with its port when it is an unusual one.
-fn named(host: &str) -> Option<Origin> {
+fn host_of(host: &str) -> Option<Origin> {
     Url::parse(&format!("https://{host}")).ok().as_ref().and_then(origin)
 }
 
@@ -45,7 +47,7 @@ fn key_for<'a>(settings: &'a Value, base: &Url) -> Option<&'a str> {
         return Some("");
     }
     let (host, key) = said.split_once(char::is_whitespace)?;
-    (named(host)? == origin(base)?).then_some(key.trim())
+    (host_of(host)? == origin(base)?).then_some(key.trim())
 }
 
 /// Nobody between here and there can read what is sent: it is encrypted, or it does not leave this machine.
@@ -100,7 +102,7 @@ pub struct SpeakCompat;
 impl Plugin for SpeakCompat {
     fn manifest(&self) -> Manifest {
         manifest(json!({
-            "id": "@nuah/speak-compat", "version": "0.1.0", "name": "Voice (compatible endpoint)", "namespaces": ["speak-compat"],
+            "id": "@nuah/speak-compat", "version": "0.2.0", "name": "Voice (compatible endpoint)", "namespaces": ["speak-compat"],
             "description": "Voices of any vendor that speaks the common speech format",
             "requires": {"capabilities": ["net"], "extension_points": ["speak.voice@^1"]},
             "provides": [{"extension_point": "speak.voice", "operations": ["speak-compat.run"], "data": {"id": "compat", "title": {"en": "Compatible endpoint", "ar": "خدمة متوافقة"}, "op": "speak-compat.run"}}],
@@ -116,13 +118,14 @@ impl Plugin for SpeakCompat {
     fn bind(&self, b: &mut Bindings) {
         b.provide("speak.voice", |tx, _| {
             let s = tx.settings();
-            let voices = voices(&s);
-            Ok(json!({"ready": is_set(&s, &["base_url", "model"]) && !voices.is_empty(), "voices": voices}))
+            let names: Vec<String> = voices(&s).into_iter().map(|v| v.0).collect();
+            Ok(json!({"ready": is_set(&s, &["base_url"]) && !names.is_empty(), "voices": names}))
         });
         b.outbound("speak-compat.run", |cx, i| {
             const NS: &str = "speak-compat";
             let s = cx.settings();
-            let body = json!({"model": text(&s, "model").trim(), "input": i["text"], "voice": i["voice"], "response_format": "mp3"});
+            let (_, model, voice) = voices(&s).into_iter().find(|v| i["voice"] == v.0.as_str()).ok_or_else(|| refuse(Category::Invalid, NS, "not_set_up", "that voice is not here any more"))?;
+            let body = json!({"model": model, "input": i["text"], "voice": voice, "response_format": "mp3"});
             let r = post(cx, NS, "speech", "application/json", body.to_string().into_bytes(), MAX_SOUND)?;
             let said = r.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_lowercase();
             // an answer in words is not a sound, whatever its status; one that names no type is what was asked for
@@ -152,26 +155,36 @@ pub struct TranscribeCompat;
 impl Plugin for TranscribeCompat {
     fn manifest(&self) -> Manifest {
         manifest(json!({
-            "id": "@nuah/transcribe-compat", "version": "0.1.0", "name": "Speech to text (compatible endpoint)", "namespaces": ["transcribe-compat"],
+            "id": "@nuah/transcribe-compat", "version": "0.2.0", "name": "Speech to text (compatible endpoint)", "namespaces": ["transcribe-compat"],
             "description": "Speech to text by any vendor that speaks the common transcription format",
             "requires": {"capabilities": ["net"], "extension_points": ["transcribe.engine@^1"]},
             "provides": [{"extension_point": "transcribe.engine", "operations": ["transcribe-compat.run"], "data": {"id": "compat", "title": {"en": "Compatible endpoint", "ar": "خدمة متوافقة"}, "op": "transcribe-compat.run"}}],
             "settings_schema": settings_schema(json!({})),
             "permissions": {"transcribe-compat.run": {"description": "Used by @nuah/transcribe itself, never by a person", "default": ["plugin:@nuah/transcribe"]}},
             "operations": {"transcribe-compat.run": {"kind": "outbound", "permission": "transcribe-compat.run", "description": "Ask the vendor for the words in a sound",
-                "input": {"type": "object", "required": ["mime", "data", "name"], "additionalProperties": false, "properties": {"mime": {"type": "string"}, "data": {"type": "string"}, "name": {"type": "string"}}},
+                "input": {"type": "object", "required": ["mime", "data", "name"], "additionalProperties": false, "properties": {"mime": {"type": "string"}, "data": {"type": "string"}, "name": {"type": "string"}, "model": {"type": "string"}}},
                 "output": {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}}},
                 "effects": {"changes": "Nothing here", "external": "Sends the sound to the vendor", "cost": "What the vendor asks for the sound", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes", "unknown_outcome": "transcribe-compat.unreachable"},
                 "reasons": failures("transcribe-compat")}}
         }))
     }
     fn bind(&self, b: &mut Bindings) {
-        b.provide("transcribe.engine", |tx, _| Ok(json!({"ready": is_set(&tx.settings(), &["base_url", "model"])})));
+        b.provide("transcribe.engine", |tx, _| {
+            let s = tx.settings();
+            let models = named(&s, "model");
+            let mut out = json!({"ready": is_set(&s, &["base_url"]) && !models.is_empty()});
+            if models.len() > 1 {
+                out["models"] = json!(models);
+            }
+            Ok(out)
+        });
         b.outbound("transcribe-compat.run", |cx, i| {
             const NS: &str = "transcribe-compat";
             let bytes = STANDARD.decode(text(&i, "data")).map_err(|_| Error::invalid("data", "is not base64"))?;
             let boundary = format!("----nuah{}", cx.new_id());
-            let body = form(&boundary, text(&cx.settings(), "model").trim(), text(&i, "name"), text(&i, "mime"), &bytes);
+            let models = named(&cx.settings(), "model");
+            let model = models.iter().find(|m| i["model"] == m.as_str()).or(models.first()).ok_or_else(|| refuse(Category::Invalid, NS, "not_set_up", "no model is named"))?;
+            let body = form(&boundary, model, text(&i, "name"), text(&i, "mime"), &bytes);
             let r = post(cx, NS, "transcriptions", &format!("multipart/form-data; boundary={boundary}"), body, 1 << 20)?;
             let said: Value = serde_json::from_slice(&r.body).map_err(|_| bad_answer(NS))?;
             let words = said["text"].as_str().ok_or_else(|| bad_answer(NS))?;

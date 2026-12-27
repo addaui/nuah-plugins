@@ -60,6 +60,8 @@
         "topic": {"type": "string", "maxLength": 40, "description": "The topic of the chat it was written in"},
         "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; such an entry has no words"},
         "on": {"type": "string", "maxLength": 40, "description": "The message the pressed button is on"},
+        "file": {"type": "object", "description": "What was sent along: kind, name, mime, size, and what Telegram calls it (file_id)"},
+        "group": {"type": "string", "maxLength": 60, "description": "Photos sent together have the same one"},
         "at": {"type": "integer", "index": true},
         "state": {"type": "string", "index": true, "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed"]},
         "changed": {"type": "integer"}
