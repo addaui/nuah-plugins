@@ -16,12 +16,13 @@ fn call(name: &str, method: &str, path: &str, paid: bool) -> Value {
 fn described(id: &str, name: &str, description: &str, data: Value) -> Manifest {
     let chooses = data["fields"].as_array().into_iter().flatten().any(|f| f["kind"] == "choice");
     let point = match data["calls"].is_array() {
+        _ if data["calls"].as_array().into_iter().flatten().any(|c| c["at"] == "server") => "aiaccounts.vendor@^1.5",
         _ if chooses => "aiaccounts.vendor@^1.3",
         true => "aiaccounts.vendor@^1.2",
         false => "aiaccounts.vendor@^1",
     };
     // each has a version of its own: a server takes a changed description only under a new one
-    let version = if id == "@nuah/ai-vendor-openrouter" { "0.2.0" } else { "0.1.0" };
+    let version = if id == "@nuah/ai-vendor-openrouter" { "0.3.0" } else { "0.1.0" };
     serde_json::from_value(json!({
         "id": id, "version": version, "name": name, "description": description,
         "requires": {"extension_points": [point]},
@@ -73,7 +74,8 @@ vendor!(
     json!({"id": "openrouter", "title": "OpenRouter", "wire": "openai", "address": "https://openrouter.ai/api/v1", "charges": true, "charge_path": "generation?id=",
         "cache_marks": ["anthropic/", "~anthropic/"],
         "calls": [call("images", "POST", "/images", true), call("image_models", "GET", "/images/models", false), call("key", "GET", "/key", false), call("search", "POST", "/chat/completions", true),
-            call("speech", "POST", "/audio/speech", true), call("transcriptions", "POST", "/audio/transcriptions", true)], "fields": [key()]})
+            call("speech", "POST", "/audio/speech", true), call("transcriptions", "POST", "/audio/transcriptions", true),
+            json!({"name": "live_models", "method": "GET", "path": "/api/alpha/realtime/models", "paid": false, "at": "server"})], "fields": [key()]})
 );
 
 vendor!(

@@ -1701,6 +1701,7 @@ dependencies = [
 name = "nuah-ai-accounts"
 version = "0.26.0"
 dependencies = [
+ "base64 0.22.1",
  "nuah-adapters",
  "nuah-kernel",
  "nuah-spending",

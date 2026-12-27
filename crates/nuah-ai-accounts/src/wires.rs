@@ -3,6 +3,7 @@
 //! Nothing here knows of accounts, people or permissions, and whatever comes back has the key taken out of it before anybody sees it.
 //!
 //! A question is `{model, messages, max?, tools?, thinking?, cache?}` in this plugin's own words; each format turns it into its service's.
+use base64::Engine;
 use nuah_kernel::*;
 use serde_json::{json, Map, Value};
 use std::time::{Duration, Instant};
@@ -527,29 +528,43 @@ impl Line<'_> {
 
     /// A call the vendor declared: `{status, body, headers}`, also when the service refused, because only the caller knows what its refusal
     /// means. Sent once, and never on to another address.
-    pub fn call(&self, method: &str, path: &str, body: Option<&Value>, most: Option<u64>, patience: Option<u64>) -> Result<Value> {
+    pub fn call(&self, to: &Value, i: &Value) -> Result<Value> {
+        let path = text(to, "path");
         let none = json!({});
-        let mut req = self.request(path, (method == "POST").then_some(body.unwrap_or(&none)));
+        let mut req = self.request(path, (to["method"] == "POST").then_some(i.get("body").unwrap_or(&none)));
+        if to["at"] == "server" {
+            req.url = format!("{}/{path}", origin(self.address));
+        }
         if req.body.as_ref().is_some_and(|b| b.len() > MOST_SENT) {
             return Err(refusal(Category::Invalid, "aiaccounts.too_large", "The question is too large to send, so nothing was sent", "no"));
         }
         req.follow = false;
-        req.max_bytes = most.map_or(MOST_WHOLE, |n| n as usize).min(MOST_CALLED);
-        req.timeout_ms = patience.unwrap_or(PATIENCE).min(PATIENCE_CALLED);
+        req.max_bytes = i["max_bytes"].as_u64().map_or(MOST_WHOLE, |n| n as usize).min(MOST_CALLED);
+        req.timeout_ms = i["timeout_ms"].as_u64().unwrap_or(PATIENCE).min(PATIENCE_CALLED);
         let r = self.net.fetch(&req).map_err(|_| no_answer(req.body.is_some()))?;
         if origin(&r.url) != origin(&req.url) || (300..400).contains(&r.status) {
             self.accept(&req, &r)?;
         }
         let said = self.hush(&r.body).filter(|_| !r.truncated);
+        let mut other = None;
         if said.is_none() && (200..300).contains(&r.status) && !r.body.is_empty() {
-            return Err(unreadable());
+            let told = self.key.filter(|k| !k.is_empty()).is_some_and(|k| r.body.windows(k.len()).any(|w| w == k.as_bytes()));
+            if i["raw"] != true || r.truncated || told {
+                return Err(unreadable());
+            }
+            other = Some(base64::engine::general_purpose::STANDARD.encode(&r.body));
         }
         let mut headers = json!({});
         if let Some(wait) = r.header("retry-after") {
             let wait = self.key.filter(|k| !k.is_empty()).map_or(wait.to_string(), |k| wait.replace(k, "[secret]"));
             headers["retry-after"] = json!(wait.chars().take(100).collect::<String>());
         }
-        Ok(json!({"status": r.status, "body": said, "headers": headers}))
+        let mut out = json!({"status": r.status, "body": said, "headers": headers});
+        if let Some(data) = other {
+            let mime = r.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_lowercase();
+            (out["mime"], out["data"]) = (json!(mime.chars().take(100).collect::<String>()), json!(data));
+        }
+        Ok(out)
     }
 
     /// One question: `{text, usage, tool_calls?, state?, thoughts?, cut?, cut_by?, charged?, request?, guess?}`. With somebody who follows, the

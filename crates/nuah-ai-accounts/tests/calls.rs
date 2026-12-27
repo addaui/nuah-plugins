@@ -80,6 +80,18 @@ impl Plugin for Lab {
         b.provide("aiaccounts.vendor", |_, _| Ok(json!({})));
     }
 }
+/// A vendor with one address of its own, and a list beside it on the same server.
+struct Fixed(String);
+impl Plugin for Fixed {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/fixed", "version": "1", "requires": {"extension_points": ["aiaccounts.vendor@^1.5"]}, "provides": [{"extension_point": "aiaccounts.vendor", "data":
+            {"id": "fixed", "title": "Fixed", "wire": "openai", "address": self.0, "calls": [{"name": "live", "method": "GET", "path": "/alpha/live/models", "paid": false, "at": "server"}],
+                "fields": [{"key": "key", "title": "Key", "kind": "secret", "required": true}]}}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.provide("aiaccounts.vendor", |_, _| Ok(json!({})));
+    }
+}
 /// A product that makes pictures: it keeps money aside as itself, and calls as the person.
 struct Studio;
 impl Plugin for Studio {
@@ -136,6 +148,9 @@ impl World {
         World::with(true)
     }
     fn with(limits: bool) -> World {
+        World::beside(limits, None)
+    }
+    fn beside(limits: bool, more: Option<Arc<dyn Plugin>>) -> World {
         static N: AtomicUsize = AtomicUsize::new(0);
         let file = std::env::temp_dir().join(format!("nuah-ai-calls-{}-{}.key", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let heard = Heard::default();
@@ -146,6 +161,7 @@ impl World {
                 let Ok(Some(PortImpl::Net(real))) = (NetPublic { allow_private: true }).fill(&Value::Null) else { panic!("no network client") };
                 PortImpl::Net(Arc::new(Near(real)))
             })))];
+        all.extend(more);
         if limits {
             all.push(Arc::new(Budgets));
         }
@@ -560,4 +576,46 @@ fn the_end_of_an_answer_goes_by_the_name_the_service_knows() {
     w.ok("ada", "aiaccounts.choose", json!({"id": id, "models": [{"model": "small"}]}));
     w.ok("ada", "aiaccounts.ask", json!({"model": format!("{id}:small"), "messages": [{"role": "user", "content": "Hi"}], "max": 7}));
     assert!(got.lock()[0].contains(r#""max_completion_tokens":7"#) && !got.lock()[0].contains("max_tokens"));
+}
+
+#[test]
+fn a_call_may_start_at_the_vendors_own_server_and_nowhere_else() {
+    let (at, got) = server(vec![yes()]);
+    let w = World::beside(true, Some(Arc::new(Fixed(at.clone()))));
+    let keep = |address: &str| {
+        let i = json!({"vendor": "fixed", "title": "Here", "address": address, "key": KEY});
+        w.core.call_as(&Identity::new("ada", "ada", &["admin"]), "aiaccounts.mine.keep", i, None).map(|r| r.output["id"].as_str().unwrap().to_string())
+    };
+    let id = keep(&at).unwrap();
+    assert_eq!(w.ok("ada", "aiaccounts.call", json!({"account": id, "call": "live"}))["status"], 200);
+    assert!(got.lock()[0].starts_with("GET /alpha/live/models HTTP/1.1\r\n"), "{}", got.lock()[0]);
+    // on an address that is not the vendor's own, the rest of the server may be somebody else's
+    if let Ok(other) = keep(&format!("{at}/tenant")) {
+        assert_eq!(why(w.call("ada", "aiaccounts.call", json!({"account": other, "call": "live"}))), "aiaccounts.no_such_call");
+    }
+    assert_eq!(got.lock().len(), 1);
+}
+
+#[test]
+fn an_answer_that_is_a_sound_comes_whole_when_it_is_asked_for() {
+    let sound = "HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ncontent-length: 4\r\nconnection: close\r\n\r\nID3!".to_string();
+    let leaky = format!("HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{KEY}", KEY.len());
+    let (at, _) = server(vec![sound.clone(), sound, yes(), page("402 Payment Required", "", r#"{"error":"no"}"#), leaky]);
+    let w = World::new();
+    let id = w.account("ada", false, &at);
+    let ask = |raw: bool| w.call("ada", "aiaccounts.call", json!({"account": id, "call": "key", "raw": raw}));
+    assert_eq!(why(ask(false)), "aiaccounts.bad_answer");
+    assert_eq!(ask(true).unwrap(), json!({"status": 200, "body": null, "headers": {}, "mime": "audio/mpeg", "data": "SUQzIQ=="}));
+    // JSON stays JSON, and a refusal says why
+    assert_eq!(ask(true).unwrap(), json!({"status": 200, "body": {"data": [1]}, "headers": {}}));
+    assert_eq!(ask(true).unwrap(), json!({"status": 402, "body": {"error": "no"}, "headers": {}}));
+    assert_eq!(why(ask(true)), "aiaccounts.bad_answer");
+    w.nowhere(KEY);
+}
+
+#[test]
+fn openrouter_lists_its_live_models_beside_its_address() {
+    let v = VendorOpenRouter.manifest();
+    let calls = serde_json::to_value(&v).unwrap()["provides"][0]["data"]["calls"].clone();
+    assert!(calls.as_array().unwrap().contains(&json!({"name": "live_models", "method": "GET", "path": "/api/alpha/realtime/models", "paid": false, "at": "server"})), "{calls}");
 }

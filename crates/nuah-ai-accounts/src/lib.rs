@@ -347,12 +347,14 @@ fn tell(tx: &mut Tx, shared: bool, what: &str, id: &str, body: &Value) -> Result
     tx.emit("aiaccounts.changed", Audience::subject(&who), json!({"what": what, "account": {"type": "aiaccounts.account", "id": id}, "title": body["title"], "by": who}))
 }
 
-/// One of the calls a vendor declared. Its path starts at the account's address and stays below it; a declaration that would lead anywhere
-/// else is none.
-fn declared<'a>(vendor: &'a Value, name: &str) -> Result<&'a Value> {
+/// One of the calls a vendor declared. Its path starts at the account's address and stays below it, or at the root of that server when the
+/// account is at the vendor's own address; a declaration that would lead anywhere else is none.
+fn declared<'a>(vendor: &'a Value, address: &Value, name: &str) -> Result<&'a Value> {
     let part = |s: &str| !s.is_empty() && !s.bytes().all(|b| b == b'.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
     let below = |p: &str| p.strip_prefix('/').is_some_and(|p| p.split('/').all(part));
-    let found = vendor["calls"].as_array().into_iter().flatten().find(|c| c["name"] == name && below(text(c, "path")));
+    // elsewhere on a server that a person named there may be somebody else
+    let own = vendor["address"].as_str().is_some_and(|v| address.as_str().is_some_and(|a| a.trim_end_matches('/') == v.trim_end_matches('/')));
+    let found = vendor["calls"].as_array().into_iter().flatten().find(|c| c["name"] == name && below(text(c, "path")) && (c["at"] != "server" || own));
     found.ok_or_else(|| Error::reason(Category::NotFound, "aiaccounts.no_such_call", "The vendor of this account has no such call"))
 }
 
@@ -368,7 +370,7 @@ fn may_call(tx: &mut Tx, i: &Value) -> Result<Value> {
         return Err(Error::denied(USE));
     }
     let v = vendor_of(tx, &d.body)?.ok_or_else(no_vendor)?;
-    let c = declared(&v, text(i, "call"))?;
+    let c = declared(&v, &d.body["address"], text(i, "call"))?;
     let reads = c["method"] == "GET";
     if (c["paid"] == true || !reads) && asks_for(&v, "confirmed").is_some() && !d.body["confirmed"].is_i64() {
         return Err(not_confirmed());
@@ -416,9 +418,10 @@ fn target(tx: &mut Tx, shared: bool, i: &Value) -> Result<Value> {
     }
     out["ways"]["key_in"] = header_of(&v, &d.body["key_in"]);
     if let Some(c) = given(i, "call") {
-        let c = declared(&v, c)?;
+        let c = declared(&v, &d.body["address"], c)?;
         out["method"] = c["method"].clone();
         out["path"] = json!(text(c, "path").trim_start_matches('/'));
+        out["at"] = c["at"].clone();
     }
     if let Some(m) = given(i, "model") {
         if asks_for(&v, "confirmed").is_some() && !d.body["confirmed"].is_i64() {
@@ -492,7 +495,7 @@ fn run(cx: &Outbound, shared: bool, i: &Value, sent: &mut bool) -> Result<Value>
     }
     if given(i, "call").is_some() {
         *sent = true;
-        return line.call(text(&t, "method"), text(&t, "path"), i.get("body"), i["max_bytes"].as_u64(), i["timeout_ms"].as_u64());
+        return line.call(&t, i);
     }
     if model.is_none() {
         return Ok(json!({"models": line.models()?}));
@@ -810,15 +813,17 @@ impl Plugin for AiAccounts {
         imports["holds"] = json!({"plugin": "@nuah/budgets", "version": ">=0.1.0, <2.0.0", "operations": ["budgets.claim"], "optional": true});
         let limits = |more: Value| {
             let mut p = json!({"call": {"type": "string", "minLength": 1, "maxLength": 40, "description": "A name the vendor declared"}, "body": {"type": "object", "description": "In the service's own words. Only for a call that sends something"},
-                "max_bytes": {"type": "integer", "minimum": 1, "maximum": wires::MOST_CALLED, "description": "The largest answer to take. Left out, 8 MiB"}, "timeout_ms": {"type": "integer", "minimum": 1, "maximum": wires::PATIENCE_CALLED, "description": "Left out, two minutes"}});
+                "max_bytes": {"type": "integer", "minimum": 1, "maximum": wires::MOST_CALLED, "description": "The largest answer to take. Left out, 8 MiB"}, "timeout_ms": {"type": "integer", "minimum": 1, "maximum": wires::PATIENCE_CALLED, "description": "Left out, two minutes"},
+                "raw": {"type": "boolean", "description": "A good answer that is not JSON, such as a sound, comes in base64 in `data` with its type in `mime`. Left out, it is no answer"}});
             for (k, v) in more.as_object().into_iter().flatten() {
                 p[k] = v.clone();
             }
             p
         };
-        let answered = json!({"type": "object", "required": ["status", "body", "headers"], "properties": {"status": {"type": "integer"}, "body": {"description": "The JSON as it came, null when a refusal was in another form"}, "headers": {"type": "object", "properties": {"retry-after": {"type": "string"}}}}});
+        let answered = json!({"type": "object", "required": ["status", "body", "headers"], "properties": {"status": {"type": "integer"}, "body": {"description": "The JSON as it came, null when a refusal was in another form"}, "headers": {"type": "object", "properties": {"retry-after": {"type": "string"}}},
+            "mime": {"type": "string"}, "data": {"type": "string", "description": "In base64, only with `raw` and only when the answer was not JSON"}}});
         serde_json::from_value(json!({
-            "id": ID, "version": "0.1.0", "name": "AI accounts", "namespaces": ["aiaccounts"],
+            "id": ID, "version": "0.1.1", "name": "AI accounts", "namespaces": ["aiaccounts"],
             "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
             "requires": {"capabilities": ["net", "secrets", "emit", "call:aiaccounts.follower"], "optional": ["call:aiaccounts.follower"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1", "aiaccounts.follower@^1"]},
             "imports": imports,
@@ -826,7 +831,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked about every second, also while the service is silent, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
                     "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
-                "aiaccounts.vendor": {"policy": "many", "version": "1.4.0", "input": {"type": "object"},
+                "aiaccounts.vendor": {"policy": "many", "version": "1.5.0", "input": {"type": "object"},
                 "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. A field `key_in` of the kind `choice` lets the person say in which header the key goes, the first of its `options` when they say nothing. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
@@ -836,7 +841,8 @@ impl Plugin for AiAccounts {
                     "charges": {"type": "boolean", "description": "It says in dollars what an answer cost, also when that is nothing"}, "charge_path": {"type": "string", "maxLength": 100, "description": "Where to ask what one answer cost; its name is put behind"},
                     "calls": {"type": "array", "maxItems": 20, "items": {"type": "object", "required": ["name", "method", "path", "paid"], "additionalProperties": false, "properties": {
                         "name": {"type": "string", "minLength": 1, "maxLength": 40}, "method": {"type": "string", "enum": ["GET", "POST"]}, "path": {"type": "string", "minLength": 2, "maxLength": 100, "description": "Below the address, such as /images: letters, digits, - _ . and slashes"},
-                        "paid": {"type": "boolean", "description": "Whether it can cost money. It then goes only on money that was kept aside"}}}},
+                        "paid": {"type": "boolean", "description": "Whether it can cost money. It then goes only on money that was kept aside"},
+                        "at": {"type": "string", "enum": ["address", "server"], "description": "Where the path starts. Left out, at the address. `server` is the root of the same server, and only for accounts at the vendor's own `address`"}}}},
                     "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
                     "fields": {"type": "array", "maxItems": 4, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
                         "key": {"type": "string", "enum": ["address", "key", "key_in", "confirmed"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret", "confirm", "choice"]}, "required": {"type": "boolean"}, "hint": word(300),
@@ -1067,7 +1073,7 @@ impl Plugin for AiAccounts {
         b.outbound("aiaccounts.call", |cx, i| {
             let mut asked = json!({"account": i["account"], "call": i["call"]});
             let mut run = json!({"id": i["account"], "call": i["call"]});
-            for k in ["body", "max_bytes", "timeout_ms"] {
+            for k in ["body", "max_bytes", "timeout_ms", "raw"] {
                 if !i[k].is_null() {
                     run[k] = i[k].clone();
                 }

@@ -184,7 +184,7 @@
         ]
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "crate": "nuah-ai-accounts",
@@ -450,6 +450,13 @@
                 "name": "transcriptions",
                 "paid": true,
                 "path": "/audio/transcriptions"
+              },
+              {
+                "at": "server",
+                "method": "GET",
+                "name": "live_models",
+                "paid": false,
+                "path": "/api/alpha/realtime/models"
               }
             ],
             "charge_path": "generation?id=",
@@ -475,13 +482,13 @@
       "requires": {
         "capabilities": [],
         "extension_points": [
-          "aiaccounts.vendor@^1.2"
+          "aiaccounts.vendor@^1.5"
         ],
         "plugins": [],
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-appearance",
