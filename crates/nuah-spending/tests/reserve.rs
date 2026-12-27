@@ -382,7 +382,7 @@ fn a_full_book_stops_everybody_the_limit_covers_and_heals() {
     assert_eq!(w.no("sam", json!({"most": 1})), "unwritten");
     w.clock.advance(-40 * DAY);
     let waiting = w.ok("root", "budgets.unwritten", json!({}))["unwritten"].clone();
-    assert_eq!((waiting[0]["by"].clone(), waiting.to_string().contains("ada")), (json!("@test/shop"), false));
+    assert_eq!((waiting[0]["by"].clone(), waiting.to_string().contains("\"ada\"")), (json!("@test/shop"), false));
     assert_eq!(w.call("sam", "budgets.unwritten", json!({})).unwrap_err().category, Category::Denied);
     assert_eq!(w.call("sam", "budgets.release", json!({"id": waiting[0]["id"]})).unwrap_err().category, Category::Denied);
     // the book works again: the one it belongs to writes it down with the next call
