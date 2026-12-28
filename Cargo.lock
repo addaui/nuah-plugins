@@ -2298,6 +2298,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-wall"
+version = "0.28.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "nuah-wall-light"
+version = "0.29.3"
+dependencies = [
+ "libc",
+ "nuah-wall",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-websearch"
 version = "0.29.3"
 dependencies = [

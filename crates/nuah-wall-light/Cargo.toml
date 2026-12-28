@@ -1,0 +1,13 @@
+[package]
+name = "nuah-wall-light"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Starts foreign code behind the light wall of Nuah. `nuah-hand` is the small program that does it, in a container of its own."
+
+[dependencies]
+libc = "0.2"
+nuah-wall = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true }

@@ -12,6 +12,8 @@ publish = false
 nuah-kernel = { git = "https://github.com/addaui/nuah", tag = "v0.28.1" }
 nuah-adapters = { git = "https://github.com/addaui/nuah", tag = "v0.28.1" }
 nuah-shell = { git = "https://github.com/addaui/nuah", tag = "v0.28.1" }
+# until Nuah is released with it
+nuah-wall = { path = "../nuah/crates/nuah-wall" }
 serde_json = "1.0.154"
 parking_lot = "0.12"
 
