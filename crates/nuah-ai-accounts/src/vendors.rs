@@ -23,7 +23,11 @@ fn described(id: &str, name: &str, description: &str, data: Value) -> Manifest {
         false => "aiaccounts.vendor@^1",
     };
     // each has a version of its own: a server takes a changed description only under a new one
-    let version = if id == "@nuah/ai-vendor-openrouter" { "0.4.1" } else { "0.1.0" };
+    let version = match id {
+        "@nuah/ai-vendor-openrouter" => "0.4.1",
+        "@nuah/ai-vendor-opencode-go" => "0.1.1",
+        _ => "0.1.0",
+    };
     serde_json::from_value(json!({
         "id": id, "version": version, "name": name, "description": description,
         "requires": {"extension_points": [point]},
@@ -83,7 +87,7 @@ vendor!(
 vendor!(
     /// OpenCode Go: a plan with limits of its own. Past them it can spend the owner's balance, which only the owner can switch off.
     VendorOpenCodeGo, "@nuah/ai-vendor-opencode-go", "OpenCode Go", "OpenCode Go as a vendor for AI accounts",
-    json!({"id": "opencode-go", "title": "OpenCode Go", "wire": "openai", "address": "https://opencode.ai/inference/go/v1", "also": ["https://opencode.ai/inference/go", "https://opencode.ai/zen/go"], "session_header": "x-opencode-session",
+    json!({"id": "opencode-go", "title": "OpenCode Go", "wire": "openai", "address": "https://opencode.ai/inference/go/v1", "also": ["https://opencode.ai/inference/go", "https://opencode.ai/zen/go"], "cache_marks": ["claude-"], "session_header": "x-opencode-session",
         "calls": [call("usage", "GET", "/usage", false)],
         "fields": [key(), {"key": "confirmed", "title": "I turned off Use balance in my OpenCode account", "kind": "confirm", "required": true,
             "hint": "Use balance spends your money once a limit of the plan is reached. Switch it off on the Go page of the OpenCode console first"}]})

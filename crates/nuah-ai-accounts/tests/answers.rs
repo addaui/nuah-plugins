@@ -686,6 +686,12 @@ fn openrouter_is_told_which_chat_it_is() {
 }
 
 #[test]
+fn opencode_go_marks_what_claude_should_keep() {
+    let said = serde_json::to_value(nuah_ai_accounts::VendorOpenCodeGo.manifest()).unwrap();
+    assert_eq!((&said["provides"][0]["data"]["cache_marks"], &said["version"]), (&json!(["claude-"]), &json!("0.1.1")));
+}
+
+#[test]
 fn a_question_no_service_would_take_is_refused_before_anything() {
     let w = World::new();
     let s = server(vec![]);
