@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "collections": {
     "telegram.connections": {
       "type": "object",
@@ -62,6 +62,7 @@
         "on": {"type": "string", "maxLength": 40, "description": "The message the pressed button is on"},
         "file": {"type": "object", "description": "What was sent along: kind, name, mime, size, and what Telegram calls it (file_id)"},
         "group": {"type": "string", "maxLength": 60, "description": "Photos sent together have the same one"},
+        "forwarded": {"type": "boolean", "description": "The person passed on what somebody else wrote"},
         "at": {"type": "integer", "index": true},
         "state": {"type": "string", "index": true, "enum": ["kept", "waiting", "handing", "handled", "not_handled", "failed"]},
         "changed": {"type": "integer"}

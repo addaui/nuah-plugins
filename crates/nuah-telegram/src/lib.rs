@@ -513,6 +513,9 @@ fn take(tx: &mut Tx, i: Value) -> Result<Value> {
     if i["file"].is_object() {
         kept["file"] = i["file"].clone();
     }
+    if i["forwarded"] == true {
+        kept["forwarded"] = json!(true);
+    }
     tx.put(RECEIVED, &key, kept, Expect::Absent)?;
     if !press.is_empty() {
         return Ok(json!({"received": true}));
@@ -549,6 +552,9 @@ fn read(id: &str, u: &Value, now: i64) -> Value {
         "topic": number_of(&m["message_thread_id"]), "group": short(text(m, "media_group_id"), 60)});
     if let Some(f) = file_in(m) {
         out["file"] = f;
+    }
+    if m["forward_origin"].is_object() {
+        out["forwarded"] = json!(true);
     }
     out
 }
@@ -627,6 +633,10 @@ fn hand_on(cx: &Outbound, id: &str) -> Result<u64> {
         }
         if next["files"].as_array().is_some_and(|f| !f.is_empty()) {
             said["files"] = next["files"].clone();
+        }
+        // somebody else's words: said only when it is so, for a list of channels that does not know of it
+        if next["forwarded"] == true {
+            said["forwarded"] = json!(true);
         }
         let state = match cx.import("channels", "channels.receive", said) {
             Ok(r) if r["handled"] == true => "handled",
@@ -1139,6 +1149,7 @@ impl Plugin for Telegram {
                 if !old {
                     let mut said = m.body["text"].clone();
                     let mut files: Vec<Value> = m.body["file"].is_object().then(|| file_shown(&m.id, &m.body["file"])).into_iter().collect();
+                    let forwarded = together.iter().chain([&m]).any(|o| o.body["forwarded"] == true);
                     for mut o in together {
                         if said == "" {
                             said = o.body["text"].clone();
@@ -1149,7 +1160,7 @@ impl Plugin for Telegram {
                         tx.put(RECEIVED, &o.id, o.body, Expect::Any)?;
                     }
                     files.truncate(10);
-                    return Ok(json!({"message": m.id, "text": said, "files": files, "topic": text(&m.body, "topic"), "press": text(&m.body, "press"), "on": text(&m.body, "on")}));
+                    return Ok(json!({"message": m.id, "text": said, "files": files, "topic": text(&m.body, "topic"), "press": text(&m.body, "press"), "on": text(&m.body, "on"), "forwarded": forwarded}));
                 }
             }
             Ok(json!({}))
