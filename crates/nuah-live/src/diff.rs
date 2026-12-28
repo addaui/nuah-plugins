@@ -7,7 +7,7 @@ use crate::{ATTRIBUTES, CHILDREN, NODE_NAME, ROOT};
 use loro::{Container, LoroDoc, LoroList, LoroMap, LoroText, LoroValue, TextDelta, ValueOrContainer};
 use nuah_kernel::{Error, Result};
 use serde_json::Value;
-use similar::{capture_diff_slices, Algorithm, DiffOp};
+use similar::{capture_diff_slices, Algorithm, DiffTag};
 use std::collections::BTreeMap;
 
 fn lerr(e: impl std::fmt::Display) -> Error {
@@ -88,6 +88,34 @@ pub(crate) fn update_node(m: &LoroMap, j: &Value) -> Result<()> {
     update_children(&list, &wants)
 }
 
+/// One step of turning an old sequence into a new one, done at `at` in the sequence being edited: first `delete` items go, then
+/// `insert` items come from the same place in the new one, then `keep` items stay.
+struct Step {
+    at: usize,
+    delete: usize,
+    insert: usize,
+    keep: usize,
+}
+
+/// The steps from `old` to `new`, to be done in order. Everything before a step is already as wanted, so `at` is also the position in
+/// `new`. It is counted here from the lengths: the clean-up in `similar` swaps neighbouring deletes and inserts and leaves their own
+/// indexes as they were, so those cannot be used as positions.
+fn steps<T: Eq + std::hash::Hash + Ord>(old: &[T], new: &[T]) -> Vec<Step> {
+    let mut at = 0;
+    capture_diff_slices(Algorithm::Myers, old, new)
+        .iter()
+        .map(|op| {
+            let (tag, was, now) = op.as_tag_tuple();
+            let step = match tag {
+                DiffTag::Equal => Step { at, delete: 0, insert: 0, keep: now.len() },
+                _ => Step { at, delete: was.len(), insert: now.len(), keep: 0 },
+            };
+            at += now.len();
+            step
+        })
+        .collect()
+}
+
 fn update_children(list: &LoroList, wants: &[Want]) -> Result<()> {
     let old: Vec<String> = (0..list.len())
         .map(|i| match list.get(i) {
@@ -97,23 +125,16 @@ fn update_children(list: &LoroList, wants: &[Want]) -> Result<()> {
         })
         .collect();
     let new: Vec<String> = wants.iter().map(|w| match w { Want::Node(n) => key_of_json(n), Want::Text(_) => TEXT_KEY.to_string() }).collect();
-    for op in capture_diff_slices(Algorithm::Myers, &old, &new) {
-        // Every op before this one has made the list's start equal to the wanted start, so positions are the new indexes.
-        match op {
-            DiffOp::Equal { new_index, len, .. } => {
-                for k in new_index..new_index + len {
-                    match (list.get(k), &wants[k]) {
-                        (Some(ValueOrContainer::Container(Container::Map(m))), Want::Node(n)) => update_node(&m, n)?,
-                        (Some(ValueOrContainer::Container(Container::Text(t))), Want::Text(run)) => update_text(&t, run)?,
-                        _ => return Err(Error::internal("live document: children out of step")),
-                    }
-                }
-            }
-            DiffOp::Delete { old_len, new_index, .. } => list.delete(new_index, old_len).map_err(lerr)?,
-            DiffOp::Insert { new_index, new_len, .. } => insert(list, wants, new_index, new_len)?,
-            DiffOp::Replace { old_len, new_index, new_len, .. } => {
-                list.delete(new_index, old_len).map_err(lerr)?;
-                insert(list, wants, new_index, new_len)?;
+    for Step { at, delete, insert: added, keep } in steps(&old, &new) {
+        if delete > 0 {
+            list.delete(at, delete).map_err(lerr)?;
+        }
+        insert(list, wants, at, added)?;
+        for k in at..at + keep {
+            match (list.get(k), &wants[k]) {
+                (Some(ValueOrContainer::Container(Container::Map(m))), Want::Node(n)) => update_node(&m, n)?,
+                (Some(ValueOrContainer::Container(Container::Text(t))), Want::Text(run)) => update_text(&t, run)?,
+                _ => return Err(Error::internal("live document: children out of step")),
             }
         }
     }
@@ -160,15 +181,12 @@ fn update_text(t: &LoroText, run: &[&Value]) -> Result<()> {
     }
     let old_chars: Vec<char> = t.to_string().chars().collect();
     if old_chars != want_chars {
-        for op in capture_diff_slices(Algorithm::Myers, &old_chars, &want_chars) {
-            match op {
-                DiffOp::Equal { .. } => {}
-                DiffOp::Delete { old_len, new_index, .. } => t.delete(new_index, old_len).map_err(lerr)?,
-                DiffOp::Insert { new_index, new_len, .. } => t.insert(new_index, &want_chars[new_index..new_index + new_len].iter().collect::<String>()).map_err(lerr)?,
-                DiffOp::Replace { old_len, new_index, new_len, .. } => {
-                    t.delete(new_index, old_len).map_err(lerr)?;
-                    t.insert(new_index, &want_chars[new_index..new_index + new_len].iter().collect::<String>()).map_err(lerr)?;
-                }
+        for Step { at, delete, insert, .. } in steps(&old_chars, &want_chars) {
+            if delete > 0 {
+                t.delete(at, delete).map_err(lerr)?;
+            }
+            if insert > 0 {
+                t.insert(at, &want_chars[at..at + insert].iter().collect::<String>()).map_err(lerr)?;
             }
         }
     }
