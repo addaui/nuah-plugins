@@ -8,6 +8,7 @@ mod disk;
 mod hand;
 pub mod orders;
 mod room;
+mod store;
 
 pub use disk::count_if_asked;
 pub use hand::{Config, Hand};

@@ -91,6 +91,7 @@ pub fn python(room: &str, code: &str) -> Start {
         command: ["python3", "-Ic", code].map(String::from).to_vec(),
         files: vec![],
         env: vec![],
+        packages: None,
         way_out: None,
         limits: Limits {
             cores: 1.0,

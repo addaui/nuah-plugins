@@ -12,7 +12,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let socket = PathBuf::from(set("NUAH_HAND_SOCKET", "/run/hand/hand.sock"));
     let hand = Hand::new(
         Config {
-            rooms: set("NUAH_HAND_ROOMS", "/rooms").into(),
+            rooms: set("NUAH_HAND_ROOMS", "/hand/rooms").into(),
+            store: set("NUAH_HAND_STORE", "/hand/store").into(),
             program: std::env::current_exe()?,
             shows: ["/usr", "/lib", "/lib64", "/bin", "/etc"]
                 .map(PathBuf::from)

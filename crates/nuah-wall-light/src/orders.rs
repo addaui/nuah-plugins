@@ -30,6 +30,17 @@ pub enum Order {
     Remove {
         room: String,
     },
+    /// Keep a folder of a room that ended well as a package set. The first one of a name stays.
+    Seal {
+        room: String,
+        folder: String,
+        set: String,
+    },
+    Sets,
+    /// Not while a room uses it. Twice is harmless.
+    Forget {
+        set: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +54,9 @@ pub struct Start {
     pub files: Vec<File>,
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// A package set. Its folder appears in the room, to be read.
+    #[serde(default)]
+    pub packages: Option<String>,
     #[serde(default)]
     pub way_out: Option<WayOut>,
     pub limits: Limits,
@@ -112,6 +126,14 @@ pub struct RoomLine {
     pub room: String,
     /// As in [`State`], or `building`, or `lost`: an earlier life of *hand* started it. It does not run any more.
     pub state: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Sealed {
+    pub size_mb: u64,
+}
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Sets {
+    pub sets: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Proven {

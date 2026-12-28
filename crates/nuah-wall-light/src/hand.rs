@@ -5,6 +5,7 @@ use crate::collect::{is_plain, result};
 use crate::disk::Counter;
 use crate::orders::*;
 use crate::room::Room;
+use crate::store::{is_set, Store};
 use nuah_wall::{clear, gaps, prove, strength, sweep, Spec, Wall};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -23,6 +24,8 @@ const LONGEST_WAIT: Duration = Duration::from_secs(50);
 pub struct Config {
     /// Where rooms are made. Everybody may pass through it, only root writes to it.
     pub rooms: PathBuf,
+    /// Where package sets are kept, on the same disk.
+    pub store: PathBuf,
     /// `nuah-hand` itself: started again to try to break out, and to count disk.
     pub program: PathBuf,
     pub shows: Vec<PathBuf>,
@@ -46,6 +49,7 @@ struct Kept {
     uid: u32,
     disk_mb: u64,
     results: Vec<String>,
+    packages: Option<String>,
 }
 
 pub struct Hand {
@@ -53,6 +57,7 @@ pub struct Hand {
     wall: Box<dyn Wall>,
     proven: Proven,
     rooms: Mutex<HashMap<String, Kept>>,
+    store: Store,
 }
 
 impl Hand {
@@ -75,10 +80,13 @@ impl Hand {
                     uid,
                     disk_mb: 0,
                     results: vec![],
+                    packages: None,
                 };
                 rooms.insert(room.to_string(), lost);
             }
         }
+        let at = config.store.display();
+        let store = Store::open(&config.store, &config.rooms).map_err(|e| format!("{at}: {e}"))?;
         let p = prove(&*wall, &config.program, &config.rooms);
         let proven = Proven {
             holds: p.holds,
@@ -92,6 +100,7 @@ impl Hand {
             wall,
             proven,
             rooms: Mutex::new(rooms),
+            store,
         })
     }
     pub fn proven(&self) -> &Proven {
@@ -170,6 +179,9 @@ impl Hand {
                 }
                 Order::Collect { room } => self.collect(&room, &mut to)?,
                 Order::Remove { room } => say(&mut to, self.remove(&room))?,
+                Order::Seal { room, folder, set } => say(&mut to, self.seal(&room, &folder, &set))?,
+                Order::Sets => say(&mut to, self.store.list().map_err(Problem::from))?,
+                Order::Forget { set } => say(&mut to, self.forget(&set))?,
             }
         }
     }
@@ -225,6 +237,10 @@ impl Hand {
                 let says = "A room of this name exists. Each name is used once.";
                 return Err(problem("room.exists", says));
             }
+            // while the list is held nobody takes the set away, and afterwards the list says that it is used
+            if let Some(set) = &s.packages {
+                self.store.find(set)?;
+            }
             let promised: u64 = rooms.values().map(|k| k.disk_mb).sum();
             if free_mb(&self.config.rooms)? < self.config.reserve_mb + promised + l.disk_mb {
                 let says = "There is not enough free disk for another room.";
@@ -239,6 +255,7 @@ impl Hand {
                 uid,
                 disk_mb: l.disk_mb,
                 results: s.results.clone(),
+                packages: s.packages.clone(),
             };
             rooms.insert(s.room.clone(), kept);
             uid
@@ -268,6 +285,18 @@ impl Hand {
         let tmp = home.join("tmp");
         std::fs::create_dir(&tmp)?;
         give(&tmp)?;
+        let mut shows = self.config.shows.clone();
+        if let Some(set) = &s.packages {
+            let (at, folders) = self.store.find(set)?;
+            for f in folders {
+                if s.files.iter().any(|given| given.name == f) {
+                    let says = format!("“{f}” is the name of the packages here.");
+                    return Err(problem("hand.invalid", says));
+                }
+                std::os::unix::fs::symlink(at.join(&f), home.join(&f))?;
+            }
+            shows.push(at);
+        }
         for (f, bytes) in s.files.iter().zip(files) {
             let at = home.join(&f.name);
             std::fs::write(&at, bytes)?;
@@ -285,7 +314,7 @@ impl Hand {
         };
         let spec = Spec {
             uid,
-            shows: self.config.shows.clone(),
+            shows,
             command: s.command.clone(),
             env: environment(s, &home.display().to_string()),
             way_out: s.way_out.map(|w| w.port),
@@ -342,6 +371,34 @@ impl Hand {
             if std::io::copy(&mut file.take(size), to)? != size {
                 return Err(std::io::Error::other("a result became shorter"));
             }
+        }
+        Ok(())
+    }
+
+    fn seal(&self, name: &str, folder: &str, set: &str) -> Result<Sealed, Problem> {
+        if !is_set(set) || !is_plain(folder) || folder.contains('/') || folder == "tmp" {
+            let says =
+                "A set is named with lower-case letters, digits and “-”, and made of one folder.";
+            return Err(problem("hand.invalid", says));
+        }
+        let now = self.room(name)?.follow(u64::MAX, Duration::ZERO);
+        match now.ended {
+            None => return Err(problem("room.working", "The room still runs.")),
+            Some(e) if e.code == Some(0) && now.state == "ended" => {}
+            Some(_) => return Err(problem("room.failed", "The room did not end well.")),
+        }
+        let uid = self.rooms().get(name).map(|k| k.uid);
+        let uid = uid.ok_or_else(|| problem("room.missing", "There is no such room."))?;
+        self.store.seal(&self.folder(uid, name), folder, set)
+    }
+    fn forget(&self, set: &str) -> Result<(), Problem> {
+        // held to the end, so that no room begins to use it meanwhile
+        let rooms = self.rooms();
+        if rooms.values().any(|k| k.packages.as_deref() == Some(set)) {
+            return Err(problem("set.in_use", "A room uses this set."));
+        }
+        if is_set(set) {
+            self.store.forget(set)?;
         }
         Ok(())
     }

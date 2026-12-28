@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 fn config(rooms: &str) -> Config {
     Config {
         rooms: rooms.into(),
+        store: format!("{rooms}-store").into(),
         program: PROGRAM.into(),
         shows: shows(),
         files_mb: 1,

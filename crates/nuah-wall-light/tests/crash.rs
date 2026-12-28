@@ -10,6 +10,7 @@ fn hand() -> Child {
     let mut c = Command::new(PROGRAM);
     c.env("NUAH_HAND_SOCKET", "/tmp/crash.sock")
         .env("NUAH_HAND_ROOMS", "/tmp/crash")
+        .env("NUAH_HAND_STORE", "/tmp/crash-store")
         .env("NUAH_HAND_RESERVE_MB", "0");
     c.spawn().unwrap()
 }
