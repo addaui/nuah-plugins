@@ -9,7 +9,8 @@ const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh",
 pub fn body(q: &Value, stream: bool, marks: &[Value], max_as: &str) -> Value {
     let all = list(q, "messages");
     let marked = q["cache"] == true && marks.iter().filter_map(Value::as_str).any(|m| text(q, "model").starts_with(m));
-    let last = all.iter().rposition(|m| m["role"] == "user");
+    let (lasting, end) = lasting(all);
+    let last = all.iter().rposition(|m| m["role"] == "user").filter(|_| end);
     let messages: Vec<Value> = all.iter().enumerate().map(|(n, m)| {
         let mut out = json!({"role": m["role"], "content": m["content"]});
         if m["content"].is_array() {
@@ -18,7 +19,7 @@ pub fn body(q: &Value, stream: bool, marks: &[Value], max_as: &str) -> Value {
                 false => only(p, &["type", "text"]),
             }).collect();
         }
-        if marked && (m["role"] == "system" || Some(n) == last) {
+        if marked && (m["role"] == "system" || Some(n) == last || Some(n) == lasting) {
             if let Some(words) = m["content"].as_str() {
                 out["content"] = json!([{"type": "text", "text": words}]);
             }

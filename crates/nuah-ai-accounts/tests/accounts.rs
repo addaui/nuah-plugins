@@ -343,7 +343,7 @@ fn a_shared_account_is_a_name_and_its_models_and_its_key_is_nowhere() {
     let w = World::new();
     let id = w.account("boss", true, "good-shared-key-9876");
     assert_eq!(w.why("sam", "aiaccounts.connect", json!({"vendor": "compatible", "shared": true, "fields": {"address": "https://ai.example/v1", "key": "good-key"}})), "Denied");
-    assert_eq!(w.mine("sam"), [json!({"id": id, "title": "Work", "shared": true, "on": true, "available": true, "can_edit": false, "models": [{"key": format!("{id}:small"), "model": "small", "name": "Small"}]})]);
+    assert_eq!(w.mine("sam"), [json!({"id": id, "title": "Work", "shared": true, "on": true, "available": true, "can_edit": false, "models": [{"key": format!("{id}:small"), "cache_for": 1800, "model": "small", "name": "Small"}]})]);
     assert_eq!(w.mine("boss")[0]["hint"], "9876");
     w.ask("sam", &id, "small").unwrap();
     for (op, more) in [("check", json!({})), ("models", json!({})), ("remove", json!({})), ("enable", json!({"on": false})), ("choose", json!({"models": []})), ("update", json!({"title": "Mine now"}))] {

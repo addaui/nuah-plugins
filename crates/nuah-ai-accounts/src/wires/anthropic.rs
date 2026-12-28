@@ -23,6 +23,13 @@ fn said(turns: &mut Vec<(&'static str, Vec<Value>)>, blocks: Vec<Value>) {
     }
 }
 
+/// Have the service keep everything up to the end of what is there.
+fn keep(turns: &mut [(&str, Vec<Value>)], wanted: bool) {
+    if let Some(b) = turns.last_mut().and_then(|(_, b)| b.last_mut()).filter(|b| wanted && !text(b, "type").contains("thinking")) {
+        b["cache_control"] = mark();
+    }
+}
+
 /// The most tokens the answer may have: this format always says a number.
 pub fn most(q: &Value) -> u64 {
     match (q["max"].as_u64(), thinking(q)) {
@@ -37,7 +44,9 @@ pub fn most(q: &Value) -> u64 {
 pub fn body(q: &Value, stream: bool) -> Value {
     let model = text(q, "model");
     let mut turns = vec![];
-    for m in list(q, "messages") {
+    let cache = q["cache"] == true;
+    let (lasting, end) = lasting(list(q, "messages"));
+    for (n, m) in list(q, "messages").iter().enumerate() {
         match text(m, "role") {
             "user" => said(&mut turns, pieces(&m["content"]).iter().map(|p| match p["type"] == "image" {
                 true => json!({"type": "image", "source": {"type": "base64", "media_type": p["mime"], "data": p["data"]}}),
@@ -60,16 +69,16 @@ pub fn body(q: &Value, stream: bool) -> Value {
             "tool" => turn(&mut turns, "user", vec![json!({"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]})]),
             _ => {}
         }
+        if Some(n) == lasting {
+            keep(&mut turns, cache);
+        }
     }
     for (_, blocks) in &mut turns {
         // the format refuses words ahead of a tool's result
         blocks.sort_by_key(|b| b["type"] != "tool_result");
     }
-    let cache = q["cache"] == true;
-    if let Some(b) = turns.last_mut().and_then(|(_, b)| b.last_mut()).filter(|b| cache && !text(b, "type").contains("thinking")) {
-        // all that was said until now, for the next question to find
-        b["cache_control"] = mark();
-    }
+    // all that was said until now, for the next question to find
+    keep(&mut turns, cache && end);
     let think = thinking(q);
     let most = most(q);
     let mut out = json!({"model": model});

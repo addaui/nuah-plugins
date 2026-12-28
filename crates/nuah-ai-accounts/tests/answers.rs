@@ -621,6 +621,70 @@ fn pictures_tools_thinking_and_the_cache_go_out_as_each_service_wants_them() {
     assert!(ask("google", "small", "effort:high", Value::Null).0.get("generationConfig").is_none());
 }
 
+/// What goes out for a question whose first message lasts and whose second is only for now; `more` comes after them.
+fn asked_with_a_lasting_one(w: &World, vendor: &str, model: &str, more: Vec<Value>) -> Value {
+    let end = if vendor == "anthropic-compatible" { json!({"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"}) } else { json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}) };
+    let s = server(vec![Do::Say(end)]);
+    let id = w.account(vendor, &s.at, json!([{"model": model}]));
+    let mut messages = vec![json!({"role": "system", "content": "Be brief"}), json!({"role": "user", "content": "Hi", "lasting": true}), json!({"role": "user", "content": "now it is 10:00"})];
+    messages.extend(more);
+    w.ok("ada", "aiaccounts.ask", json!({"model": format!("{id}:{model}"), "tools": tool(), "cache": true, "messages": messages}));
+    s.end();
+    let body = s.body(0);
+    assert!(!body.to_string().contains("lasting"), "a word between plugins stays there: {body}");
+    body
+}
+fn marks(body: &Value) -> usize {
+    body.to_string().matches("cache_control").count()
+}
+fn one_look() -> Vec<Value> {
+    vec![json!({"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "name": "look", "arguments": {"q": "sea"}}]}), json!({"role": "tool", "tool_call_id": "c1", "content": "blue"})]
+}
+
+#[test]
+fn a_lasting_message_is_marked_and_what_follows_is_not() {
+    let (w, mark) = (World::new(), json!({"type": "ephemeral"}));
+    let b = asked_with_a_lasting_one(&w, "anthropic-compatible", "small", vec![]);
+    assert_eq!(b["system"][0]["cache_control"], mark);
+    assert_eq!((&b["messages"][0]["content"], &b["messages"][1]["content"]), (&json!([{"type": "text", "text": "Hi", "cache_control": mark}]), &json!("now it is 10:00")));
+    let b = asked_with_a_lasting_one(&w, "router", "anthropic/small", vec![]);
+    assert_eq!((&b["messages"][0]["content"][0]["cache_control"], &b["messages"][1]["content"][0]["cache_control"]), (&mark, &mark));
+    assert_eq!((&b["messages"][2]["content"], marks(&b)), (&json!("now it is 10:00"), 2));
+}
+
+#[test]
+fn while_tools_are_used_the_end_is_marked_too() {
+    let w = World::new();
+    let b = asked_with_a_lasting_one(&w, "anthropic-compatible", "small", one_look());
+    assert_eq!(marks(&b), 3, "{b}");
+    assert!(b["messages"][3]["content"][0]["type"] == "tool_result" && b["messages"][3]["content"][0]["cache_control"].is_object(), "{b}");
+    let b = asked_with_a_lasting_one(&w, "router", "anthropic/small", one_look());
+    assert!(marks(&b) == 3 && b["messages"][2]["content"][0]["cache_control"].is_object(), "{b}");
+}
+
+#[test]
+fn a_model_that_keeps_by_itself_gets_no_marks_with_a_lasting_message() {
+    assert_eq!(marks(&asked_with_a_lasting_one(&World::new(), "router", "other/small", one_look())), 0);
+}
+
+#[test]
+fn each_model_says_how_long_its_service_keeps_what_was_said() {
+    let w = World::new();
+    let s = server(vec![]);
+    let kept = |vendor: &str, model: &str| {
+        let id = w.account(vendor, &s.at, json!([{"model": model}]));
+        let all = w.ok("boss", "aiaccounts.list", json!({}))["accounts"].as_array().unwrap().clone();
+        all.iter().find(|a| a["id"] == id.as_str()).unwrap()["models"][0]["cache_for"].clone()
+    };
+    assert_eq!((kept("anthropic-compatible", "small"), kept("router", "anthropic/small"), kept("router", "other/small")), (json!(300), json!(300), json!(1800)));
+}
+
+#[test]
+fn openrouter_is_told_which_chat_it_is() {
+    let said = nuah_ai_accounts::VendorOpenRouter.manifest();
+    assert_eq!(serde_json::to_value(&said).unwrap()["provides"][0]["data"]["session_header"], "x-session-id");
+}
+
 #[test]
 fn a_question_no_service_would_take_is_refused_before_anything() {
     let w = World::new();

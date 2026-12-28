@@ -318,6 +318,13 @@ fn system(q: &Value) -> String {
     list(q, "messages").iter().filter(|m| m["role"] == "system").map(|m| text(m, "content")).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// Where the part ends that will be sent again as it is, and whether the end of the question is worth keeping too: it is when nobody says
+/// what lasts, and while the model uses tools, for then the next question of the same work begins with all of this one.
+pub(crate) fn lasting(messages: &[Value]) -> (Option<usize>, bool) {
+    let at = messages.iter().rposition(|m| m["lasting"] == true);
+    (at, at.is_none_or(|n| messages[n..].iter().any(|m| m["role"] == "assistant")))
+}
+
 /// How hard to think, as `(way, level)`.
 fn thinking(q: &Value) -> Option<(&str, &str)> {
     q["thinking"].as_str()?.split_once(':')

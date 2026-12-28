@@ -40,7 +40,7 @@ const MOST_OWED: u64 = 500;
 /// How long a mover has to use a permit.
 const PERMIT: i64 = 5 * 60_000;
 /// Of a vendor's description, what a call needs to know.
-const WAYS: [&str; 6] = ["key_in", "max_as", "cache_marks", "charges", "charge_path", "session_header"];
+const WAYS: [&str; 7] = ["key_in", "max_as", "cache_marks", "cache_for", "charges", "charge_path", "session_header"];
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim()
@@ -448,22 +448,33 @@ fn switched_on<'a>(body: &'a Value, model: &str) -> Option<&'a Value> {
     body["models"].as_array().filter(|_| body["on"] == true)?.iter().find(|m| m["model"] == model)
 }
 
+/// How many seconds the service of a vendor keeps what was said to a model: a format that has to be told what to keep forgets it after five
+/// minutes, and where nothing is said it is taken to be half an hour.
+fn cache_for(vendor: &Value, model: &str) -> u64 {
+    let told = vendor["wire"] == "anthropic" || vendor["cache_marks"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|m| model.starts_with(m));
+    if told { 300 } else { vendor["cache_for"].as_u64().unwrap_or(1800) }
+}
+
 fn view(tx: &mut Tx, d: &Doc, shared: bool, full: bool) -> Result<Value> {
     let b = &d.body;
+    let vendor = vendor_of(tx, b)?;
     let models: Vec<Value> = b["models"].as_array().into_iter().flatten().filter(|m| full || m["audience"] != "managers").map(|m| {
         let mut v = m.clone();
         v["key"] = json!(format!("{}:{}", d.id, text(m, "model")));
+        if let Some(vendor) = &vendor {
+            v["cache_for"] = json!(cache_for(vendor, text(m, "model")));
+        }
         if !full {
             v.as_object_mut().map(|o| (o.remove("price"), o.remove("free")));
         }
         v
     }).collect();
-    let mut out = json!({"id": d.id, "title": b["title"], "shared": shared, "on": b["on"], "available": vendor_of(tx, b)?.is_some(), "can_edit": full, "models": models});
+    let mut out = json!({"id": d.id, "title": b["title"], "shared": shared, "on": b["on"], "available": vendor.is_some(), "can_edit": full, "models": models});
     if full {
         for k in ["vendor", "address", "hint", "checked"] {
             out[k] = b[k].clone();
         }
-        if let Some(v) = vendor_of(tx, b)?.filter(|v| asks_for(v, "key_in").is_some()) {
+        if let Some(v) = vendor.filter(|v| asks_for(v, "key_in").is_some()) {
             out["key_in"] = header_of(&v, &b["key_in"]);
         }
         out["has_key"] = json!(b["secret"].is_string());
@@ -744,7 +755,7 @@ impl Plugin for AiAccounts {
         let price = json!({"type": "object", "required": ["input", "output", "currency"], "additionalProperties": false, "description": "For a million tokens",
             "properties": {"input": {"type": "number", "minimum": 0}, "output": {"type": "number", "minimum": 0},
                 "cached": {"type": "number", "minimum": 0, "description": "What was read from the cache"}, "cache_write": {"type": "number", "minimum": 0, "description": "What was put in the cache"}, "currency": {"type": "string", "minLength": 3, "maxLength": 3}}});
-        let mut model = json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"vision": {"type": "boolean", "description": "It reads pictures"},
+        let model = json!({"type": "object", "required": ["model"], "additionalProperties": false, "properties": {"vision": {"type": "boolean", "description": "It reads pictures"},
             "expires": {"type": "string", "maxLength": 10, "description": "The day the service takes it away"}, "audience": {"type": "string", "enum": ["everyone", "managers"], "description": "On a shared account: who may use it. Left out, everyone"},
             "model": {"type": "string", "minLength": 1, "maxLength": 200}, "name": word(200),
             "context": {"type": "integer", "minimum": 1, "maximum": 100_000_000}, "price": price, "free": {"type": "boolean", "description": "Its price of nothing is meant, as the service says itself; without this it is taken as not known"}}});
@@ -765,7 +776,8 @@ impl Plugin for AiAccounts {
         let messages = json!({"type": "array", "minItems": 1, "maxItems": 1000, "items": {"type": "object", "required": ["role", "content"], "additionalProperties": false,
             "properties": {"role": {"type": "string", "enum": ["system", "user", "assistant", "tool"]},
                 "content": {"type": ["string", "array"], "maxLength": 2_000_000, "maxItems": 100, "items": piece, "description": "Words, or for a user pieces: {type: text, text} and {type: image, mime, data}"},
-                "tool_calls": {"type": "array", "maxItems": 200, "items": called(json!({"invalid": {"type": "boolean"}}))}, "tool_call_id": {"type": "string", "maxLength": 200, "description": "The call a `tool` message answers"}, "state": state}}});
+                "tool_calls": {"type": "array", "maxItems": 200, "items": called(json!({"invalid": {"type": "boolean"}}))}, "tool_call_id": {"type": "string", "maxLength": 200, "description": "The call a `tool` message answers"}, "state": state,
+                "lasting": {"type": "boolean", "description": "The last message that will be sent again as it is; what follows is only for this question"}}}});
         let tools = json!({"type": "array", "maxItems": 200, "items": {"type": "object", "required": ["name", "description", "schema"], "additionalProperties": false,
             "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 200}, "description": word(20_000), "schema": {"type": "object"}}}});
         let max = json!({"type": "integer", "minimum": 1, "maximum": 1_000_000, "description": "The most tokens the answer may have"});
@@ -836,7 +848,7 @@ impl Plugin for AiAccounts {
         let answered = json!({"type": "object", "required": ["status", "body", "headers"], "properties": {"status": {"type": "integer"}, "body": {"description": "The JSON as it came, null when a refusal was in another form"}, "headers": {"type": "object", "properties": {"retry-after": {"type": "string"}}},
             "mime": {"type": "string"}, "data": {"type": "string", "description": "In base64, only with `raw` and only when the answer was not JSON"}}});
         serde_json::from_value(json!({
-            "id": ID, "version": "0.1.2", "name": "AI accounts", "namespaces": ["aiaccounts"],
+            "id": ID, "version": "0.1.3", "name": "AI accounts", "namespaces": ["aiaccounts"],
             "description": "Accounts with AI services: your own, or shared by an administrator. Any product can ask a model through them without ever seeing a key",
             "requires": {"capabilities": ["net", "secrets", "emit", "call:aiaccounts.follower"], "optional": ["call:aiaccounts.follower"], "ports": ["secrets", "net"], "extension_points": ["aiaccounts.vendor@^1", "aiaccounts.follower@^1"]},
             "imports": imports,
@@ -844,7 +856,7 @@ impl Plugin for AiAccounts {
                 "aiaccounts.follower": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "A plugin that shows answers while they are written. `types` are its own things a question can be for; `op`, its own too and named under `operations`, takes {item, text, tool?} and answers {go_on}: `text` is what was written since, `tool` {name, input, bytes} a call that is being written. It is asked about every second, also while the service is silent, and anything but `go_on: true` closes the line. It is called by AI accounts as itself, so its permission should be held by `plugin:@nuah/ai-accounts` alone; the person who asked is the one it acts for, and whether the thing is theirs is for `op` to check",
                     "data": {"type": "object", "required": ["types", "op"], "additionalProperties": false, "properties": {"types": {"type": "array", "minItems": 1, "maxItems": 20, "items": word(100)}, "op": word(100)}}},
-                "aiaccounts.vendor": {"policy": "many", "version": "1.6.0", "input": {"type": "object"},
+                "aiaccounts.vendor": {"policy": "many", "version": "1.7.0", "input": {"type": "object"},
                 "description": "A service accounts can be made with, described by data alone. `wire` is the format it speaks. `address` is where it is; with a field `address` the person may give another. A field `key` is the secret. A field `confirmed` is something the person must confirm before a question is sent, and no other vendor may then be used for its addresses. A field `key_in` of the kind `choice` lets the person say in which header the key goes, the first of its `options` when they say nothing. `calls` are what products may reach beside questions, each by its name with aiaccounts.call",
                 "data": {"type": "object", "required": ["id", "title", "wire", "fields"], "additionalProperties": false, "properties": {
                     "id": {"type": "string", "minLength": 1, "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 80}, "description": word(300), "wire": {"type": "string", "enum": wires::NAMES}, "address": word(300),
@@ -857,7 +869,8 @@ impl Plugin for AiAccounts {
                         "paid": {"type": "boolean", "description": "Whether it can cost money. It then goes only on money that was kept aside"},
                         "protocol": {"type": "string", "minLength": 1, "maxLength": 80, "description": "Only for a `SOCKET`: the subprotocol to ask for"},
                         "at": {"type": "string", "enum": ["address", "server"], "description": "Where the path starts. Left out, at the address. `server` is the root of the same server, and only for accounts at the vendor's own `address`"}}}},
-                    "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
+                    "cache_marks": {"type": "array", "maxItems": 20, "items": word(80), "description": "How the names of models begin that keep only what is marked"},
+                    "cache_for": {"type": "integer", "minimum": 1, "maximum": 86400, "description": "For how many seconds after its last use the service keeps what was said. Left out, 1800; a model that keeps only what is marked keeps it for 300"}, "session_header": {"type": "string", "maxLength": 80, "description": "The header that tells one conversation from another"},
                     "fields": {"type": "array", "maxItems": 4, "items": {"type": "object", "required": ["key", "title", "kind", "required"], "additionalProperties": false, "properties": {
                         "key": {"type": "string", "enum": ["address", "key", "key_in", "confirmed"]}, "title": word(80), "kind": {"type": "string", "enum": ["text", "secret", "confirm", "choice"]}, "required": {"type": "boolean"}, "hint": word(300),
                         "options": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "object", "required": ["value", "title"], "additionalProperties": false, "properties": {"value": {"type": "string", "enum": ["authorization", "x-api-key", "x-goog-api-key"]}, "title": word(80)}}}}}}}}}}},
