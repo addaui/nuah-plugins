@@ -7,7 +7,10 @@ publish.workspace = true
 description = "Starts foreign code behind the light wall of Nuah. `nuah-hand` is the small program that does it, in a container of its own."
 
 [dependencies]
+base64 = "0.22"
 libc = "0.2"
+nuah-kernel = { workspace = true }
 nuah-wall = { workspace = true }
+nuah-walls = { path = "../nuah-walls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
