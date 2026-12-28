@@ -1,0 +1,16 @@
+[package]
+name = "nuah-runtime-node"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Node: how its packages are fetched, and what its tools said."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+nuah-runtimes = { path = "../nuah-runtimes" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
+

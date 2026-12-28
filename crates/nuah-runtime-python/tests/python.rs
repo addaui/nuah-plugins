@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Names of packages, and what uv 0.14 really printed (taken from a room on 29 December 2026).
+use nuah_runtime_python::{clean, read};
+use serde_json::json;
+
+#[test]
+fn order_and_spelling_do_not_matter() {
+    let c = |p: &[&str]| clean(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(c(&["pandas", "numpy"]), c(&["NumPy", "pandas", "numpy"]));
+    assert_eq!(c(&["Foo.Bar__baz [Z, a] >= 1.0 , <2"]), ["foo-bar-baz[a,z]<2,>=1.0"]);
+    assert_eq!(c(&["a==1.*", "b~=2.1", "c!=1.0+local"]), ["a==1.*", "b~=2.1", "c!=1.0+local"]);
+}
+
+#[test]
+fn links_git_and_files_are_invalid_as_packages() {
+    for bad in ["git+https://example.com/x", "./x", "../x", "/etc/passwd", "https://example.com/x.whl", "x @ https://example.com/x.whl", "x; python_version>'3'", "-r other.txt", "--index-url", "", " ", "a b", "x==", "x[", "x[]", "a\nb", "-x", "x-", "x==1 --hash=y", "x.whl/y", "$(id)"] {
+        let e = clean(&[bad.to_string()]).unwrap_err();
+        assert_eq!(e, bad, "the name that is wrong is said");
+    }
+}
+
+#[test]
+fn versions_or_the_package_that_was_the_problem() {
+    let lock = "numpy==2.5.5 \\\n    --hash=sha256:aa\n    # via pandas\npandas==3.1.2 \\\n    --hash=sha256:bb\n# done\n";
+    assert_eq!(read(true, "", Some(lock)), json!({"versions": {"numpy": "2.5.5", "pandas": "3.1.2"}}));
+    let e = "error: No solution found when resolving dependencies\n  cause: Because nosuchpackage-zzqx1 was not found in the package registry and you require nosuchpackage-zzqx1, we can conclude that your requirements are unsatisfiable.\n";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "not_found", "package": "nosuchpackage-zzqx1"}}));
+    let e = "  cause: Because all versions of docopt have no usable wheels and you require docopt, we can conclude that your requirements are unsatisfiable.\n\nhint: Wheels are required for `docopt` because building from source is disabled for all packages (i.e., with `--no-build`)\n";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "no_ready_build", "package": "docopt"}}));
+    let e = "error: No solution found when resolving dependencies\n  cause: Because there are no versions of fresh and you require fresh, we can conclude that your requirements are unsatisfiable.\n\nhint: `fresh` was filtered by `exclude-newer` to only include packages uploaded before 2026-12-25T21:28:05Z.";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "too_new", "package": "fresh"}}));
+    let e = "error: No solution found when resolving dependencies\n  cause: Because there is no version of greet==7 and you require greet==7, we can conclude that your requirements are unsatisfiable.";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "not_found", "package": "greet"}}));
+    assert_eq!(read(false, "something else\n", None), json!({"problem": {"kind": "failed"}}));
+    // it says it went well and left no list
+    assert_eq!(read(true, "", None), json!({"problem": {"kind": "failed"}}));
+}

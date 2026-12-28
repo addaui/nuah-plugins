@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Names of packages, and what npm 11.21 really printed (taken from a room on 29 December 2026).
+use nuah_runtime_node::{clean, read};
+use serde_json::json;
+
+#[test]
+fn order_and_spelling_do_not_matter() {
+    let c = |p: &[&str]| clean(&p.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(c(&["zod", "lodash"]), c(&["lodash@*", " zod ", "zod"]));
+    assert_eq!(c(&["zod@^4", "@types/node@24.x", "a@>=1 <2", "b@latest"]), ["@types/node@24.x", "a@>=1 <2", "b@latest", "zod@^4"]);
+}
+
+#[test]
+fn links_git_and_files_are_invalid_as_packages() {
+    for bad in ["git+https://github.com/a/b.git", "a/b", "github:a/b", "./x", "../x", "/etc", "file:x", "https://example.com/x.tgz", "x@npm:y", "x@https://example.com/y", "x@file:..", "x@a/b", "x.tgz", "x.tar.gz", "--registry=x", "-g", "", "@a", "@a/", "A", "a\nb", "x@", "$(id)"] {
+        assert_eq!(clean(&[bad.to_string()]).unwrap_err(), bad);
+    }
+}
+
+#[test]
+fn versions_or_the_package_that_was_the_problem() {
+    let lock = r#"{"lockfileVersion":3,"packages":{"":{"dependencies":{"zod":"*"}},"node_modules/zod":{"version":"4.6.7"},"node_modules/a/node_modules/@b/c":{"version":"1.0.0"},"node_modules/@b/c":{"version":"2.0.0"}}}"#;
+    assert_eq!(read(true, "", Some(lock)), json!({"versions": {"@b/c": "2.0.0", "zod": "4.6.7"}}));
+    let e = "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/nosuchpackage-zzqx1 - Not found\nnpm error 404\nnpm error 404  The requested resource 'nosuchpackage-zzqx1@*' could not be found or you do not have permission to access it.\n";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "not_found", "package": "nosuchpackage-zzqx1"}}));
+    let e = "npm error code ENOVERSIONS\nnpm error No versions available for fresh\n";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "too_new", "package": "fresh"}}));
+    assert_eq!(read(false, "npm error code E500\n", None), json!({"problem": {"kind": "failed"}}));
+    assert_eq!(read(true, "", Some("{")), json!({"problem": {"kind": "failed"}}));
+}
