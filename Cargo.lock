@@ -2106,6 +2106,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-package-store"
+version = "0.29.3"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-egress",
+ "nuah-kernel",
+ "nuah-runtime-node",
+ "nuah-runtime-python",
+ "nuah-runtimes",
+ "nuah-wall",
+ "nuah-wall-light",
+ "nuah-walls",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "nuah-pictures"
 version = "0.29.3"
 dependencies = [
@@ -2178,6 +2196,35 @@ dependencies = [
  "nuah-adapters",
  "nuah-kernel",
  "parking_lot 0.12.5",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-runtime-node"
+version = "0.29.3"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "nuah-runtimes",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-runtime-python"
+version = "0.29.3"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "nuah-runtimes",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-runtimes"
+version = "0.29.3"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
  "serde_json",
 ]
 
@@ -2319,9 +2366,21 @@ dependencies = [
 name = "nuah-wall-light"
 version = "0.29.3"
 dependencies = [
+ "base64 0.22.1",
  "libc",
+ "nuah-kernel",
  "nuah-wall",
+ "nuah-walls",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-walls"
+version = "0.29.3"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
  "serde_json",
 ]
 

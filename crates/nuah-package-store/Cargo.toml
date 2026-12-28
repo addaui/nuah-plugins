@@ -1,0 +1,23 @@
+[package]
+name = "nuah-package-store"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Fetches a set of packages once, keeps it for a while, clears it."
+
+[dependencies]
+base64 = "0.22"
+nuah-kernel = { workspace = true }
+nuah-runtimes = { path = "../nuah-runtimes" }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
+nuah-egress = { path = "../nuah-egress" }
+nuah-runtime-node = { path = "../nuah-runtime-node" }
+nuah-runtime-python = { path = "../nuah-runtime-python" }
+nuah-wall = { workspace = true }
+nuah-wall-light = { path = "../nuah-wall-light" }
+nuah-walls = { path = "../nuah-walls" }

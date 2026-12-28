@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "collections": {
+    "packages.sets": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One package set, under the name it has in the store. It belongs to nobody: clean packages only, never something a run wrote",
+      "required": ["runtime", "packages", "versions", "size_mb", "made", "used"],
+      "properties": {
+        "runtime": {"type": "string", "maxLength": 20},
+        "packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}},
+        "versions": {"type": "object", "description": "Name and exact version of every package in it"},
+        "size_mb": {"type": "integer"},
+        "made": {"type": "integer"},
+        "used": {"type": "integer", "index": true}
+      }
+    }
+  }
+}
