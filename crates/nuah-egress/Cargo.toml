@@ -1,0 +1,16 @@
+[package]
+name = "nuah-egress"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Says where foreign code may go. `nuah-gate` is its other half: the only way out, with one port for each room."
+
+[dependencies]
+libc = "0.2"
+nuah-kernel = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
