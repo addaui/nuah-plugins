@@ -95,16 +95,27 @@ fn fetch(tx: &mut Tx, i: Value) -> Result<Value> {
     let settings = tx.settings();
     let registry = settings["registry"].as_str().unwrap_or(REGISTRY);
     let days = i["wait_days"].as_u64().unwrap_or(3);
+    let lock = i["lock"].as_str();
+    let how = if lock.is_some() { "ci".to_string() } else { format!("install --min-release-age={days}") };
     let script = format!(
         "[ \"$(node -p 'process.versions.node.split(\".\")[0]')\" = {VERSION} ] || {{ echo 'this is not Node {VERSION}'; exit 1; }}
-exec npm install --ignore-scripts --no-bin-links --min-release-age={days} --allow-git=none --allow-remote=none --allow-file=none --allow-directory=none --no-audit --no-fund -- \"$@\""
+exec npm {how} --ignore-scripts --no-bin-links --allow-git=none --allow-remote=none --allow-file=none --allow-directory=none --no-audit --no-fund -- \"$@\""
     );
     // always with a version, so that no name can be taken for a file
     let mut command = vec!["sh".to_string(), "-c".into(), script, "sh".into()];
     command.extend(packages.iter().map(|p| if p[1..].contains('@') { p.clone() } else { format!("{p}@*") }));
     let env = [("npm_config_registry", registry), ("npm_config_cache", "tmp/npm"), ("npm_config_update_notifier", "false")];
     let host = registry.split('/').nth(2).unwrap_or("");
-    Ok(json!({"packages": packages, "reach": [host], "files": [{"name": "package.json", "text": "{\"private\":true}\n"}], "env": env, "command": command, "results": [LOCK]}))
+    // with a name of its own, or npm writes that of the folder into the list
+    let mut own = json!({"name": "set", "private": true});
+    let mut files = vec![];
+    if let Some(l) = lock {
+        let all: Value = serde_json::from_str(l).map_err(|_| Error::internal("a kept list is not JSON"))?;
+        own["dependencies"] = all["packages"][""]["dependencies"].clone();
+        files.push(json!({"name": LOCK, "text": l}));
+    }
+    files.push(json!({"name": "package.json", "text": own.to_string()}));
+    Ok(json!({"packages": packages, "reach": [host], "files": files, "env": env, "command": command, "results": [LOCK]}))
 }
 
 pub struct RuntimeNode;
@@ -112,7 +123,7 @@ impl Plugin for RuntimeNode {
     fn manifest(&self) -> Manifest {
         let ns = "runtime-node";
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/runtime-node", "publisher": "nuah", "version": "0.1.1", "name": "Node", "namespaces": [ns],
+            "manifest": 2, "id": "@nuah/runtime-node", "publisher": "nuah", "version": "0.2.0", "name": "Node", "namespaces": [ns],
             "description": "JavaScript and TypeScript on Node 24 for foreign code, with packages from npm",
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
             "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.start"), format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "node", "Node", VERSION, FOLDER)}],
@@ -128,7 +139,7 @@ impl Plugin for RuntimeNode {
         b.op("runtime-node.fetch", fetch);
         b.op("runtime-node.read", |_, i| {
             let lock = i["files"].as_array().into_iter().flatten().find(|f| f["name"] == LOCK).and_then(|f| f["text"].as_str());
-            Ok(read(i["well"] == true, i["log"].as_str().unwrap_or(""), lock))
+            Ok(nuah_runtimes::came(read(i["well"] == true, i["log"].as_str().unwrap_or(""), lock), lock))
         });
     }
 }

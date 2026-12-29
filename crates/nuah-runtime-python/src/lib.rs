@@ -131,11 +131,12 @@ fn fetch(tx: &mut Tx, i: Value) -> Result<Value> {
     let days = i["wait_days"].as_u64().unwrap_or(3);
     let wait = if days > 0 { format!(" --exclude-newer '{days} days'") } else { String::new() };
     let (major, minor) = VERSION.split_once('.').unwrap_or((VERSION, "0"));
-    // the list first and whole, then exactly that list
+    // the list first and whole, then exactly that list. Nothing about this time or place is written into it: the same versions are the same list
+    let lock = i["lock"].as_str();
+    let make = if lock.is_some() { String::new() } else { format!("uv pip compile -q --no-header --no-annotate --generate-hashes --only-binary :all:{wait} asked.txt -o {LOCK} && \\\n") };
     let command = format!(
         "python3 -c 'import sys; sys.exit(sys.version_info[:2] != ({major}, {minor}))' || {{ echo 'this is not Python {VERSION}'; exit 1; }}
-uv pip compile -q --generate-hashes --only-binary :all:{wait} asked.txt -o {LOCK} && \
-uv pip install -q --require-hashes --only-binary :all: --compile-bytecode --target {FOLDER} -r {LOCK}"
+{make}uv pip install -q --require-hashes --only-binary :all: --compile-bytecode --target {FOLDER} -r {LOCK}"
     );
     let env = [
         ("UV_DEFAULT_INDEX", index.as_str()),
@@ -149,7 +150,8 @@ uv pip install -q --require-hashes --only-binary :all: --compile-bytecode --targ
     ];
     let host = |u: &str| u.split('/').nth(2).unwrap_or("").to_string();
     let reach: BTreeSet<String> = [host(&index), set("files_host", FILES)].into();
-    Ok(json!({"packages": packages, "reach": reach, "files": [{"name": "asked.txt", "text": packages.join("\n") + "\n"}], "env": env, "command": ["sh", "-c", command], "results": [LOCK]}))
+    let file = lock.map_or_else(|| json!({"name": "asked.txt", "text": packages.join("\n") + "\n"}), |l| json!({"name": LOCK, "text": l}));
+    Ok(json!({"packages": packages, "reach": reach, "files": [file], "env": env, "command": ["sh", "-c", command], "results": [LOCK]}))
 }
 
 const INDEX: &str = "https://pypi.org/simple";
@@ -160,7 +162,7 @@ impl Plugin for RuntimePython {
     fn manifest(&self) -> Manifest {
         let ns = "runtime-python";
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/runtime-python", "publisher": "nuah", "version": "0.1.1", "name": "Python", "namespaces": [ns],
+            "manifest": 2, "id": "@nuah/runtime-python", "publisher": "nuah", "version": "0.2.0", "name": "Python", "namespaces": [ns],
             "description": "Python 3.13 for foreign code, with packages from the Python Package Index",
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
             "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.start"), format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "python", "Python", VERSION, FOLDER)}],
@@ -177,7 +179,7 @@ impl Plugin for RuntimePython {
         b.op("runtime-python.fetch", fetch);
         b.op("runtime-python.read", |_, i| {
             let lock = i["files"].as_array().into_iter().flatten().find(|f| f["name"] == LOCK).and_then(|f| f["text"].as_str());
-            Ok(read(i["well"] == true, i["log"].as_str().unwrap_or(""), lock))
+            Ok(nuah_runtimes::came(read(i["well"] == true, i["log"].as_str().unwrap_or(""), lock), lock))
         });
     }
 }

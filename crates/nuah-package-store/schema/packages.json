@@ -1,18 +1,75 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "packages.sets": {
       "type": "object",
       "x-refs": "complete",
       "description": "One package set, under the name it has in the store. It belongs to nobody: clean packages only, never something a run wrote",
-      "required": ["runtime", "packages", "versions", "size_mb", "made", "used"],
+      "required": [
+        "runtime",
+        "packages",
+        "versions",
+        "size_mb",
+        "made",
+        "used"
+      ],
       "properties": {
-        "runtime": {"type": "string", "maxLength": 20},
-        "packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}},
-        "versions": {"type": "object", "description": "Name and exact version of every package in it"},
-        "size_mb": {"type": "integer"},
-        "made": {"type": "integer"},
-        "used": {"type": "integer", "index": true}
+        "runtime": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "packages": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "versions": {
+          "type": "object",
+          "description": "Name and exact version of every package in it"
+        },
+        "size_mb": {
+          "type": "integer"
+        },
+        "made": {
+          "type": "integer"
+        },
+        "used": {
+          "type": "integer",
+          "index": true
+        },
+        "list": {
+          "type": "string",
+          "index": true,
+          "description": "The SHA-256 of `lock`. Sets from before lists were kept have none, and go when they are not used"
+        },
+        "lock": {
+          "type": "string",
+          "description": "The list its language made: every package with its version and the hash of its file. It brings the same files again"
+        }
+      }
+    },
+    "packages.asked": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Which set the names somebody asked for led to, under the hash of the names. It goes with its set",
+      "required": [
+        "set",
+        "at"
+      ],
+      "properties": {
+        "set": {
+          "type": "string",
+          "x-ref": {
+            "to": "packages.sets",
+            "as": "part_of"
+          }
+        },
+        "at": {
+          "type": "integer"
+        }
       }
     }
   }

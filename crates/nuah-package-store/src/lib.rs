@@ -12,13 +12,16 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const SETS: &str = "packages.sets";
+/// Which set the names somebody asked for led to.
+pub const ASKED: &str = "packages.asked";
+const NEEDED: &str = "packages.needed";
 const POINT: &str = "runtimes.runtime";
 const DAY: i64 = 86_400_000;
 /// A set that was just handed out may not have reached its room yet.
 const FRESH: i64 = 10 * 60_000;
 /// What the rooms of this plugin are called, so that those of an earlier life are known.
 const ROOM: &str = "pkg-";
-const WHY: [(&str, &str); 9] = [
+const WHY: [(&str, &str); 10] = [
     ("packages.no_runtime", "There is no such language here"),
     ("packages.invalid", "Something named is not a package"),
     ("packages.not_found", "There is no such package"),
@@ -28,6 +31,7 @@ const WHY: [(&str, &str); 9] = [
     ("packages.limit", "Fetching reached a limit"),
     ("packages.failed", "The packages could not be fetched"),
     ("packages.stopping", "The service is stopping"),
+    ("packages.no_list", "There is no such list of packages, or nobody needed it for long"),
 ];
 
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -69,28 +73,48 @@ fn settings(v: Value) -> Set {
     Set { wait_days: n("wait_days", 3), keep_days: n("keep_days", 7) as i64, most_mb: n("most_mb", 20480), seconds: n("seconds", 180), disk_mb: n("disk_mb", 3072) }
 }
 
+/// The name of something in the store, from what it is made of.
+fn name_of(of: Value) -> String {
+    Sha256::digest(of.to_string()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn ready(busy: &Busy, cx: &Outbound, i: Value) -> Result<Value> {
     let began = Instant::now();
     let runtime = cx.call_as_self("packages.runtime", json!({"id": i["runtime"]}))?;
-    let plan = cx.call_as_self(text(&runtime, "fetch"), json!({"packages": i["packages"], "wait_days": settings(cx.settings()).wait_days}));
-    let plan = plan.map_err(|e| if e.category == Category::Invalid { refusal(Category::Invalid, "invalid", &e.message) } else { e })?;
-    let mut hash = Sha256::new();
-    hash.update(json!([runtime["id"], runtime["version"], plan["packages"]]).to_string());
-    let set: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    let one = busy.set(&set);
+    let answer = |s: &Value, fetched: bool| json!({"set": s["set"], "versions": s["versions"], "list": s["list"], "ms": began.elapsed().as_millis() as u64, "fetched": fetched});
+    let there = |s: &Value| -> Result<bool> { Ok(s["set"].is_string() && kept(cx)?.contains(text(s, "set"))) };
+    let (order, wanted) = match i["list"].as_str() {
+        Some(list) => {
+            // what a language of another version made does not fit any more; the list is then fetched for this one
+            let set = name_of(json!([runtime["id"], runtime["version"], list]));
+            let known = cx.call_as_self("packages.listed", json!({"list": list, "runtime": runtime["id"]}))?;
+            (json!({"packages": [], "wait_days": 0, "lock": known["lock"]}), json!({"set": set, "packages": known["packages"], "list": list}))
+        }
+        None => (json!({"packages": i["packages"], "wait_days": settings(cx.settings()).wait_days}), Value::Null),
+    };
+    let mut plan = cx.call_as_self(text(&runtime, "fetch"), order).map_err(|e| if e.category == Category::Invalid { refusal(Category::Invalid, "invalid", &e.message) } else { e })?;
+    let (one, used) = if wanted.is_null() {
+        let names = name_of(json!([runtime["id"], runtime["version"], plan["packages"]]));
+        plan["names"] = json!(names);
+        (names.clone(), json!({"names": names}))
+    } else {
+        for k in ["packages", "list"] {
+            plan[k] = wanted[k].clone();
+        }
+        (text(&wanted, "set").to_string(), json!({"set": wanted["set"]}))
+    };
+    let one = busy.set(&one);
     let _one = hold(&one);
-    let answer = |versions: &Value, fetched: bool| json!({"set": set, "versions": versions, "ms": began.elapsed().as_millis() as u64, "fetched": fetched});
-    let known = cx.call_as_self("packages.used", json!({"set": set}))?;
-    if known["versions"].is_object() && kept(cx)?.contains(&set) {
-        return Ok(answer(&known["versions"], false));
+    let known = cx.call_as_self("packages.used", used)?;
+    if there(&known)? {
+        return Ok(answer(&known, false));
     }
-    let (versions, size_mb) = fetch(busy, cx, &runtime, &plan, &set)?;
-    cx.call_as_self("packages.keep", json!({"set": set, "runtime": runtime["id"], "packages": plan["packages"], "versions": versions, "size_mb": size_mb}))?;
+    let made = fetch(busy, cx, &runtime, &plan, wanted["set"].as_str())?;
     // a full store is no reason to hold back what is ready
     if let Err(e) = tidy(busy, cx) {
         cx.log(Level::Warn, "packages.not_tidied", json!({"reason": e.reason}));
     }
-    Ok(answer(&versions, true))
+    Ok(answer(&made, true))
 }
 fn kept(cx: &Outbound) -> Result<BTreeSet<String>> {
     let sets = cx.call_as_self("walls.sets", json!({}))?;
@@ -98,10 +122,10 @@ fn kept(cx: &Outbound) -> Result<BTreeSet<String>> {
 }
 
 /// Fetch in a room of its own. However it ends, the room and its way out are gone afterwards.
-fn fetch(busy: &Busy, cx: &Outbound, runtime: &Value, plan: &Value, set: &str) -> Result<(Value, Value)> {
+fn fetch(busy: &Busy, cx: &Outbound, runtime: &Value, plan: &Value, held: Option<&str>) -> Result<Value> {
     let room = format!("{ROOM}{}", cx.new_id());
     hold(&busy.rooms).insert(room.clone());
-    let done = in_room(cx, runtime, plan, set, &room);
+    let done = in_room(busy, cx, runtime, plan, held, &room);
     for op in ["walls.remove", "egress.close"] {
         let who = if op == "egress.close" { "for" } else { "room" };
         if let Err(e) = cx.call_as_self(op, json!({who: room})) {
@@ -112,7 +136,8 @@ fn fetch(busy: &Busy, cx: &Outbound, runtime: &Value, plan: &Value, set: &str) -
     hold(&busy.rooms).remove(&room);
     done
 }
-fn in_room(cx: &Outbound, runtime: &Value, plan: &Value, set: &str, room: &str) -> Result<(Value, Value)> {
+/// Answers what is written down of the set. `held` is the set whose place the caller holds already.
+fn in_room(busy: &Busy, cx: &Outbound, runtime: &Value, plan: &Value, held: Option<&str>, room: &str) -> Result<Value> {
     let s = settings(cx.settings());
     let until = cx.now() + (s.seconds as i64 + 60) * 1000;
     let way = cx.call_as_self("egress.open", json!({"for": room, "reach": plan["reach"], "until": until}))?;
@@ -146,8 +171,23 @@ fn in_room(cx: &Outbound, runtime: &Value, plan: &Value, set: &str, room: &str) 
         cx.log(level, "packages.not_fetched", json!({"runtime": runtime["id"], "packages": plan["packages"], "problem": said["problem"], "said": last(&log)}));
         return Err(problem(&said["problem"], text(runtime, "title"), s.wait_days));
     }
+    let lock = said["lock"].as_str().ok_or_else(|| Error::internal("the language left no list"))?;
+    let list = name_of(json!(lock));
+    if plan["list"].as_str().is_some_and(|l| l != list) {
+        return Err(refusal(Category::Unsupported, "failed", WHY[7].1));
+    }
+    // the same versions are the same set, whatever names they were asked by
+    let set = name_of(json!([runtime["id"], runtime["version"], list]));
+    let one = busy.set(&set);
+    // nobody clears it between its files and its record
+    let _one = (held != Some(&set)).then(|| hold(&one));
     let sealed = cx.call_as_self("walls.seal", json!({"room": room, "folder": runtime["folder"], "set": set}))?;
-    Ok((said["versions"].clone(), sealed["size_mb"].clone()))
+    let mut new = json!({"set": set, "list": list, "lock": lock, "runtime": runtime["id"], "packages": plan["packages"], "versions": said["versions"], "size_mb": sealed["size_mb"]});
+    if plan["names"].is_string() {
+        new["names"] = plan["names"].clone();
+    }
+    cx.call_as_self("packages.keep", new.clone())?;
+    Ok(new)
 }
 /// The last words of a tool, for the log of whoever looks after this.
 fn last(log: &str) -> String {
@@ -192,12 +232,18 @@ fn tidy(busy: &Busy, cx: &Outbound) -> Result<Value> {
     for set in there.iter().filter(|s| !known.contains(s.as_str()) && !working.contains(*s)) {
         gone.extend(take_away(cx, set)?);
     }
+    let needed = cx.call_as_self("packages.need", json!({}))?;
+    if needed["unknown"] == true {
+        cx.log(Level::Warn, "packages.need_unknown", json!({}));
+    }
+    let needs = |r: &Value| needed["unknown"] == true || r["list"].is_string() && needed["lists"].as_array().is_some_and(|l| l.contains(&r["list"]));
     records.sort_by_key(|r| r["used"].as_i64());
     let mut size: u64 = records.iter().filter(|r| there.contains(text(r, "set"))).filter_map(|r| r["size_mb"].as_u64()).sum();
     for r in &records {
         let (set, age) = (text(r, "set"), cx.now() - r["used"].as_i64().unwrap_or(0));
-        let missing = !there.contains(set);
-        if working.contains(set) || !(missing || age > s.keep_days * DAY || size > s.most_mb && age > FRESH) {
+        let (missing, needed) = (!there.contains(set), needs(r));
+        // of what is needed only the files go, and only for room: its list brings them back
+        if working.contains(set) || !(missing && !needed || age > s.keep_days * DAY && !needed || !missing && size > s.most_mb && age > FRESH) {
             continue;
         }
         let one = busy.set(set);
@@ -209,7 +255,9 @@ fn tidy(busy: &Busy, cx: &Outbound) -> Result<Value> {
             }
             size -= r["size_mb"].as_u64().unwrap_or(0);
         }
-        cx.call_as_self("packages.drop", json!({"set": set}))?;
+        if !needed {
+            cx.call_as_self("packages.drop", json!({"set": set}))?;
+        }
     }
     Ok(json!({"gone": gone}))
 }
@@ -242,15 +290,17 @@ impl Plugin for PackageStore {
         let set = json!({"type": "string", "minLength": 64, "maxLength": 64});
         let names = json!({"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200}});
         let versions = json!({"type": "object", "additionalProperties": {"type": "string"}});
-        let one = json!({"set": set, "runtime": id, "packages": names, "versions": versions, "size_mb": int, "used": int});
+        let one = json!({"set": set, "runtime": id, "packages": names, "versions": versions, "size_mb": int, "list": set, "lock": {"type": "string"}, "names": set});
         let of_one = obj(json!({"set": set}), &["set"]);
         let number = |least: u64, most: u64, or: u64, title: &str, about: &str| json!({"type": "integer", "minimum": least, "maximum": most, "default": or, "title": title, "description": about, "x-tier": "owner", "x-apply": "live"});
         let reasons: serde_json::Map<String, Value> = WHY.iter().map(|w| (w.0.to_string(), json!(w.1))).collect();
         let changes = |what: &str| json!({"changes": what, "recovery": "irreversible", "retry": "safe"});
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/package-store", "publisher": "nuah", "version": "0.1.0", "name": "Package store", "namespaces": ["packages"],
+            "manifest": 2, "id": "@nuah/package-store", "publisher": "nuah", "version": "0.2.0", "name": "Package store", "namespaces": ["packages"],
             "description": "Fetches the packages foreign code needs once, keeps them while they are used, and clears them",
-            "requires": {"capabilities": [format!("call:{POINT}"), "serve"], "extension_points": ["runtimes.runtime@^1"]},
+            "requires": {"capabilities": [format!("call:{POINT}"), "serve"], "extension_points": ["runtimes.runtime@^1", "packages.needed@^1"]},
+            "defines": {"extension_points": {NEEDED: {"policy": "many", "version": "1.0.0", "on_failure": "report", "input": none, "output": obj(json!({"lists": {"type": "array", "items": set}}), &["lists"]),
+                "description": "The lists a plugin needs for longer than they are used: they are kept until nobody names them. While one that answers cannot be asked, nothing is cleared for its age"}}},
             "imports": {
                 "walls": {"plugin": "@nuah/walls", "version": ">=0.1.0, <1.0.0", "operations": ["walls.start", "walls.follow", "walls.collect", "walls.remove", "walls.rooms", "walls.seal", "walls.sets", "walls.forget"]},
                 "egress": {"plugin": "@nuah/egress", "version": ">=0.1.0, <1.0.0", "operations": ["egress.open", "egress.close"]}},
@@ -267,17 +317,19 @@ impl Plugin for PackageStore {
                 "packages.write": {"description": "Write down what the store holds (only this plugin)", "default": ["plugin:@nuah/package-store"]}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/packages.json")).expect("the schema file is JSON")},
             "operations": {
-                "packages.ready": {"kind": "outbound", "permission": "packages.fetch", "description": "The set with these packages, fetched now if it is not kept already. `set` is its name for a room, `versions` what is in it",
-                    "input": obj(json!({"runtime": id, "packages": names}), &["runtime", "packages"]), "output": obj(json!({"set": set, "versions": versions, "ms": int, "fetched": {"type": "boolean"}}), &["set", "versions", "ms", "fetched"]),
+                "packages.ready": {"kind": "outbound", "permission": "packages.fetch", "description": "The set with these `packages`, or with exactly those of an earlier `list`; fetched now if it is not kept already. `set` is its name for a room, `versions` what is in it, `list` brings the same files again",
+                    "input": obj(json!({"runtime": id, "packages": names, "list": set}), &["runtime"]), "output": obj(json!({"set": set, "versions": versions, "list": set, "ms": int, "fetched": {"type": "boolean"}}), &["set", "versions", "list", "ms", "fetched"]),
                     "effects": {"changes": "Keeps a set of packages", "external": "Fetches from the package servers of the language", "recovery": "irreversible", "retry": "safe", "cancel": "finishes"}, "reasons": reasons},
                 "packages.list": {"kind": "query", "permission": "packages.see", "description": "The package sets that are kept, last used first, and until when", "input": none,
                     "output": obj(json!({"sets": {"type": "array", "items": obj(json!({"runtime": id, "packages": names, "versions": versions, "size_mb": int, "used": int, "kept_until": int}), &["runtime", "packages", "versions", "size_mb", "used", "kept_until"])}}), &["sets"])},
                 "packages.tidy": {"kind": "outbound", "permission": "packages.clear", "description": "Clear the sets nobody used for long, now. It also happens every hour", "input": none, "output": obj(json!({"gone": {"type": "array", "items": {"type": "string"}}}), &["gone"]),
                     "effects": {"changes": "Deletes package sets that no room uses", "external": "Asks the program that keeps them", "recovery": "irreversible", "retry": "safe", "cancel": "finishes"}},
                 "packages.runtime": {"kind": "query", "permission": "packages.write", "description": "The language of this name", "input": obj(json!({"id": id}), &["id"]), "output": {"type": "object", "additionalProperties": true}, "reasons": {"packages.no_runtime": WHY[0].1}},
-                "packages.all": {"kind": "query", "permission": "packages.write", "description": "Every record", "input": none, "output": obj(json!({"sets": {"type": "array", "items": obj(one.clone(), &["set", "used", "size_mb"])}}), &["sets"])},
-                "packages.used": {"kind": "command", "permission": "packages.write", "description": "Write down that a set is used now, and say what is in it if it is known", "input": of_one, "output": obj(json!({"versions": versions}), &[]), "effects": changes("When the set was last used")},
-                "packages.keep": {"kind": "command", "permission": "packages.write", "description": "Write down a new set", "input": obj(one, &["set", "runtime", "packages", "versions", "size_mb"]), "output": none, "effects": changes("Adds a record")},
+                "packages.all": {"kind": "query", "permission": "packages.write", "description": "Every record", "input": none, "output": obj(json!({"sets": {"type": "array", "items": obj(json!({"set": set, "used": int, "size_mb": int, "list": set}), &["set", "used", "size_mb"])}}), &["sets"])},
+                "packages.used": {"kind": "command", "permission": "packages.write", "description": "Write down that a set is used now, by its own name or by the names of what was asked for, and say what is in it if it is known", "input": obj(json!({"set": set, "names": set}), &[]), "output": obj(json!({"set": set, "versions": versions, "list": set}), &[]), "effects": changes("When the set was last used")},
+                "packages.keep": {"kind": "command", "permission": "packages.write", "description": "Write down a new set", "input": obj(one, &["set", "runtime", "packages", "versions", "size_mb", "list", "lock"]), "output": none, "effects": changes("Adds a record")},
+                "packages.listed": {"kind": "query", "permission": "packages.write", "description": "What a list holds", "input": obj(json!({"list": set, "runtime": id}), &["list", "runtime"]), "output": obj(json!({"lock": {"type": "string"}, "packages": names}), &["lock", "packages"]), "reasons": {"packages.no_list": WHY[9].1}},
+                "packages.need": {"kind": "query", "permission": "packages.write", "description": "The lists other plugins need, or that one of them could not be asked", "input": none, "output": obj(json!({"lists": {"type": "array", "items": set}, "unknown": {"type": "boolean"}}), &["lists", "unknown"])},
                 "packages.drop": {"kind": "command", "permission": "packages.write", "description": "Remove the record of a set that is gone", "input": of_one, "output": none, "effects": changes("Removes a record")}
             }
         }))
@@ -294,32 +346,67 @@ impl Plugin for PackageStore {
             found.ok_or_else(|| refusal(Category::Invalid, "no_runtime", &format!("“{}” is not a language here", text(&i, "id"))))
         });
         b.op("packages.used", |tx, i| {
-            let set = text(&i, "set");
-            let Some(mut d) = tx.get(SETS, set)? else { return Ok(json!({})) };
+            let mut set = i["set"].as_str().map(String::from);
+            if let Some(names) = i["names"].as_str() {
+                let Some(mut a) = tx.get(ASKED, names)? else { return Ok(json!({})) };
+                // nobody asked for these names for long: what they mean is looked up anew
+                if tx.now() - a.body["at"].as_i64().unwrap_or(0) > settings(tx.settings()).keep_days * DAY {
+                    return Ok(json!({}));
+                }
+                a.body["at"] = json!(tx.now());
+                set = a.body["set"].as_str().map(String::from);
+                tx.put(ASKED, names, a.body, Expect::Any)?;
+            }
+            let Some(mut d) = set.map(|s| tx.get(SETS, &s)).transpose()?.flatten() else { return Ok(json!({})) };
             d.body["used"] = json!(tx.now());
-            let versions = d.body["versions"].clone();
-            tx.put(SETS, set, d.body, Expect::Any)?;
-            Ok(json!({"versions": versions}))
+            let known = json!({"set": d.id, "versions": d.body["versions"], "list": d.body["list"]});
+            tx.put(SETS, &d.id, d.body, Expect::Any)?;
+            Ok(known)
         });
         b.op("packages.keep", |tx, mut i| {
             let set = text(&i, "set").to_string();
-            i.as_object_mut().map(|o| o.remove("set"));
+            let names = i.as_object_mut().and_then(|o| {
+                o.remove("set");
+                o.remove("names")
+            });
             (i["made"], i["used"]) = (json!(tx.now()), json!(tx.now()));
             tx.put(SETS, &set, i, Expect::Any)?;
+            if let Some(n) = names.as_ref().and_then(Value::as_str) {
+                tx.put(ASKED, n, json!({"set": set, "at": tx.now()}), Expect::Any)?;
+            }
             Ok(json!({}))
         });
         b.op("packages.drop", |tx, i| {
             tx.delete(SETS, text(&i, "set"))?;
             Ok(json!({}))
         });
-        b.op("packages.all", |tx, _| Ok(json!({"sets": all(tx)?.iter().map(|d| json!({"set": d.id, "used": d.body["used"], "size_mb": d.body["size_mb"]})).collect::<Vec<_>>()})));
+        b.op("packages.listed", |tx, i| {
+            let found = tx.query(SETS, &Query::new().eq("list", text(&i, "list")).limit(10))?.items;
+            let one = found.into_iter().find(|d| d.body["runtime"] == i["runtime"]).ok_or_else(|| refusal(Category::NotFound, "no_list", WHY[9].1))?;
+            Ok(json!({"lock": one.body["lock"], "packages": one.body["packages"]}))
+        });
+        b.op("packages.need", |tx, _| {
+            let all = tx.extension_call(NEEDED, json!({}))?;
+            let all = all.as_array().cloned().unwrap_or_default();
+            let lists: BTreeSet<String> = all.iter().flat_map(|a| a["output"]["lists"].as_array().into_iter().flatten()).filter_map(|l| l.as_str().map(String::from)).collect();
+            Ok(json!({"lists": lists, "unknown": all.iter().any(|a| a["ok"] != true)}))
+        });
+        b.op("packages.all", |tx, _| Ok(json!({"sets": all(tx)?.iter().map(|d| {
+            let mut v = json!({"set": d.id, "used": d.body["used"], "size_mb": d.body["size_mb"]});
+            if d.body["list"].is_string() {
+                v["list"] = d.body["list"].clone();
+            }
+            v
+        }).collect::<Vec<_>>()})));
         b.op("packages.list", |tx, _| {
             let days = settings(tx.settings()).keep_days;
             let mut sets = all(tx)?;
             sets.sort_by_key(|d| std::cmp::Reverse(d.body["used"].as_i64()));
             let show = |d: &Doc| {
                 let mut v = d.body.clone();
-                v.as_object_mut().map(|o| o.remove("made"));
+                for k in ["made", "list", "lock"] {
+                    v.as_object_mut().map(|o| o.remove(k));
+                }
                 v["kept_until"] = json!(v["used"].as_i64().unwrap_or(0) + days * DAY);
                 v
             };

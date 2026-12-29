@@ -48,18 +48,25 @@ pub fn operations(namespace: &str) -> Value {
     let (text, texts) = (json!({"type": "string"}), json!({"type": "array", "items": {"type": "string"}}));
     let file = obj(json!({"name": text, "text": text}), &["name", "text"]);
     json!({
-        format!("{namespace}.fetch"): {"kind": "query", "permission": "runtimes.provide", "description": "How these packages are fetched: the command for a closed room, the addresses it needs, and the names in their one right spelling and order",
-            "input": obj(json!({"packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}}, "wait_days": {"type": "integer", "minimum": 0, "maximum": 365}}), &["packages", "wait_days"]),
+        format!("{namespace}.fetch"): {"kind": "query", "permission": "runtimes.provide", "description": "How these packages are fetched: the command for a closed room, the addresses it needs, and the names in their one right spelling and order. With `lock`, the list of an earlier time, exactly what is in it",
+            "input": obj(json!({"packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}}, "wait_days": {"type": "integer", "minimum": 0, "maximum": 365}, "lock": text}), &["packages", "wait_days"]),
             "output": obj(json!({"packages": texts, "reach": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts, "results": texts}), &["packages", "reach", "files", "env", "command", "results"]),
             "reasons": {format!("{namespace}.package"): "This is not the name of a package, with or without a version"}},
         format!("{namespace}.start"): {"kind": "query", "permission": "runtimes.provide", "description": "How this code is run: the packages it names itself, the files that go into the room with their right names, the command and its environment",
             "input": obj(json!({"code": {"type": "string", "maxLength": ANSWER}}), &["code"]),
             "output": obj(json!({"packages": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts}), &["packages", "files", "env", "command"]),
             "reasons": {format!("{namespace}.script"): "The list of packages at the top of the code cannot be read"}},
-        format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions, or which package was the problem and why; of a conflict also `with`, the one it does not go with",
+        format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions and `lock`, the list with the hash of every file, or which package was the problem and why; of a conflict also `with`, the one it does not go with",
             "input": obj(json!({"well": {"type": "boolean"}, "log": text, "files": {"type": "array", "items": file}}), &["well", "log", "files"]),
-            "output": obj(json!({"versions": {"type": "object", "additionalProperties": text}, "problem": obj(json!({"kind": {"type": "string", "enum": KINDS}, "package": text, "with": text}), &["kind"])}), &[])}
+            "output": obj(json!({"versions": {"type": "object", "additionalProperties": text}, "lock": text, "problem": obj(json!({"kind": {"type": "string", "enum": KINDS}, "package": text, "with": text}), &["kind"])}), &[])}
     })
+}
+/// The answer of `read`: what the language made of it, with the list it left when all went well.
+pub fn came(mut what: Value, lock: Option<&str>) -> Value {
+    if let Some(l) = lock.filter(|_| what["versions"].is_object()) {
+        what["lock"] = json!(l);
+    }
+    what
 }
 /// What a language says of itself in its `provides` entry.
 pub fn data(namespace: &str, id: &str, title: &str, version: &str, folder: &str) -> Value {
@@ -73,7 +80,7 @@ impl Plugin for Runtimes {
         let shown = obj(json!({"id": id, "title": title, "version": title}), &["id", "title", "version"]);
         let none = obj(json!({}), &[]);
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/runtimes", "publisher": "nuah", "version": "0.1.0", "name": "Languages", "namespaces": ["runtimes"],
+            "manifest": 2, "id": "@nuah/runtimes", "publisher": "nuah", "version": "0.2.0", "name": "Languages", "namespaces": ["runtimes"],
             "description": "Lists the languages foreign code can be written in; each language is a plugin of its own",
             "defines": {"extension_points": {"runtimes.runtime": {"policy": "many", "version": "1.0.0", "input": none, "output": none,
                 "description": "A language; one for each plugin. `folder` is where its packages lie in a room. `start`, `fetch` and `read` (queries, with the permission `runtimes.provide`) say how code is run, how packages are fetched and what came of it, in the shapes of the crate's `operations`",
