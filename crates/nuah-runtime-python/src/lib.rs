@@ -116,7 +116,7 @@ fn start(i: Value) -> Result<Value> {
         Error::reason(Category::Invalid, "runtime-python.script", &format!("The list at the top of the code cannot be read: {e}. Write it like dependencies = [\"pandas\"]"))
     })?;
     let mut env = json!([["PYTHONPATH", "packages"], ["PYTHONDONTWRITEBYTECODE", "1"], ["MPLBACKEND", "Agg"], ["MPLCONFIGDIR", "tmp"]]);
-    env.as_array_mut().expect("a list").extend(nuah_runtimes::sizes().into_iter().map(|p| json!(p)));
+    env.as_array_mut().expect("a list").extend(nuah_runtimes::env(&i["how"]).into_iter().map(|p| json!(p)));
     Ok(json!({"packages": packages, "files": [{"name": "code.py", "text": code}, {"name": "wrap.py", "text": include_str!("wrap.py")}], "env": env, "command": ["python3", "-u", "wrap.py"]}))
 }
 

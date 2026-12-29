@@ -83,7 +83,7 @@ fn start(i: Value) -> Result<Value> {
         Error::reason(Category::Invalid, "runtime-node.script", &format!("The list at the top of the code cannot be read: {e}. Write it like packages = [\"zod\"]"))
     })?;
     let mut env = json!([["NODE_NO_WARNINGS", "1"]]);
-    env.as_array_mut().expect("a list").extend(nuah_runtimes::sizes().into_iter().map(|p| json!(p)));
+    env.as_array_mut().expect("a list").extend(nuah_runtimes::env(&i["how"]).into_iter().map(|p| json!(p)));
     Ok(json!({"packages": packages, "files": [{"name": "code.mts", "text": code}, {"name": "wrap.mjs", "text": include_str!("wrap.mjs")}], "env": env, "command": ["node", "wrap.mjs"]}))
 }
 

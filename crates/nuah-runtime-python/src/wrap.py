@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Runs code.py once: calls its `main(input, files)` if there is one, and writes what came of it for whoever started the room.
-import inspect, json, linecache, os, stat, sys, threading, time, traceback, types, warnings
+import errno, inspect, json, linecache, os, socket, stat, sys, threading, time, traceback, types, warnings
 
 ANSWER, FILES, MOST = int(os.environ.pop("RUN_ANSWER")), int(os.environ.pop("RUN_FILES")), int(os.environ.pop("RUN_COUNT"))
+# how kept code is run: `load` looks whether `main` is there, `call` does not go on without it
+HOW = os.environ.pop("RUN_HOW", "")
 # when the code itself began. The clock is taken now: the code may change what `time` says
 clock, began = time.time, None
 class Problem(Exception):
@@ -51,6 +53,18 @@ def broke(e):
     shown.stack = traceback.StackSummary.from_list(frames)
     return Problem("error", "".join(shown.format())[-4000:], next(t.__name__ for t in type(e).__mro__ if t.__module__ != "__main__") + (f" in line {line}" if line else ""))
 
+def outside(e):
+    # whether it broke because there is no way out while it is loaded
+    seen, todo = [], [e]
+    while todo:
+        e = todo.pop()
+        if not isinstance(e, BaseException) or any(e is s for s in seen): continue
+        seen.append(e)
+        if isinstance(e, (ConnectionError, socket.gaierror, TimeoutError)): return True
+        if isinstance(e, OSError) and e.filename is None and e.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, errno.EACCES, errno.EPERM): return True
+        todo += [e.__cause__, e.__context__, getattr(e, "reason", None)]
+    return False
+
 def broke_shortly(e):
     kept = broke(e).kept
     linecache.cache.pop("code.py", None)
@@ -71,8 +85,10 @@ def run():
     began = int(clock() * 1000)
     exec(compile(source, "code.py", "exec"), code.__dict__)
     main = getattr(code, "main", None)
+    if HOW and not inspect.isfunction(main): raise Problem("no_main", "There is no main to call. Write it as: def main(input): return ...")
+    if HOW == "load": return {"loaded": True}, {}
     takes = len([p for p in inspect.signature(main).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)]) if inspect.isfunction(main) else 0
-    if not takes: return {"none": True}, left({})
+    if not takes and HOW != "call": return {"none": True}, left({})
     given = [json.load(open("input.json")), {n: n for n in json.load(open("files.json"))}]
     many = any(p.kind == p.VAR_POSITIONAL for p in inspect.signature(main).parameters.values())
     answer = main(*(given if many else given[:takes]))
@@ -97,6 +113,8 @@ except SystemExit as e:
     if code == 0: leave({"none": True}, left({}))
     else: leave({"problem": {"kind": "ended", "says": f"{says}: {e.code}" if isinstance(e.code, str) else says, "kept": says}})
 except BaseException as e:
-    p = broke(e); leave({"problem": {"kind": p.kind, "says": p.says, "kept": p.kept}})
+    p = broke(e)
+    if HOW == "load" and outside(e): p = Problem("outside", f"{p.says}\nIt goes outside while it is loaded, and then the way out is closed. Move this into main", f"{p.kept}: it goes outside while it is loaded. Move this into main")
+    leave({"problem": {"kind": p.kind, "says": p.says, "kept": p.kept}})
 sys.stdout.flush(); sys.stderr.flush()
 os._exit(code & 255)

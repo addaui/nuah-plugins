@@ -123,10 +123,31 @@ impl Plugin for Heard {
     }
 }
 
+/// Stands where a plugin stands that keeps code: it has code run for a person, and hears how it ended.
+#[derive(Clone, Default)]
+struct Keeper(Arc<Mutex<Vec<Value>>>);
+impl Plugin for Keeper {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@nuah/lambdas", "version": "1", "namespaces": ["keeper"],
+            "imports": {"runs": {"plugin": "@nuah/code-runs", "version": ">=0.1.0", "operations": ["code_runs.begin"], "events": ["code_runs.ended"]}},
+            "listeners": [{"id": "keeper.hear", "from": "runs", "on": ["code_runs.ended"], "handler": "keeper.hear"}],
+            "operations": {"keeper.begin": {"kind": "outbound"}}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.outbound("keeper.begin", |cx, i| cx.call_as_self("code_runs.begin", i));
+        let heard = self.0.clone();
+        b.listener("keeper.hear", move |_, d| {
+            heard.lock().unwrap().push(d.event.data.clone());
+            Ok(())
+        });
+    }
+}
+
 struct Rig {
     core: Core,
     clock: Later,
     heard: Heard,
+    keeper: Keeper,
     services: Option<Services>,
 }
 fn rig() -> Rig {
@@ -134,11 +155,11 @@ fn rig() -> Rig {
     life("/tmp/hand.sock", json!({}))
 }
 fn life(socket: &str, line: Value) -> Rig {
-    let (clock, heard) = (Later::default(), Heard::default());
+    let (clock, heard, keeper) = (Later::default(), Heard::default(), Keeper::default());
     let plugins: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(AdapterSqlite), Arc::new(PolicyRoles), Arc::new(AuthLocal), Arc::new(clock.clone()), Arc::new(heard.clone()), Arc::new(StdIds), Arc::new(nuah_files::Files), Arc::new(nuah_files::FilesDb),
         Arc::new(Egress), Arc::new(nuah_walls::Walls), Arc::new(WallLight), Arc::new(nuah_runtimes::Runtimes), Arc::new(nuah_runtime_python::RuntimePython), Arc::new(nuah_runtime_node::RuntimeNode),
-        Arc::new(nuah_package_store::PackageStore::default()), Arc::new(nuah_run_limits::RunLimits::default()), Arc::new(nuah_code_runs::CodeRuns::default()),
+        Arc::new(nuah_package_store::PackageStore::default()), Arc::new(nuah_run_limits::RunLimits::default()), Arc::new(nuah_code_runs::CodeRuns::default()), Arc::new(keeper.clone()),
     ];
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let mut p = Profile { name: "test".into(), enabled: manifests.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
@@ -153,7 +174,7 @@ fn life(socket: &str, line: Value) -> Rig {
     }
     let core = Core::start(&Distribution { name: "test".into(), catalog: Catalog(plugins), profile: p }).unwrap_or_else(|e| panic!("{e:#?}"));
     let services = Some(core.start_services().unwrap());
-    Rig { core, clock, heard, services }
+    Rig { core, clock, heard, keeper, services }
 }
 impl Rig {
     fn by(&self, who: &str, role: &str, op: &str, i: Value) -> Result<Value> {
@@ -183,6 +204,13 @@ impl Rig {
     }
     fn node(&self, code: &str) -> Value {
         self.run(json!({"runtime": "node", "code": code}))
+    }
+    /// Code that a plugin keeps, run for ada.
+    fn kept_code(&self, how: &str, more: Value) -> Value {
+        let mut i = json!({"who": "ada", "of": {"id": "l1", "name": "weather", "version": 3}, "how": how, "runtime": "python"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let run = self.ada("keeper.begin", i).unwrap_or_else(|e| panic!("{e:?}"))["run"].as_str().unwrap().to_string();
+        self.end(&run)
     }
     fn kept(&self, run: &str) -> Value {
         self.ada("code_runs.get", json!({"run": run})).unwrap()
@@ -586,4 +614,78 @@ fn a_repeated_order_with_its_key_runs_once_and_keeps_no_code() {
     r.nothing_is_left();
     let found = Command::new("grep").args(["-rlaF", MARK, "/tmp"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+}
+
+fn requests() -> u64 {
+    let mut s = TcpStream::connect(SERVER).unwrap();
+    s.write_all(b"GET /count HTTP/1.0\r\nconnection: close\r\n\r\n").unwrap();
+    let mut t = String::new();
+    s.read_to_string(&mut t).unwrap();
+    t.rsplit('\n').next().unwrap().parse().unwrap()
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn code_can_be_loaded_without_being_called() {
+    let r = rig();
+    let python = "import urllib.request\nprint('there')\ndef main(input):\n    print('called')\n    return urllib.request.urlopen('http://pypi.test/simple/greet/').status";
+    let node = "console.log('there')\nexport default async () => { console.log('called'); return (await fetch('http://pypi.test/simple/greet/')).status }";
+    let before = requests();
+    for (runtime, code) in [("python", python), ("node", node)] {
+        let a = r.kept_code("load", json!({"runtime": runtime, "code": code, "reach": ["pypi.test"]}));
+        assert_eq!((&a["state"], &a["log"]), (&json!("done"), &json!("there\n")), "{a}");
+        assert!(a.get("answer").is_none() && a["how"] == "load", "{a}");
+    }
+    // the way out is closed while it is loaded, and it is told what to do
+    let python = "import urllib.request\nurllib.request.urlopen('http://pypi.test/simple/greet/', timeout=3)\ndef main(input): return 1";
+    let node = "await fetch('http://pypi.test/simple/greet/')\nexport default () => 1";
+    for (runtime, code) in [("python", python), ("node", node)] {
+        let a = r.kept_code("load", json!({"runtime": runtime, "code": code, "reach": ["pypi.test"]}));
+        assert_eq!((&a["state"], &a["reason"]), (&json!("failed"), &json!("outside")), "{a}");
+        assert!(a["why"].as_str().unwrap().contains("main"), "{a}");
+    }
+    assert_eq!(requests(), before, "something went outside");
+    for how in ["load", "call"] {
+        for (runtime, code, reason) in [("python", "print(1)", "no_main"), ("node", "console.log(1)", "no_main"), ("python", "def main(input: return 1", "error"), ("python", "import nothing_like_it", "error"),
+            ("python", "import sys\nsys.exit(0)", "ended"), ("python", "import os\nos._exit(0)", "ended"), ("node", "process.exit(0)", "ended")] {
+            let a = r.kept_code(how, json!({"runtime": runtime, "code": code}));
+            assert_eq!((&a["state"], &a["reason"]), (&json!("failed"), &json!(reason)), "{how} {code}: {a}");
+        }
+    }
+    // called, it is what a run always was; also when it takes nothing
+    for (runtime, code) in [("python", "def main(): return 7"), ("node", "export default () => 7")] {
+        assert_eq!(r.kept_code("call", json!({"runtime": runtime, "code": code}))["answer"], 7);
+    }
+    let a = r.kept_code("call", json!({"code": "import urllib.request\ndef main(i): return urllib.request.urlopen(i).status", "input": "http://pypi.test/simple/greet/", "reach": ["pypi.test"]}));
+    assert_eq!(a["answer"], 200, "{a}");
+    r.nothing_is_left();
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn a_run_says_what_it_belongs_to_and_who_began_it_hears_the_end() {
+    let r = rig();
+    let a = r.kept_code("call", json!({"code": "import greet\ndef main(i): return greet.VERSION", "packages": ["greet"], "through": "a key"}));
+    let of = json!({"by": "@nuah/lambdas", "id": "l1", "name": "weather", "version": 3});
+    assert_eq!((&a["of"], &a["answer"], &a["through"]), (&of, &json!("1.0"), &json!("a key")), "{a}");
+    let list = r.ada("code_runs.list", json!({})).unwrap()["runs"][0].clone();
+    assert_eq!((&list["of"], &list["how"]), (&of, &json!("call")));
+    until("the news", || !r.keeper.0.lock().unwrap().is_empty());
+    let told = r.keeper.0.lock().unwrap()[0].clone();
+    for (k, v) in [("run", &a["run"]), ("state", &json!("done")), ("of", &of), ("how", &json!("call")), ("list", &a["list"]), ("times", &a["times"]), ("memory_mb", &a["memory_mb"]), ("owner", &json!("ada"))] {
+        assert_eq!(&told[k], v, "{k}: {told}");
+    }
+    assert!(a["list"].as_str().unwrap().len() == 64 && told.get("answer").is_none() && told.get("log").is_none(), "{told}");
+    // exactly that list, whatever the code asks for
+    let b = r.kept_code("call", json!({"code": "import greet\ndef main(i): return greet.VERSION", "packages": ["greet==7"], "list": a["list"]}));
+    assert_eq!((&b["answer"], &b["versions"], &b["list"]), (&json!("1.0"), &a["versions"], &a["list"]), "{b}");
+    // a run nobody keeps code for says nothing of that; its end is told too
+    let c = r.python("print(1)");
+    assert!(c.get("of").is_none() && c.get("how").is_none(), "{c}");
+    // nobody can say it for themselves
+    let i = json!({"who": "bob", "of": {"id": "l1", "name": "weather", "version": 3}, "how": "call", "runtime": "python", "code": "def main(i): return 1"});
+    for role in ["member", "admin"] {
+        assert_eq!(r.by("ada", role, "code_runs.begin", i.clone()).unwrap_err().category, Category::Denied);
+    }
+    assert_eq!(r.by("bob", "member", "code_runs.get", json!({"run": a["run"]})).unwrap_err().category, Category::NotFound);
 }

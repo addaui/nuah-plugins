@@ -188,15 +188,20 @@ fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: 
         }
     }
     let mut versions = json!({});
-    let mut set = None;
-    if job["packages"].as_array().is_some_and(|p| !p.is_empty()) {
-        match cx.call_as_self("packages.ready", json!({"runtime": job["runtime"], "packages": job["packages"]})) {
-            Ok(p) => (set, versions) = (Some(p["set"].clone()), p["versions"].clone()),
+    let (mut set, mut list) = (None, None);
+    let wants = if job["list"].is_string() { Some("list") } else { job["packages"].as_array().filter(|p| !p.is_empty()).map(|_| "packages") };
+    if let Some(what) = wants {
+        match cx.call_as_self("packages.ready", json!({"runtime": job["runtime"], what: job[what]})) {
+            Ok(p) => (set, versions, list) = (Some(p["set"].clone()), p["versions"].clone(), Some(p["list"].clone())),
             Err(e) => return End::refused(e),
         }
     }
     let ended = in_room(cx, one, &job, room, set, started, way, marks, &note, &halted);
-    ended.with("versions", versions)
+    let ended = ended.with("versions", versions);
+    match list {
+        Some(l) => ended.with("list", l),
+        None => ended,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -265,14 +270,15 @@ fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>
     marks.shut = Some(cx.now());
     let e = match halted().filter(|_| asked) {
         Some(e) => e,
-        None => came_of(cx, room, limits, &ended, marks),
+        None => came_of(cx, room, job, &ended, marks),
     };
     let e = e.with("ms", ended["ms"].clone()).with("memory_mb", ended["memory_mb"].clone());
     if ended["code"].is_i64() { e.with("code", ended["code"].clone()) } else { e }
 }
 
 /// What the code handed back. The room wrote it, so nothing in it is believed.
-fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value, marks: &mut Marks) -> End {
+fn came_of(cx: &Outbound, room: &str, job: &Value, ended: &Value, marks: &mut Marks) -> End {
+    let limits = &job["limits"];
     if let Some(limit) = ended["limit"].as_str() {
         let had = match limit {
             "time" => format!("{} seconds", limits["ms"].as_f64().unwrap_or(0.0) / 1000.0),
@@ -289,7 +295,7 @@ fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value, marks: &mut
     let file = |name: &str| got["files"].as_array().into_iter().flatten().find(|f| f["name"] == name).and_then(|f| STANDARD.decode(text(f, "data")).ok());
     let Some(result) = file("result.json").and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object) else {
         return match ended["code"].as_i64() {
-            Some(0) => End { state: "done", ..Default::default() }.with("none", json!(true)),
+            Some(0) if job["how"].is_null() => End { state: "done", ..Default::default() }.with("none", json!(true)),
             Some(c) => End::new("failed", "ended", &format!("Its program ended with {c}")),
             None => End::new("failed", "ended", "Its program was ended by a signal"),
         };
@@ -299,11 +305,19 @@ fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value, marks: &mut
     }
     if result["problem"].is_object() {
         let p = &result["problem"];
-        let known = ["error", "ended", "not_json", "too_big", "files"].into_iter().find(|k| p["kind"] == *k).unwrap_or("error");
+        let known = ["error", "ended", "not_json", "too_big", "files", "no_main", "outside"].into_iter().find(|k| p["kind"] == *k).unwrap_or("error");
         let short = |k: &str, most: usize| text(p, k).chars().take(most).collect::<String>();
         let mut e = End::new("failed", known, &short("kept", 300));
         e.said = Some(short("says", 5000));
         return e;
+    }
+    let early = match job["how"].as_str() {
+        Some("load") => result["loaded"] != true,
+        Some(_) => result["none"] == true,
+        None => false,
+    };
+    if early {
+        return End::new("failed", "ended", "It ended itself before its main was over");
     }
     let too_big = || End::new("failed", "too_big", "What it handed back is too big");
     if result["answer"].to_string().len() > nuah_runtimes::ANSWER + 1024 {
@@ -325,5 +339,5 @@ fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value, marks: &mut
     if ended["code"] != 0 {
         e = End::new("failed", "ended", "Its program did not end well");
     }
-    if result["none"] == true { e.with("none", json!(true)) } else { e.with("answer", result["answer"].clone()) }
+    if job["how"] == "load" { e } else if result["none"] == true { e.with("none", json!(true)) } else { e.with("answer", result["answer"].clone()) }
 }

@@ -159,20 +159,26 @@ fn inputs(cx: &Outbound, asked: &Value, taken: &BTreeSet<String>) -> Result<Vec<
     Ok(out)
 }
 
+/// Run code for whoever asks, or code that a plugin keeps for the person it names in `who`.
 fn start(going: &Arc<Going>, cx: &Outbound, i: Value) -> Result<Value> {
+    let kept = i.get("how").is_some();
+    let who = if kept { text(&i, "who").to_string() } else { cx.who().subject.clone() };
+    let through = if kept { i["through"].as_str().map(String::from) } else { cx.who().via.clone() };
+    // code that is only loaded has no way out, whatever it names
+    let reach = if i["how"] == "load" { json!([]) } else { i.get("reach").cloned().unwrap_or(json!([])) };
     let core = hold(&going.core).clone().filter(|_| !cx.is_stopping()).ok_or_else(|| refusal(Category::Unsupported, "stopping", "The service is stopping; try again in a moment"))?;
     let limits = limits(&i["limits"], &cx.settings())?;
     let runtime = cx.call_as_self("code_runs.runtime", json!({"id": i["runtime"]}))?;
     let code = text(&i, "code");
     let wrong = |why: &'static str| move |e: Error| if e.category == Category::Invalid { refusal(Category::Invalid, why, &e.message) } else { e };
-    let how = cx.call_as_self(text(&runtime, "start"), json!({"code": code})).map_err(wrong("script"))?;
+    let how = cx.call_as_self(text(&runtime, "start"), if kept { json!({"code": code, "how": i["how"]}) } else { json!({"code": code}) }).map_err(wrong("script"))?;
     let named = [&how["packages"], &i["packages"]].into_iter().filter_map(Value::as_array).flatten();
     let packages: Vec<Value> = named.cloned().collect::<Vec<_>>();
     if packages.len() > 50 {
         return Err(refusal(Category::Invalid, "package", "At most 50 packages"));
     }
-    // a wrong name is said now, not after waiting in the line
-    let clean = cx.call_as_self(text(&runtime, "fetch"), json!({"packages": packages, "wait_days": 0})).map_err(wrong("package"))?;
+    // a wrong name is said now, not after waiting in the line. With a list there are no names
+    let packages = if i["list"].is_string() { json!([]) } else { cx.call_as_self(text(&runtime, "fetch"), json!({"packages": packages, "wait_days": 0})).map_err(wrong("package"))?["packages"].clone() };
     let text_file = |f: &Value| json!({"name": f["name"], "data": STANDARD.encode(text(f, "text"))});
     let own: Vec<Value> = how["files"].as_array().into_iter().flatten().map(text_file).collect();
     let taken = own.iter().map(|f| text(f, "name").to_string()).collect();
@@ -181,8 +187,8 @@ fn start(going: &Arc<Going>, cx: &Outbound, i: Value) -> Result<Value> {
     let ours = [("input.json", i["input"].to_string()), ("files.json", json!(names).to_string())].map(|(n, t)| json!({"name": n, "data": STANDARD.encode(t)}));
     let files: Vec<Value> = own.into_iter().chain(ours).chain(given.iter().cloned()).collect();
     let env: Vec<Value> = how["env"].as_array().cloned().unwrap_or_default();
-    let (run, who) = (cx.new_id(), cx.who().subject.clone());
-    let job = json!({"who": who, "files": files, "env": env, "command": how["command"], "packages": clean["packages"], "runtime": runtime["id"], "reach": i.get("reach").cloned().unwrap_or(json!([])), "limits": limits});
+    let run = cx.new_id();
+    let job = json!({"who": who, "how": i["how"], "list": i["list"], "files": files, "env": env, "command": how["command"], "packages": packages, "runtime": runtime["id"], "reach": reach, "limits": limits});
     let line = cx.call_as_self("limits.take", json!({"for": run, "who": who, "ms": work::longest(&limits)})).map_err(|e| match e.reason.as_deref() {
         Some("limits.full") => refusal(Category::Unsupported, "full", "Too many runs wait already; try again later"),
         _ => e,
@@ -194,8 +200,12 @@ fn start(going: &Arc<Going>, cx: &Outbound, i: Value) -> Result<Value> {
     }
     hold(&going.all).insert(run.clone(), one.clone());
     let hash: String = Sha256::digest(code).iter().map(|b| format!("{b:02x}")).collect();
-    let mut body = json!({"owner": who, "state": "waiting", "runtime": runtime["id"], "code_hash": hash, "limits": limits, "reach": i.get("reach").cloned().unwrap_or(json!([]))});
-    if let Some(via) = &cx.who().via {
+    let mut body = json!({"owner": who, "state": "waiting", "runtime": runtime["id"], "code_hash": hash, "limits": limits, "reach": reach});
+    if kept {
+        body["how"] = i["how"].clone();
+        body["of"] = json!({"by": cx.who().subject, "id": i["of"]["id"], "name": i["of"]["name"], "version": i["of"]["version"]});
+    }
+    if let Some(via) = through {
         body["through"] = json!(via);
     }
     let begun = cx.call_as_self("code_runs.note", json!({"run": run, "set": body, "new": true})).and_then(|_| {
@@ -337,6 +347,20 @@ fn own(tx: &Tx, run: &str) -> Result<Doc> {
     tx.get(RUNS, run)?.filter(|d| d.body["owner"] == json!(tx.who().subject)).ok_or_else(|| Error::not_found("run"))
 }
 
+/// Tell that a run ended: how, and never what it said.
+fn tell(tx: &mut Tx, run: &str, body: &Value) -> Result<()> {
+    if !is_over(text(body, "state")) {
+        return Ok(());
+    }
+    let mut news = json!({"run": run});
+    for k in manifest::NEWS.into_iter().skip(1) {
+        if let Some(v) = body.get(k) {
+            news[k] = v.clone();
+        }
+    }
+    tx.emit("code_runs.ended", Audience::subject(text(body, "owner")), news)
+}
+
 impl Plugin for CodeRuns {
     fn manifest(&self) -> Manifest {
         manifest::manifest()
@@ -345,6 +369,8 @@ impl Plugin for CodeRuns {
         let g = |s: &Self| s.0.clone();
         let going = g(self);
         b.outbound("code_runs.start", move |cx, i| start(&going, cx, i));
+        let going = g(self);
+        b.outbound("code_runs.begin", move |cx, i| start(&going, cx, i));
         let going = g(self);
         b.outbound("code_runs.look", move |cx, i| look(&going, cx, i));
         let going = g(self);
@@ -376,7 +402,7 @@ impl Plugin for CodeRuns {
             let mine = tx.query(RUNS, &Query::new().eq("owner", tx.who().subject.clone()).desc("asked").limit(200))?.items;
             let show = |d: &Doc| {
                 let mut v = json!({"run": d.id, "state": going.state(d), "started": d.body["asked"]});
-                for k in ["runtime", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until"] {
+                for k in ["runtime", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until", "of", "how"] {
                     if let Some(x) = d.body.get(k) {
                         v[k] = x.clone();
                     }
@@ -422,7 +448,8 @@ impl Plugin for CodeRuns {
             if is_over(text(&body, "state")) {
                 body["until"] = json!(tx.now() + tx.settings()["keep_days"].as_i64().unwrap_or(7) * DAY);
             }
-            tx.put(RUNS, run, body, if new { Expect::Absent } else { Expect::Any })?;
+            tx.put(RUNS, run, body.clone(), if new { Expect::Absent } else { Expect::Any })?;
+            tell(tx, run, &body)?;
             Ok(json!({}))
         });
         b.op("code_runs.piece", |tx, i| {
@@ -449,7 +476,8 @@ impl Plugin for CodeRuns {
             let (state, why) = lost(&d.body);
             (d.body["state"], d.body["why"], d.body["reason"]) = (json!(state), json!(why), json!("restarted"));
             d.body["until"] = json!(tx.now() + tx.settings()["keep_days"].as_i64().unwrap_or(7) * DAY);
-            tx.put(RUNS, &d.id, d.body, Expect::Any)?;
+            tx.put(RUNS, &d.id, d.body.clone(), Expect::Any)?;
+            tell(tx, &d.id, &d.body)?;
             Ok(json!({}))
         });
         b.op("code_runs.drop", |tx, i| {

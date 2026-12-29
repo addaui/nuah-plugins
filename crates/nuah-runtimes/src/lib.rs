@@ -23,8 +23,16 @@ pub const COUNT: usize = 50;
 /// `problem {kind, says, kept}` (`says` may quote the code, `kept` never does), and `files [{name, size}]`, whose bytes follow each other in
 /// `result.bin`.
 pub const TAKEN: [&str; 8] = ["input.json", "files.json", "result.json", "result.bin", "out", "tmp", "packages", "node_modules"];
-/// The same numbers for a wrapper, as its environment.
-pub fn sizes() -> Vec<[String; 2]> {
+/// The two ways to run code that is kept. Both need something to call; `load` does not call it, and leaves `loaded` in `result.json`.
+pub const HOWS: [&str; 2] = ["load", "call"];
+/// The environment of a wrapper: the numbers above, and how it is run when that is said.
+pub fn env(how: &Value) -> Vec<[String; 2]> {
+    let mut all = sizes();
+    all.extend(how.as_str().map(|h| ["RUN_HOW".to_string(), h.to_string()]));
+    all
+}
+/// The same numbers for a wrapper.
+fn sizes() -> Vec<[String; 2]> {
     [("RUN_ANSWER", ANSWER), ("RUN_FILES", FILES), ("RUN_COUNT", COUNT)].map(|(k, v)| [k.to_string(), v.to_string()]).into()
 }
 /// What stands between `<mark> /// script` and `<mark> ///` at the top of code, without the marks (PEP 723).
@@ -52,8 +60,8 @@ pub fn operations(namespace: &str) -> Value {
             "input": obj(json!({"packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}}, "wait_days": {"type": "integer", "minimum": 0, "maximum": 365}, "lock": text}), &["packages", "wait_days"]),
             "output": obj(json!({"packages": texts, "reach": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts, "results": texts}), &["packages", "reach", "files", "env", "command", "results"]),
             "reasons": {format!("{namespace}.package"): "This is not the name of a package, with or without a version"}},
-        format!("{namespace}.start"): {"kind": "query", "permission": "runtimes.provide", "description": "How this code is run: the packages it names itself, the files that go into the room with their right names, the command and its environment",
-            "input": obj(json!({"code": {"type": "string", "maxLength": ANSWER}}), &["code"]),
+        format!("{namespace}.start"): {"kind": "query", "permission": "runtimes.provide", "description": "How this code is run: with `how`, that there must be something to call (`call`), or that it is only loaded to see whether there is (`load`). The packages it names itself, the files that go into the room with their right names, the command and its environment",
+            "input": obj(json!({"code": {"type": "string", "maxLength": ANSWER}, "how": {"type": "string", "enum": HOWS}}), &["code"]),
             "output": obj(json!({"packages": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts}), &["packages", "files", "env", "command"]),
             "reasons": {format!("{namespace}.script"): "The list of packages at the top of the code cannot be read"}},
         format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions and `lock`, the list with the hash of every file, or which package was the problem and why; of a conflict also `with`, the one it does not go with",
