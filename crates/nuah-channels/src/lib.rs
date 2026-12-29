@@ -68,7 +68,7 @@ impl Plugin for Channels {
     fn manifest(&self) -> Manifest {
         let kind_in = json!({"type": "object", "required": ["kind", "id"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}}, "additionalProperties": false});
         manifest(json!({
-            "id": "@nuah/channels", "version": "0.3.0", "name": "Channels", "namespaces": ["channels"],
+            "id": "@nuah/channels", "version": "0.4.0", "name": "Channels", "namespaces": ["channels"],
             "description": "The ways a person is reached outside the app (a bot, a messenger, a web address, the app's own inbox) and one operation for a product to tell them something",
             "requires": {"capabilities": ["call:channels.kind", "call:channels.inbound", "call:channels.later"], "extension_points": ["channels.kind@^1", "channels.topic@^1", "channels.inbound@^1", "channels.later@^1"]},
             "provides": [{"extension_point": "actions.action", "optional": true, "operations": ["channels.message"], "data": {"actions": [
@@ -77,8 +77,8 @@ impl Plugin for Channels {
             "defines": {"extension_points": {
                 "channels.kind": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
                     "description": "A kind of channel. Input {}; each provider answers {kind, title, description, fields: [{name, label, secret, required, help}], ops: {add, update, remove, send}, connections: [{id, label, enabled}]}. A kind and a field may add `words`, the same words by language: {title: {en, ar?}, description: {en, ar?}} and {label: {en, ar?}, help: {en, ar?}}. Its send operation takes {id, title, text, link} and sends to that connection; the provider lists it under `operations`, and it runs only when the operator granted it"},
-                "channels.inbound": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
-                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection. One that also answers `more: true` is told of the topic, the pressed button and its message ({topic, press, message}); the others never hear of a press, and get the first 1000 characters A provider whose work goes on after it answered (a run it starts) names those operations in `later`; whoever reads for the person asks their yes to them too, and the operator grants each to this plugin."},
+                "channels.inbound": {"policy": "many", "version": "1.2.0", "input": {"type": "object"},
+                    "description": "What a product does with words a person wrote on one of their connections (ADR 0148). Input {}; each provider answers {op}, an operation taking {kind, id, label, text} and answering {handled, reply}. The provider lists it under `operations`, and it runs only when the operator granted it. The first that says handled wins and its reply goes back on the same connection. One that also answers `more: true` is told of the topic, the pressed button and its message ({topic, press, message}); and, with `forwarded: true`, that the person passed on what somebody else wrote; the others never hear of either, and get the first 1000 characters. A provider whose work goes on after it answered (a run it starts) names those operations in `later`; whoever reads for the person asks their yes to them too, and the operator grants each to this plugin."},
                 "channels.later": {"policy": "many", "version": "1.0.0", "input": {"type": "object"},
                     "description": "Hands over, under `operations`, what the work of a `channels.inbound` provider may go on with. Input {}; the answer is not read. Only what a provider names in `later`, its owner hands over here and the operator granted is put to the person"},
                 "channels.topic": {"policy": "many", "version": "1.1.0", "input": {"type": "object"},
@@ -109,6 +109,7 @@ impl Plugin for Channels {
                 "channels.receive": {"kind": "outbound", "permission": "channels.use", "description": "Words a person wrote on one of their connections: a product's handler decides what they mean and the reply goes back on that connection",
                     "input": {"type": "object", "required": ["kind", "id", "text"], "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "text": {"type": "string", "maxLength": 4096},
                         "topic": {"type": "string", "maxLength": 100, "description": "The part of the chat it was written in"}, "press": {"type": "string", "maxLength": 64, "description": "What a pressed button stands for; there are no words then"}, "message": {"type": "string", "maxLength": 100, "description": "The message the button is on"},
+                        "forwarded": {"type": "boolean", "description": "The person passed on what somebody else wrote: it is not their word"},
                         "files": {"type": "array", "maxItems": 10, "description": "What was sent along; there may be no words then. The plugin of the connection fetches one by its id", "items": {"type": "object", "required": ["id", "kind", "name", "mime", "size"], "additionalProperties": false,
                             "properties": {"id": {"type": "string", "maxLength": 400}, "kind": {"type": "string", "enum": ["photo", "voice", "audio", "video", "file"]}, "name": {"type": "string", "maxLength": 400}, "mime": {"type": "string", "maxLength": 200}, "size": {"type": "integer", "minimum": 0}}}}}, "additionalProperties": false}},
                 "channels.test": {"kind": "outbound", "permission": "channels.use", "description": "Send a test message to one of your connections",
@@ -251,12 +252,12 @@ impl Plugin for Channels {
                 // a handler that fails is passed over, so one broken product plugin cannot silence the others
                 let more = handlers["more"].as_array().is_some_and(|m| m.iter().any(|o| o == op));
                 // one that knows words only is handed nothing without any
-                if !more && (!text(&i, "press").is_empty() || text(&i, "text").is_empty()) {
+                if !more && (!text(&i, "press").is_empty() || text(&i, "text").is_empty() || i["forwarded"] == true) {
                     continue;
                 }
                 let words = if more { text(&i, "text").to_string() } else { text(&i, "text").chars().take(1000).collect() };
                 let mut said = json!({"kind": i["kind"], "id": i["id"], "label": label, "text": words});
-                for k in ["topic", "press", "message", "files"].into_iter().filter(|k| more && !i[*k].is_null()) {
+                for k in ["topic", "press", "message", "files", "forwarded"].into_iter().filter(|k| more && !i[*k].is_null()) {
                     said[k] = i[k].clone();
                 }
                 let Ok(r) = cx.call(op, said) else { continue };

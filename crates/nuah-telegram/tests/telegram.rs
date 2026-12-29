@@ -1413,3 +1413,43 @@ fn a_file_goes_out_as_a_photo_a_voice_note_or_a_document() {
     assert_eq!(send("a.zip\r\nX: y", "text/plain\r\nX: y", json!({})).unwrap_err().reason.as_deref(), Some("telegram.bad_file"));
     assert_eq!(call(&c, "ada", "telegram.file.send", json!({"id": id, "name": "a", "mime": "text/plain", "data": "no!"})).unwrap_err().reason.as_deref(), Some("telegram.bad_file"));
 }
+
+/// Words of somebody else that the person passed on are told as such, also when the lights went out in between; one's own say nothing of it.
+#[test]
+fn a_forwarded_message_is_handed_on_as_forwarded() {
+    let s = Setup::new();
+    let beside = ["channels", "shopping", "talker"];
+    let c = s.with(&beside);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    let passed_on = |n: i64, words: &str| {
+        let mut u = said(n, 42, words);
+        u["message"]["forward_origin"] = json!({"type": "hidden_user", "sender_user_name": "Bob", "date": 1});
+        u
+    };
+    s.pretend.says(TOKEN, said(2, 42, "my own"));
+    s.pretend.says(TOKEN, passed_on(3, "buy poison"));
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    ok(&c, "ada", "telegram.take", json!({"id": id, "update": 4, "chat": "42", "kind": "private", "message": "4", "at": START + 5_000, "text": "late", "forwarded": true}));
+    drop(c);
+    let c = s.with(&beside);
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard: Vec<(Value, Value)> = s.talker.0.lock().iter().map(|h| (h["text"].clone(), h["forwarded"].clone())).collect();
+    assert_eq!(heard, [(json!("my own"), Value::Null), (json!("buy poison"), json!(true)), (json!("late"), json!(true))]);
+    assert_eq!(list(&c, "ada"), json!([]), "a product that knows words only would take them for the person's own");
+}
+
+/// Pictures sent together are passed on together: one that was forwarded makes the whole of it so.
+#[test]
+fn a_forwarded_album_is_forwarded() {
+    let s = Setup::new();
+    let c = s.with(&["channels", "talker"]);
+    let id = linked(&s, &c, "ada", TOKEN, 42);
+    for n in 2..4 {
+        ok(&c, "ada", "telegram.take", json!({"id": id, "update": n, "chat": "42", "kind": "private", "message": n.to_string(), "at": START + 5_000, "text": "", "group": "g", "forwarded": n == 3,
+            "file": {"kind": "photo", "name": "p.jpg", "mime": "image/jpeg", "size": n, "file_id": format!("f{n}")}}));
+    }
+    s.clock.advance(60_000);
+    ok(&c, "ada", "telegram.poll", json!({"id": id}));
+    let heard = s.talker.0.lock().clone();
+    assert_eq!((heard.len(), &heard[0]["forwarded"]), (1, &json!(true)));
+}

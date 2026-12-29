@@ -62,7 +62,7 @@ pub fn manifest() -> Manifest {
     let at_telegram = |changes: &str, retry: &str| json!({"changes": changes, "external": "Writes to a Telegram chat as your bot", "recovery": "irreversible", "retry": retry, "unknown_outcome": "telegram.unsure"});
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": ID, "version": "0.5.0", "name": "Telegram", "publisher": "nuah", "namespaces": ["telegram"],
+        "manifest": 2, "id": ID, "version": "0.6.0", "name": "Telegram", "publisher": "nuah", "namespaces": ["telegram"],
         "description": "Your own Telegram bot: it writes to you and to chats you linked, and what you write to it reaches your apps",
         "requires": {"capabilities": ["net", "secrets", "serve", "delegate", "emit"]},
         "imports": {"channels": {"plugin": "@nuah/channels", "version": ">=0.1.0, <1.0.0", "operations": ["channels.handlers", "channels.receive"], "optional": true},
@@ -152,10 +152,10 @@ pub fn manifest() -> Manifest {
             "telegram.trouble": {"kind": "command", "permission": "telegram.use", "description": "Keep why a bot cannot be read (used by telegram.poll and telegram.send)",
                 "input": object(&["id", "problem"], json!({"id": id, "problem": {"type": "string", "enum": ["", "needs_key", "webhook", "api_changed"]}})), "output": done, "effects": own("Changes how the bot is shown")},
             "telegram.take": {"kind": "command", "permission": "telegram.use", "description": "Take in one update, once (used by telegram.poll)",
-                "input": object(&["id", "update", "chat", "kind", "message", "at", "text"], json!({"id": id, "update": number, "chat": id, "kind": name, "title": name, "from": name, "message": id, "at": number, "text": {"type": "string", "maxLength": TEXT_LIMIT}, "topic": spot, "press": press, "on": spot, "group": {"type": "string", "maxLength": 60}, "file": brought})),
+                "input": object(&["id", "update", "chat", "kind", "message", "at", "text"], json!({"id": id, "update": number, "chat": id, "kind": name, "title": name, "from": name, "message": id, "at": number, "text": {"type": "string", "maxLength": TEXT_LIMIT}, "topic": spot, "press": press, "on": spot, "group": {"type": "string", "maxLength": 60}, "forwarded": {"type": "boolean"}, "file": brought})),
                 "output": object(&["received"], json!({"received": {"type": "boolean"}, "own_chat": {"type": "boolean"}})), "effects": own("Keeps the message when its chat is linked")},
             "telegram.next": {"kind": "command", "permission": "telegram.use", "description": "The oldest message still to be handed on, marked as being handed on (used by telegram.poll)", "input": by_id,
-                "output": object(&[], json!({"message": {"type": "string"}, "text": {"type": "string"}, "files": {"type": "array", "items": file}, "topic": spot, "press": press, "on": spot})), "effects": own("Marks the message")},
+                "output": object(&[], json!({"message": {"type": "string"}, "text": {"type": "string"}, "files": {"type": "array", "items": file}, "topic": spot, "press": press, "on": spot, "forwarded": {"type": "boolean"}})), "effects": own("Marks the message")},
             "telegram.settle": {"kind": "command", "permission": "telegram.use", "description": "How handing a message on ended (used by telegram.poll)",
                 "input": object(&["message", "state"], json!({"message": {"type": "string"}, "state": {"type": "string", "enum": ["handled", "not_handled", "failed"]}})), "output": done, "effects": own("Marks the message")},
             "telegram.watching": {"kind": "query", "permission": "telegram.clock", "description": "The bots to read, each with its owner's approval", "input": object(&[], json!({})),

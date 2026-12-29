@@ -666,10 +666,10 @@ fn hold(w: &Arc<World>, who: &'static str, i: Value) -> std::thread::JoinHandle<
 
 #[test]
 fn a_line_stays_open_and_both_sides_speak() {
-    let (at, got) = talker();
     let w = Arc::new(World::new());
     for shared in [false, true] {
-        got.lock().clear();
+        // a service of its own each time: the end of the line before may be noted late
+        let (at, got) = talker();
         let name = if shared { "line-0001-shared" } else { "line-0001-own" };
         let id = w.account("ada", shared, &at);
         let held = hold(&w, "ada", json!({"account": id, "call": "talk", "line": name, "params": {"model": "in/stt 1:free"}, "messages": [{"text": "first"}], "remember": ["cost", "nowhere"]}));
