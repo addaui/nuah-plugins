@@ -40,6 +40,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-package-store` | `packages` | Fetches a set of packages once, keeps it while it is used, clears it |
 | `nuah-run-limits` | `limits` | A line for work: how much goes on at once, and for one person |
 | `nuah-code-runs` | `code_runs` | Runs code once behind a wall; keeps the answer, deletes the code |
+| `nuah-remote-code` | `remote_code` | A Runner for the code of pages: it runs at another Nuah instance, with each person's own key. Switch on this or `nuah-python`, one for each language |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml

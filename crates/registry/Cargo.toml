@@ -64,4 +64,5 @@ nuah-runtime-node = { path = "../nuah-runtime-node" }
 nuah-package-store = { path = "../nuah-package-store" }
 nuah-run-limits = { path = "../nuah-run-limits" }
 nuah-code-runs = { path = "../nuah-code-runs" }
+nuah-remote-code = { path = "../nuah-remote-code" }
 serde_json = { workspace = true }

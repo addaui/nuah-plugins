@@ -422,6 +422,25 @@ importers:
         specifier: ^3
         version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)
 
+  packages/remote-code:
+    dependencies:
+      '@nuah/editor-api':
+        specifier: workspace:*
+        version: link:../editor-api
+    devDependencies:
+      '@nuah/browser-kit':
+        specifier: workspace:*
+        version: link:../browser-kit
+      '@types/node':
+        specifier: ^22
+        version: 22.20.5
+      typescript:
+        specifier: ^5.9
+        version: 5.9.3
+      vitest:
+        specifier: ^3
+        version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)
+
   packages/theme-engine:
     devDependencies:
       jsdom:

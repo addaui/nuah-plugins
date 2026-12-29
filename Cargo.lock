@@ -2201,6 +2201,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-remote-code"
+version = "0.29.3"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-connections",
+ "nuah-editor",
+ "nuah-kernel",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "nuah-richtext"
 version = "0.29.3"
 dependencies = [
@@ -2927,6 +2940,7 @@ dependencies = [
  "nuah-prefs",
  "nuah-previews",
  "nuah-python",
+ "nuah-remote-code",
  "nuah-run-limits",
  "nuah-runs",
  "nuah-runtime-node",

@@ -1,0 +1,12 @@
+{
+  "name": "@nuah/remote-code",
+  "version": "0.1.0",
+  "description": "A Runner (ADR 0096): code runs at the place the person connected, asked through the instance.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit", "build": "node --experimental-strip-types build.ts" },
+  "dependencies": { "@nuah/editor-api": "workspace:*" },
+  "devDependencies": { "@nuah/browser-kit": "workspace:*", "typescript": "^5.9", "vitest": "^3", "@types/node": "^22" }
+}
