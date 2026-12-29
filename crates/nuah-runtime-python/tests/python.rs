@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Names of packages, and what uv 0.14 really printed (taken from a room on 29 December 2026).
-use nuah_runtime_python::{clean, read};
+use nuah_runtime_python::{named, clean, read};
 use serde_json::json;
 
 #[test]
@@ -42,4 +42,15 @@ fn versions_or_the_package_that_was_the_problem() {
     assert_eq!(read(false, "something else\n", None), json!({"problem": {"kind": "failed"}}));
     // it says it went well and left no list
     assert_eq!(read(true, "", None), json!({"problem": {"kind": "failed"}}));
+}
+
+#[test]
+fn packages_may_be_named_in_the_code() {
+    let code = "# my program\n# /// script\n# dependencies = [\n#   \"one\",\n#   \"two\",\n# ]\n# ///\nx = 1\n";
+    assert_eq!(named(code).unwrap(), ["one", "two"]);
+    assert_eq!(named("x = 1").unwrap(), [""; 0]);
+    // never closed: only words
+    assert_eq!(named("# /// script\n# dependencies = [\"one\"]\nx = 1").unwrap(), [""; 0]);
+    assert!(named("# /// script\n# dependencies = one\n# ///\n").is_err());
+    assert!(named("# /// script\n# dependencies = [1]\n# ///\n").is_err());
 }

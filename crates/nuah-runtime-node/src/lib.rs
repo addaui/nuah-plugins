@@ -69,6 +69,24 @@ pub fn read(well: bool, log: &str, lock: Option<&str>) -> Value {
     }
 }
 
+/// The packages the code names at its top.
+pub fn named(code: &str) -> std::result::Result<Vec<String>, String> {
+    let Some(script) = nuah_runtimes::script(code, "//") else { return Ok(vec![]) };
+    let script: toml::Table = script.parse().map_err(|_| "it is not TOML".to_string())?;
+    let Some(all) = script.get("packages") else { return Ok(vec![]) };
+    let all = all.as_array().and_then(|a| a.iter().map(|p| p.as_str().map(String::from)).collect::<Option<Vec<_>>>());
+    all.ok_or("`packages` is a list of names".into())
+}
+fn start(i: Value) -> Result<Value> {
+    let code = i["code"].as_str().unwrap_or("");
+    let packages = named(code).map_err(|e| {
+        Error::reason(Category::Invalid, "runtime-node.script", &format!("The list at the top of the code cannot be read: {e}. Write it like packages = [\"zod\"]"))
+    })?;
+    let mut env = json!([["NODE_NO_WARNINGS", "1"]]);
+    env.as_array_mut().expect("a list").extend(nuah_runtimes::sizes().into_iter().map(|p| json!(p)));
+    Ok(json!({"packages": packages, "files": [{"name": "code.mts", "text": code}, {"name": "wrap.mjs", "text": include_str!("wrap.mjs")}], "env": env, "command": ["node", "wrap.mjs"]}))
+}
+
 fn fetch(tx: &mut Tx, i: Value) -> Result<Value> {
     let asked: Vec<String> = serde_json::from_value(i["packages"].clone()).unwrap_or_default();
     let packages = clean(&asked).map_err(|p| {
@@ -97,7 +115,7 @@ impl Plugin for RuntimeNode {
             "manifest": 2, "id": "@nuah/runtime-node", "publisher": "nuah", "version": "0.1.0", "name": "Node", "namespaces": [ns],
             "description": "JavaScript and TypeScript on Node 24 for foreign code, with packages from npm",
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
-            "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "node", "Node", VERSION, FOLDER)}],
+            "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.start"), format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "node", "Node", VERSION, FOLDER)}],
             "settings_schema": {"type": "object", "additionalProperties": false, "properties": {
                 "registry": {"type": "string", "maxLength": 300, "default": REGISTRY, "title": "Registry", "description": "Where packages are looked up; a mirror of your own is possible", "x-tier": "owner", "x-apply": "live"}}},
             "operations": nuah_runtimes::operations(ns)
@@ -106,6 +124,7 @@ impl Plugin for RuntimeNode {
     }
     fn bind(&self, b: &mut Bindings) {
         b.provide("runtimes.runtime", |_, _| Ok(json!({})));
+        b.op("runtime-node.start", |_, i| start(i));
         b.op("runtime-node.fetch", fetch);
         b.op("runtime-node.read", |_, i| {
             let lock = i["files"].as_array().into_iter().flatten().find(|f| f["name"] == LOCK).and_then(|f| f["text"].as_str());

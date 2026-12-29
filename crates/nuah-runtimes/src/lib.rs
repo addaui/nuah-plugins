@@ -14,10 +14,36 @@ pub fn find(tx: &mut Tx, id: &str) -> Result<Option<Value>> {
 /// Why a language's tools fetched nothing.
 pub const KINDS: [&str; 5] = ["not_found", "no_ready_build", "too_new", "conflict", "failed"];
 
+/// What a run may hand back: the answer in bytes, the files in bytes together, and how many files.
+pub const ANSWER: usize = 1 << 20;
+pub const FILES: usize = 20 << 20;
+pub const COUNT: usize = 50;
+/// The names in a room that are taken by the way code is run. `input.json` holds the input and `files.json` the names of the files, put there
+/// by whoever starts the room. `result.json` is what the language's wrapper leaves: `answer`, or `none` when the code has nothing to call, or
+/// `problem {kind, says, kept}` (`says` may quote the code, `kept` never does), and `files [{name, size}]`, whose bytes follow each other in
+/// `result.bin`.
+pub const TAKEN: [&str; 8] = ["input.json", "files.json", "result.json", "result.bin", "out", "tmp", "packages", "node_modules"];
+/// The same numbers for a wrapper, as its environment.
+pub fn sizes() -> Vec<[String; 2]> {
+    [("RUN_ANSWER", ANSWER), ("RUN_FILES", FILES), ("RUN_COUNT", COUNT)].map(|(k, v)| [k.to_string(), v.to_string()]).into()
+}
+/// What stands between `<mark> /// script` and `<mark> ///` at the top of code, without the marks (PEP 723).
+pub fn script(code: &str, mark: &str) -> Option<String> {
+    let bare = |l: &str| l.trim_end().strip_prefix(mark).map(|l| l.strip_prefix(' ').unwrap_or(l).to_string());
+    let mut lines = code.lines().skip_while(|l| bare(l).as_deref() != Some("/// script")).skip(1);
+    let mut inside = vec![];
+    loop {
+        match bare(lines.next()?)? {
+            end if end == "///" => return Some(inside.join("\n")),
+            line => inside.push(line),
+        }
+    }
+}
+
 fn obj(p: Value, r: &[&str]) -> Value {
     json!({"type": "object", "additionalProperties": false, "properties": p, "required": r})
 }
-/// The two operations a language brings: what they take, what they answer, and the names they have.
+/// The three operations a language brings: what they take, what they answer, and the names they have.
 pub fn operations(namespace: &str) -> Value {
     let (text, texts) = (json!({"type": "string"}), json!({"type": "array", "items": {"type": "string"}}));
     let file = obj(json!({"name": text, "text": text}), &["name", "text"]);
@@ -26,6 +52,10 @@ pub fn operations(namespace: &str) -> Value {
             "input": obj(json!({"packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}}, "wait_days": {"type": "integer", "minimum": 0, "maximum": 365}}), &["packages", "wait_days"]),
             "output": obj(json!({"packages": texts, "reach": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts, "results": texts}), &["packages", "reach", "files", "env", "command", "results"]),
             "reasons": {format!("{namespace}.package"): "This is not the name of a package, with or without a version"}},
+        format!("{namespace}.start"): {"kind": "query", "permission": "runtimes.provide", "description": "How this code is run: the packages it names itself, the files that go into the room with their right names, the command and its environment",
+            "input": obj(json!({"code": {"type": "string", "maxLength": ANSWER}}), &["code"]),
+            "output": obj(json!({"packages": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts}), &["packages", "files", "env", "command"]),
+            "reasons": {format!("{namespace}.script"): "The list of packages at the top of the code cannot be read"}},
         format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions, or which package was the problem and why; of a conflict also `with`, the one it does not go with",
             "input": obj(json!({"well": {"type": "boolean"}, "log": text, "files": {"type": "array", "items": file}}), &["well", "log", "files"]),
             "output": obj(json!({"versions": {"type": "object", "additionalProperties": text}, "problem": obj(json!({"kind": {"type": "string", "enum": KINDS}, "package": text, "with": text}), &["kind"])}), &[])}
@@ -33,7 +63,7 @@ pub fn operations(namespace: &str) -> Value {
 }
 /// What a language says of itself in its `provides` entry.
 pub fn data(namespace: &str, id: &str, title: &str, version: &str, folder: &str) -> Value {
-    json!({"id": id, "title": title, "version": version, "folder": folder, "fetch": format!("{namespace}.fetch"), "read": format!("{namespace}.read")})
+    json!({"id": id, "title": title, "version": version, "folder": folder, "start": format!("{namespace}.start"), "fetch": format!("{namespace}.fetch"), "read": format!("{namespace}.read")})
 }
 
 pub struct Runtimes;
@@ -46,8 +76,8 @@ impl Plugin for Runtimes {
             "manifest": 2, "id": "@nuah/runtimes", "publisher": "nuah", "version": "0.1.0", "name": "Languages", "namespaces": ["runtimes"],
             "description": "Lists the languages foreign code can be written in; each language is a plugin of its own",
             "defines": {"extension_points": {"runtimes.runtime": {"policy": "many", "version": "1.0.0", "input": none, "output": none,
-                "description": "A language; one for each plugin. `folder` is where its packages lie in a room. `fetch` and `read` (queries, with the permission `runtimes.provide`) say how packages are fetched and what came of it, in the shapes of the crate's `operations`",
-                "data": obj(json!({"id": id, "title": title, "version": title, "folder": title, "fetch": op, "read": op}), &["id", "title", "version", "folder", "fetch", "read"])}}},
+                "description": "A language; one for each plugin. `folder` is where its packages lie in a room. `start`, `fetch` and `read` (queries, with the permission `runtimes.provide`) say how code is run, how packages are fetched and what came of it, in the shapes of the crate's `operations`",
+                "data": obj(json!({"id": id, "title": title, "version": title, "folder": title, "start": op, "fetch": op, "read": op}), &["id", "title", "version", "folder", "start", "fetch", "read"])}}},
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
             "permissions": {
                 "runtimes.see": {"description": "See which languages there are", "default": ["admin", "member"]},

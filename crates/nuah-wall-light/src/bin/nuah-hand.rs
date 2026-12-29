@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|p| p.exists())
                 .collect(),
             files_mb: 64,
-            results_mb: 20,
+            results_mb: 22, // 20 MB of files and an answer
             log_mb: 1,
             reserve_mb: set("NUAH_HAND_RESERVE_MB", "20480").parse()?,
         },
