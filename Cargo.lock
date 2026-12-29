@@ -2082,6 +2082,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-lambdas"
+version = "0.33.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-code-runs",
+ "nuah-egress",
+ "nuah-kernel",
+ "nuah-package-store",
+ "nuah-run-limits",
+ "nuah-runtime-node",
+ "nuah-runtime-python",
+ "nuah-runtimes",
+ "nuah-wall",
+ "nuah-wall-light",
+ "nuah-walls",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-link-analyzer"
 version = "0.33.0"
 dependencies = [
@@ -2962,6 +2981,7 @@ dependencies = [
  "nuah-github-app",
  "nuah-history",
  "nuah-kernel",
+ "nuah-lambdas",
  "nuah-link-analyzer",
  "nuah-mcp",
  "nuah-mermaid",

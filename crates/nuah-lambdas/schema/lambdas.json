@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "collections": {
+    "lambdas.items": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "Code that somebody keeps by a name. It stays until its owner removes it",
+      "required": ["owner", "name", "newest", "made", "changed"],
+      "properties": {
+        "owner": {"type": "string", "index": true},
+        "name": {"type": "string", "index": true, "description": "One person has a name once"},
+        "about": {"type": "string"},
+        "newest": {"type": "integer", "description": "The highest number a version got. A number is never given twice"},
+        "used": {"type": "integer", "description": "The version a call by name gets: the locked one, or the newest that has worked"},
+        "locked": {"type": "integer"},
+        "last": {"type": "object", "description": "How the last call ended, without its answer"},
+        "made": {"type": "integer"},
+        "changed": {"type": "integer"}
+      }
+    },
+    "lambdas.versions": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One version of a lambda, all but its code",
+      "required": ["lambda", "version", "runtime", "state", "made"],
+      "properties": {
+        "lambda": {"type": "string", "x-ref": {"to": "lambdas.items", "as": "part_of"}, "index": true},
+        "version": {"type": "integer", "index": true},
+        "runtime": {"type": "string"},
+        "packages": {"type": "array", "items": {"type": "string"}},
+        "list": {"type": "string", "description": "The exact list of its packages"},
+        "reach": {"type": "array", "items": {"type": "string"}},
+        "limits": {"type": "object", "additionalProperties": {"type": "number"}},
+        "shape": {"type": "object", "description": "A JSON Schema of its input"},
+        "example": {},
+        "state": {"type": "string", "index": true, "enum": ["checking", "not_tried", "works"]},
+        "run": {"type": "string", "description": "The run that looks whether it works, while it is looked at"},
+        "recent": {"type": "array", "description": "Milliseconds and MB of the last calls that worked", "items": {"type": "array", "items": {"type": "integer"}}},
+        "through": {"type": "string", "description": "The key or other way it came in by"},
+        "made": {"type": "integer"}
+      }
+    },
+    "lambdas.code": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "The code of a version. It goes with it",
+      "required": ["of", "code"],
+      "properties": {
+        "of": {"type": "string", "x-ref": {"to": "lambdas.versions", "as": "part_of"}},
+        "code": {"type": "string"}
+      }
+    }
+  }
+}

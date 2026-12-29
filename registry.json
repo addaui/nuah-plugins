@@ -1486,6 +1486,7 @@
       "kind": "plugin",
       "name": "Code runs",
       "operations": [
+        "code_runs.begin",
         "code_runs.drop",
         "code_runs.file",
         "code_runs.get",
@@ -1506,7 +1507,8 @@
       "requires": {
         "capabilities": [
           "call:runtimes.runtime",
-          "serve"
+          "serve",
+          "emit"
         ],
         "extension_points": [
           "runtimes.runtime@^1"
@@ -1631,7 +1633,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-comments",
@@ -3444,6 +3446,46 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-lambdas",
+      "defines": [],
+      "description": "Keeps code that is needed again: saved once, called by name, with versions and a lock. Another plugin runs it",
+      "fills": null,
+      "id": "@nuah/lambdas",
+      "kind": "plugin",
+      "name": "Lambdas",
+      "operations": [
+        "lambdas.begun",
+        "lambdas.call",
+        "lambdas.get",
+        "lambdas.keep",
+        "lambdas.list",
+        "lambdas.lock",
+        "lambdas.remove",
+        "lambdas.save",
+        "lambdas.tidy",
+        "lambdas.undo"
+      ],
+      "provides": [
+        {
+          "extension_point": "packages.needed",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "serve"
+        ],
+        "extension_points": [
+          "packages.needed@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-link-analyzer",
       "defines": [],
       "description": "Says what a web address is (a picture, a video, a page, a file) and, for a page, its title, summary and picture; hands over a picture's bytes. Makes outbound web requests through the net Port.",
@@ -3793,7 +3835,9 @@
     },
     {
       "crate": "nuah-package-store",
-      "defines": [],
+      "defines": [
+        "packages.needed"
+      ],
       "description": "Fetches the packages foreign code needs once, keeps them while they are used, and clears them",
       "fills": null,
       "id": "@nuah/package-store",
@@ -3804,6 +3848,8 @@
         "packages.drop",
         "packages.keep",
         "packages.list",
+        "packages.listed",
+        "packages.need",
         "packages.ready",
         "packages.runtime",
         "packages.tidy",
@@ -3816,7 +3862,8 @@
           "serve"
         ],
         "extension_points": [
-          "runtimes.runtime@^1"
+          "runtimes.runtime@^1",
+          "packages.needed@^1"
         ],
         "plugins": [],
         "ports": []
@@ -3878,7 +3925,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-pictures",
@@ -4952,7 +4999,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-runtime-python",
@@ -5020,7 +5067,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-runtimes",
@@ -5045,7 +5092,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-schedule",

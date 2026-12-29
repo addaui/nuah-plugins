@@ -1,0 +1,24 @@
+[package]
+name = "nuah-lambdas"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Keeps code that is needed again, by name, with versions and a lock."
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
+nuah-code-runs = { path = "../nuah-code-runs" }
+nuah-egress = { path = "../nuah-egress" }
+nuah-package-store = { path = "../nuah-package-store" }
+nuah-run-limits = { path = "../nuah-run-limits" }
+nuah-runtime-node = { path = "../nuah-runtime-node" }
+nuah-runtime-python = { path = "../nuah-runtime-python" }
+nuah-runtimes = { path = "../nuah-runtimes" }
+nuah-wall = { workspace = true }
+nuah-wall-light = { path = "../nuah-wall-light" }
+nuah-walls = { path = "../nuah-walls" }
