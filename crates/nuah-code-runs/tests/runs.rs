@@ -512,3 +512,19 @@ fn it_reaches_only_what_it_named() {
     assert_ne!(ask(json!([]))[0], 200);
     r.nothing_is_left();
 }
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn a_repeated_order_with_its_key_runs_once_and_keeps_no_code() {
+    let r = rig();
+    let ada = Identity::new("ada", "ada", &["member"]);
+    let i = json!({"runtime": "python", "code": format!("print(1) # {MARK}")});
+    let send = || r.core.call_as(&ada, "code_runs.start", i.clone(), Some("the-same-key")).unwrap().output["run"].clone();
+    let run = send();
+    r.end(run.as_str().unwrap());
+    assert_eq!(send(), run);
+    assert_eq!(r.ada("code_runs.list", json!({})).unwrap()["runs"].as_array().unwrap().len(), 1);
+    r.nothing_is_left();
+    let found = Command::new("grep").args(["-rlaF", MARK, "/tmp"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+}
