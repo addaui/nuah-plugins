@@ -197,6 +197,9 @@ fn it_is_saved_once_and_called_by_name() {
     let one = &list["lambdas"][0];
     assert_eq!((&one["name"], &one["state"], &one["runtime"], &one["last"]["state"], &one["last"]["times"]), (&json!("sum"), &json!("works"), &json!("python"), &json!("done"), &a["times"]), "{list}");
     assert!(one.get("code").is_none() && r.get("sum")["versions"][0]["usual"]["memory_mb"].as_u64().unwrap() > 0);
+    // what is usual is what one waits for: also the loading and the reply (of two calls it takes the longer)
+    let waited: u64 = ["load", "run", "reply"].iter().map(|k| a["times"][k].as_u64().unwrap()).sum();
+    assert!(r.get("sum")["versions"][0]["usual"]["ms"].as_u64().unwrap() >= waited, "{a}");
     let a = r.save("up", json!({"runtime": "node", "code": "export default (input: string) => input.toUpperCase()", "example": "a"}));
     assert_eq!(a["answer"], "A", "{a}");
     assert_eq!(r.call("up", json!({"input": "b"}))["answer"], "B");

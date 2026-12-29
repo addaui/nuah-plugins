@@ -232,7 +232,8 @@ fn hear(tx: &mut Tx, e: &Value) -> Result<()> {
         if done {
             v.body["state"] = json!("works");
             let mut recent = v.body["recent"].as_array().cloned().unwrap_or_default();
-            recent.push(json!([number(&e["times"], "run"), number(e, "memory_mb")]));
+            let waited: i64 = ["load", "run", "reply"].iter().map(|k| number(&e["times"], k)).sum();
+            recent.push(json!([waited, number(e, "memory_mb")]));
             let from = recent.len().saturating_sub(RECENT);
             v.body["recent"] = json!(recent[from..]);
         }
