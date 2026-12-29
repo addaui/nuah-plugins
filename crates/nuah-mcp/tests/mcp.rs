@@ -142,3 +142,17 @@ async fn the_route_takes_a_bearer_key_and_refuses_another_sites_page() {
     assert_eq!(anon.status(), 401);
     assert_eq!(anon.headers().get("www-authenticate").unwrap(), "Bearer");
 }
+
+#[test]
+fn a_distribution_may_show_an_agent_fewer_tools() {
+    let c = core(true);
+    let k = key(&c, "root", "root-password");
+    let ask = |body: Value| nuah_mcp::respond_with(&c, Some(&k), &serde_json::to_vec(&body).unwrap(), Some(&["auth.who", "auth.sign_in", "no.such"])).body.unwrap();
+    let list = ask(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+    let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["auth_who"]);
+    assert_eq!(ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "auth_who"}}))["result"]["isError"], false);
+    // one that is not shown cannot be called by its name either
+    let no = ask(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "auth_account_list"}}));
+    assert_eq!(no["error"]["message"], "Unknown tool: auth_account_list");
+}
