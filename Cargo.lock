@@ -1990,6 +1990,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-github-app"
+version = "0.30.0"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-kernel",
+ "ring",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-history"
 version = "0.30.0"
 dependencies = [
@@ -2784,6 +2795,7 @@ dependencies = [
  "nuah-gifs",
  "nuah-gifs-giphy",
  "nuah-github",
+ "nuah-github-app",
  "nuah-history",
  "nuah-kernel",
  "nuah-link-analyzer",

@@ -35,6 +35,7 @@ nuah-activity = { path = "../nuah-activity" }
 nuah-sharing = { path = "../nuah-sharing" }
 nuah-export = { path = "../nuah-export" }
 nuah-github = { path = "../nuah-github" }
+nuah-github-app = { path = "../nuah-github-app" }
 nuah-connections = { path = "../nuah-connections" }
 nuah-connection-web-address = { path = "../nuah-connection-web-address" }
 nuah-telegram = { path = "../nuah-telegram" }
