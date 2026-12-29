@@ -1478,6 +1478,162 @@
       "version": "0.3.0"
     },
     {
+      "crate": "nuah-code-runs",
+      "defines": [],
+      "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
+      "fills": null,
+      "id": "@nuah/code-runs",
+      "kind": "plugin",
+      "name": "Code runs",
+      "operations": [
+        "code_runs.drop",
+        "code_runs.file",
+        "code_runs.get",
+        "code_runs.list",
+        "code_runs.look",
+        "code_runs.lose",
+        "code_runs.note",
+        "code_runs.old",
+        "code_runs.piece",
+        "code_runs.remove",
+        "code_runs.runtime",
+        "code_runs.start",
+        "code_runs.stop",
+        "code_runs.tidy",
+        "code_runs.work"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:runtimes.runtime",
+          "serve"
+        ],
+        "extension_points": [
+          "runtimes.runtime@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "keep_days": {
+            "default": 7,
+            "description": "Its answer, files and log. Then they are deleted",
+            "maximum": 3650,
+            "minimum": 1,
+            "title": "Days a run is kept",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_cores": {
+            "default": 2,
+            "description": "The most one run can have",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run may ask for: processor cores",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_disk_mb": {
+            "default": 5120,
+            "description": "The most one run can have",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run may ask for: MB of disk",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_memory_mb": {
+            "default": 2048,
+            "description": "The most one run can have",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run may ask for: MB of memory",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_ms": {
+            "default": 600000,
+            "description": "The most one run can have",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run may ask for: milliseconds",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_processes": {
+            "default": 256,
+            "description": "The most one run can have",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run may ask for: processes at once",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "normal_cores": {
+            "default": 1,
+            "description": "When it asks for nothing else",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run gets: processor cores",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "normal_disk_mb": {
+            "default": 1024,
+            "description": "When it asks for nothing else",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run gets: MB of disk",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "normal_memory_mb": {
+            "default": 512,
+            "description": "When it asks for nothing else",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run gets: MB of memory",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "normal_ms": {
+            "default": 60000,
+            "description": "When it asks for nothing else",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run gets: milliseconds",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "normal_processes": {
+            "default": 64,
+            "description": "When it asks for nothing else",
+            "maximum": 1073741824,
+            "minimum": 1,
+            "title": "A run gets: processes at once",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-comments",
       "defines": [
         "comments.item"
@@ -4376,6 +4532,65 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-run-limits",
+      "defines": [],
+      "description": "Says how much work goes on at once, for everybody and for one person, and keeps a fair line for the rest",
+      "fills": null,
+      "id": "@nuah/run-limits",
+      "kind": "plugin",
+      "name": "Limits of work",
+      "operations": [
+        "limits.give_back",
+        "limits.now",
+        "limits.take"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "at_once": {
+            "default": 4,
+            "description": "All people together",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Work at once",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "for_one": {
+            "default": 2,
+            "description": "So that nobody takes every place",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Work at once for one person",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "waiting": {
+            "default": 20,
+            "description": "Work that comes when the line is full is refused",
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Longest line",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-runs",
       "defines": [],
       "description": "Long work that has an id, steps you can follow, a stop button and survives a restart: a product names the operation that does the work",
@@ -4528,7 +4743,8 @@
       "name": "Node",
       "operations": [
         "runtime-node.fetch",
-        "runtime-node.read"
+        "runtime-node.read",
+        "runtime-node.start"
       ],
       "provides": [
         {
@@ -4537,11 +4753,13 @@
             "folder": "node_modules",
             "id": "node",
             "read": "runtime-node.read",
+            "start": "runtime-node.start",
             "title": "Node",
             "version": "24"
           },
           "extension_point": "runtimes.runtime",
           "operations": [
+            "runtime-node.start",
             "runtime-node.fetch",
             "runtime-node.read"
           ],
@@ -4584,7 +4802,8 @@
       "name": "Python",
       "operations": [
         "runtime-python.fetch",
-        "runtime-python.read"
+        "runtime-python.read",
+        "runtime-python.start"
       ],
       "provides": [
         {
@@ -4593,11 +4812,13 @@
             "folder": "packages",
             "id": "python",
             "read": "runtime-python.read",
+            "start": "runtime-python.start",
             "title": "Python",
             "version": "3.13"
           },
           "extension_point": "runtimes.runtime",
           "operations": [
+            "runtime-python.start",
             "runtime-python.fetch",
             "runtime-python.read"
           ],

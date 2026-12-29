@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Runs code.py once: calls its `main(input, files)` if there is one, and writes what came of it for whoever started the room.
-import inspect, json, os, stat, sys, traceback, types, warnings
+import inspect, json, linecache, os, stat, sys, threading, traceback, types, warnings
 
 ANSWER, FILES, MOST = int(os.environ.pop("RUN_ANSWER")), int(os.environ.pop("RUN_FILES")), int(os.environ.pop("RUN_COUNT"))
 class Problem(Exception):
@@ -37,24 +37,33 @@ def leave(done, files=()):
     done["files"] = [{"name": n, "size": len(files[n])} for n in files]
     with open("result.json", "w") as f: json.dump(done, f)
 
+source = ""
 def broke(e):
     # said whole to whoever sent the code; what is kept names the kind and the line, never the code
+    linecache.cache["code.py"] = (len(source), None, source.splitlines(True), "code.py")
     frames = [f for f in traceback.extract_tb(e.__traceback__) if os.path.basename(f.filename) == "code.py"]
     line = e.lineno if isinstance(e, SyntaxError) else frames[-1].lineno if frames else None
     shown = traceback.TracebackException.from_exception(e)
     shown.stack = traceback.StackSummary.from_list(frames)
-    return Problem("error", "".join(shown.format())[-4000:], type(e).__name__ + (f" in line {line}" if line else ""))
+    return Problem("error", "".join(shown.format())[-4000:], next(t.__name__ for t in type(e).__mro__ if t.__module__ != "__main__") + (f" in line {line}" if line else ""))
+
+def broke_shortly(e):
+    kept = broke(e).kept
+    linecache.cache.pop("code.py", None)
+    return kept
 
 def run():
+    global source
     source = open("code.py", encoding="utf-8").read()
+    # with the file gone, nothing that prints where it broke can print the line itself into the log
+    os.unlink("code.py")
     os.makedirs("out", exist_ok=True)
     # a warning shows the line it is about; that line is code
     warnings.formatwarning = lambda m, c, f, n, l=None: f"{os.path.basename(f)}:{n}: {c.__name__}\n"
     code = types.ModuleType("__main__")
     code.__file__ = "code.py"
     sys.modules["__main__"], sys.argv = code, ["code.py"]
-    import linecache
-    linecache.cache["code.py"] = (len(source), None, source.splitlines(True), "code.py")
+    threading.excepthook = lambda a: a.exc_value and print("A thread broke:", broke_shortly(a.exc_value), file=sys.stderr)
     exec(compile(source, "code.py", "exec"), code.__dict__)
     main = getattr(code, "main", None)
     takes = len([p for p in inspect.signature(main).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)]) if inspect.isfunction(main) else 0

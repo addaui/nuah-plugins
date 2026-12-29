@@ -1841,6 +1841,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-code-runs"
+version = "0.29.3"
+dependencies = [
+ "base64 0.22.1",
+ "nuah-adapters",
+ "nuah-egress",
+ "nuah-files",
+ "nuah-kernel",
+ "nuah-package-store",
+ "nuah-run-limits",
+ "nuah-runtime-node",
+ "nuah-runtime-python",
+ "nuah-runtimes",
+ "nuah-wall",
+ "nuah-wall-light",
+ "nuah-walls",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "nuah-comments"
 version = "0.29.3"
 dependencies = [
@@ -2877,6 +2898,7 @@ dependencies = [
  "nuah-avatars",
  "nuah-brands",
  "nuah-channels",
+ "nuah-code-runs",
  "nuah-comments",
  "nuah-connection-web-address",
  "nuah-connections",
@@ -2905,6 +2927,7 @@ dependencies = [
  "nuah-prefs",
  "nuah-previews",
  "nuah-python",
+ "nuah-run-limits",
  "nuah-runs",
  "nuah-runtime-node",
  "nuah-runtime-python",

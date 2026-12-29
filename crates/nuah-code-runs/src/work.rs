@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: Apache-2.0
+//! One run from its place in the line to its end.
+use super::*;
+
+/// How a run ended. `why` is kept; `said` goes to the sender alone.
+#[derive(Default)]
+pub(crate) struct End {
+    state: &'static str,
+    reason: Option<String>,
+    why: Option<String>,
+    said: Option<String>,
+    set: Map<String, Value>,
+    files: Vec<(String, Vec<u8>)>,
+}
+impl End {
+    fn new(state: &'static str, reason: &str, why: &str) -> End {
+        End { state, reason: Some(reason.into()), why: Some(why.into()), ..Default::default() }
+    }
+    pub fn stopped() -> End {
+        End::new("stopped", "stopped", "It was stopped")
+    }
+    fn refused(e: Error) -> End {
+        // what went wrong inside is for the log of the service
+        let says = if e.category == Category::Internal { "Something in the service did not work" } else { &e.message };
+        End::new("failed", e.reason.as_deref().unwrap_or("code_runs.failed"), says)
+    }
+    fn with(mut self, k: &str, v: Value) -> End {
+        self.set.insert(k.into(), v);
+        self
+    }
+}
+
+/// The longest a place in the line is held: fetching packages, the run itself and some time around it.
+pub(crate) fn longest(limits: &Value) -> i64 {
+    limits["ms"].as_i64().unwrap_or(0) + 3_600_000 + 120_000
+}
+
+/// Leave nothing of a room.
+pub(crate) fn clear(cx: &Outbound, room: &str, started: bool, way: bool) {
+    let all = [("walls.remove", json!({"room": room}), started), ("egress.close", json!({"for": room}), way)];
+    for (op, input, _) in all.into_iter().filter(|a| a.2) {
+        if let Err(e) = cx.call_as_self(op, input) {
+            // the next tidying tries again
+            cx.log(Level::Warn, "code_runs.left_behind", json!({"room": room, "op": op, "reason": e.reason}));
+        }
+    }
+}
+
+pub(crate) fn work(cx: &Outbound, one: &One, run: &str) {
+    let room = format!("{ROOM}{run}");
+    let (mut started, mut way) = (false, false);
+    let done = go(cx, one, run, &room, &mut started, &mut way);
+    clear(cx, &room, started, way);
+    end(cx, one, run, done);
+    if let Err(e) = cx.call_as_self("limits.give_back", json!({"for": run})) {
+        cx.log(Level::Warn, "code_runs.place_kept", json!({"run": run, "reason": e.reason}));
+    }
+}
+
+/// Write down how it ended, once: the first who knows says it.
+pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End) {
+    let (log, cut) = {
+        let mut n = hold(&one.0);
+        if std::mem::replace(&mut n.ending, true) {
+            return;
+        }
+        n.job = None;
+        (n.log.clone(), n.cut)
+    };
+    let write = || -> Result<()> {
+        let mut files = vec![];
+        for (at, (name, bytes)) in e.files.iter().enumerate() {
+            for (index, piece) in bytes.chunks(PIECE).enumerate() {
+                cx.call_as_self("code_runs.piece", json!({"run": run, "file": at, "index": index, "data": STANDARD.encode(piece)}))?;
+            }
+            files.push(json!({"name": name, "type": kind(name, bytes), "size": bytes.len(), "pieces": bytes.len().div_ceil(PIECE)}));
+        }
+        let mut set = e.set.clone();
+        for (k, v) in [("state", json!(e.state)), ("log", json!(log)), ("cut", json!(cut)), ("files", json!(files)), ("reason", json!(e.reason)), ("why", json!(e.why))] {
+            if !v.is_null() {
+                set.insert(k.into(), v);
+            }
+        }
+        cx.call_as_self("code_runs.note", json!({"run": run, "set": set})).map(|_| ())
+    };
+    let written = write();
+    let mut n = hold(&one.0);
+    n.over = Some(Instant::now());
+    n.said = e.said;
+    n.state = e.state.into();
+    if let Err(e) = written {
+        cx.log(Level::Error, "code_runs.not_written", json!({"run": run, "reason": e.reason}));
+        (n.state, n.said) = ("unknown".into(), Some("How it ended could not be written down".into()));
+    }
+    drop(n);
+    one.1.notify_all();
+}
+
+/// What a file is, judged by its bytes; the name only tells kinds of text apart.
+fn kind(name: &str, b: &[u8]) -> &'static str {
+    let starts: [(&[u8], &str); 7] = [
+        (b"\x89PNG\r\n", "image/png"),
+        (b"\xff\xd8\xff", "image/jpeg"),
+        (b"GIF8", "image/gif"),
+        (b"%PDF-", "application/pdf"),
+        (b"PK\x03\x04", "application/zip"),
+        (b"\x1f\x8b", "application/gzip"),
+        (b"SQLite format 3", "application/vnd.sqlite3"),
+    ];
+    if let Some(k) = starts.iter().find(|s| b.starts_with(s.0)) {
+        return k.1;
+    }
+    if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if std::str::from_utf8(b).is_err() || b.contains(&0) {
+        return "application/octet-stream";
+    }
+    match name.rsplit('.').next() {
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("html") => "text/html",
+        Some("md") => "text/markdown",
+        _ => "text/plain",
+    }
+}
+
+fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: &mut bool) -> End {
+    let note = |set: Value| cx.call_as_self("code_runs.note", json!({"run": run, "set": set}));
+    let halted = || {
+        if hold(&one.0).stop {
+            return Some(End::stopped());
+        }
+        cx.is_stopping().then(|| End::new("stopped", "stopping", "The service was stopped"))
+    };
+    let Some(job) = hold(&one.0).job.clone() else { return End::stopped() };
+    let limits = &job["limits"];
+    loop {
+        if let Some(e) = halted() {
+            return e;
+        }
+        let line = match cx.call_as_self("limits.take", json!({"for": run, "who": job["who"], "ms": longest(limits)})) {
+            Ok(l) => l,
+            Err(e) => return End::refused(e),
+        };
+        if line["go"] == true {
+            break;
+        }
+        let mut n = hold(&one.0);
+        n.place = line["place"].as_u64();
+        drop(one.1.wait_timeout(n, Duration::from_millis(200)));
+    }
+    if let Err(e) = note(json!({"state": "working"})) {
+        return End::refused(e);
+    }
+    {
+        let mut n = hold(&one.0);
+        if !n.ending {
+            n.state = "working".into();
+        }
+    }
+    let mut versions = json!({});
+    let mut set = None;
+    if job["packages"].as_array().is_some_and(|p| !p.is_empty()) {
+        match cx.call_as_self("packages.ready", json!({"runtime": job["runtime"], "packages": job["packages"]})) {
+            Ok(p) => (set, versions) = (Some(p["set"].clone()), p["versions"].clone()),
+            Err(e) => return End::refused(e),
+        }
+    }
+    let ended = in_room(cx, one, &job, room, set, started, way, &note, &halted);
+    ended.with("versions", versions)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>, started: &mut bool, way: &mut bool, note: &dyn Fn(Value) -> Result<Value>, halted: &dyn Fn() -> Option<End>) -> End {
+    let limits = &job["limits"];
+    let mut order = json!({"room": room, "command": job["command"], "files": job["files"], "env": job["env"], "limits": limits, "results": ["result.json", "result.bin"]});
+    if let Some(s) = set {
+        order["packages"] = s;
+    }
+    if job["reach"].as_array().is_some_and(|r| !r.is_empty()) {
+        let until = cx.now() + limits["ms"].as_i64().unwrap_or(0) + 60_000;
+        match cx.call_as_self("egress.open", json!({"for": room, "reach": job["reach"], "until": until})) {
+            Ok(w) => (order["way_out"], *way) = (w, true),
+            Err(e) => return End::refused(e),
+        }
+    }
+    // asked before it is written that the room begins: when nobody answers here, nothing ran for certain
+    if let Err(e) = cx.call_as_self("walls.rooms", json!({})) {
+        return End::refused(e);
+    }
+    {
+        let mut n = hold(&one.0);
+        if n.stop || n.ending {
+            return End::stopped();
+        }
+        n.room = true;
+        n.job = None;
+    }
+    if let Some(e) = halted() {
+        return e;
+    }
+    if let Err(e) = note(json!({"began": true})) {
+        return End::refused(e);
+    }
+    *started = true;
+    let nobody_knows = |e: Error| End::new("unknown", e.reason.as_deref().unwrap_or("code_runs.failed"), "The program that runs code did not answer any more. It is not known how far the code came, and it is not run again");
+    let gone = |e: &Error| ["walls.no_answer", "walls.room_lost", "walls.room_missing"].contains(&e.reason.as_deref().unwrap_or(""));
+    if let Err(e) = cx.call_as_self("walls.start", order) {
+        return if gone(&e) { nobody_knows(e) } else { End::refused(e) };
+    }
+    let (mut from, mut asked) = (json!(0), false);
+    let ended = loop {
+        let halt = halted();
+        if halt.is_some() && !std::mem::replace(&mut asked, true) {
+            if let Err(e) = cx.call_as_self("walls.stop", json!({"room": room})) {
+                return nobody_knows(e);
+            }
+        }
+        let now = match cx.call_as_self("walls.follow", json!({"room": room, "from": from, "wait_ms": 500})) {
+            Ok(n) => n,
+            Err(e) => return nobody_knows(e),
+        };
+        from = now["next"].clone();
+        {
+            let mut n = hold(&one.0);
+            n.log += text(&now, "log");
+            n.cut |= now["cut"] == true;
+        }
+        one.1.notify_all();
+        if now["ended"].is_object() {
+            break now["ended"].clone();
+        }
+    };
+    let e = match halted().filter(|_| asked) {
+        Some(e) => e,
+        None => came_of(cx, room, limits, &ended),
+    };
+    let e = e.with("ms", ended["ms"].clone()).with("memory_mb", ended["memory_mb"].clone());
+    if ended["code"].is_i64() { e.with("code", ended["code"].clone()) } else { e }
+}
+
+/// What the code handed back. The room wrote it, so nothing in it is believed.
+fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value) -> End {
+    if let Some(limit) = ended["limit"].as_str() {
+        let had = match limit {
+            "time" => format!("{} seconds", limits["ms"].as_f64().unwrap_or(0.0) / 1000.0),
+            "memory" => format!("{} MB", limits["memory_mb"]),
+            "disk" => format!("{} MB", limits["disk_mb"]),
+            _ => format!("{} at once", limits["processes"]),
+        };
+        return End::new("failed", "limit", &format!("It reached its limit of {limit}: {had}")).with("limit", json!(limit));
+    }
+    let got = match cx.call_as_self("walls.collect", json!({"room": room})) {
+        Ok(g) => g,
+        Err(e) => return End::refused(e),
+    };
+    let file = |name: &str| got["files"].as_array().into_iter().flatten().find(|f| f["name"] == name).and_then(|f| STANDARD.decode(text(f, "data")).ok());
+    let Some(result) = file("result.json").and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(Value::is_object) else {
+        return match ended["code"].as_i64() {
+            Some(0) => End { state: "done", ..Default::default() }.with("none", json!(true)),
+            Some(c) => End::new("failed", "ended", &format!("Its program ended with {c}")),
+            None => End::new("failed", "ended", "Its program was ended by a signal"),
+        };
+    };
+    if result["problem"].is_object() {
+        let p = &result["problem"];
+        let known = ["error", "ended", "not_json", "too_big", "files"].into_iter().find(|k| p["kind"] == *k).unwrap_or("error");
+        let short = |k: &str, most: usize| text(p, k).chars().take(most).collect::<String>();
+        let mut e = End::new("failed", known, &short("kept", 300));
+        e.said = Some(short("says", 5000));
+        return e;
+    }
+    let too_big = || End::new("failed", "too_big", "What it handed back is too big");
+    if result["answer"].to_string().len() > nuah_runtimes::ANSWER + 1024 {
+        return too_big();
+    }
+    let bytes = file("result.bin").unwrap_or_default();
+    let (mut files, mut at, mut names) = (vec![], 0usize, BTreeSet::new());
+    for f in result["files"].as_array().into_iter().flatten() {
+        let (name, size) = (text(f, "name").to_string(), f["size"].as_u64().unwrap_or(u64::MAX) as usize);
+        let plain = !name.is_empty() && name.chars().count() <= 200 && !name.contains(['/', '\\']) && !name.chars().any(char::is_control) && ![".", ".."].contains(&name.as_str());
+        let Some(end) = at.checked_add(size).filter(|e| *e <= bytes.len()) else { return too_big() };
+        if !plain || !names.insert(name.clone()) || files.len() >= nuah_runtimes::COUNT {
+            return End::new("failed", "files", "A file it handed back has a name that is not possible, or there are too many");
+        }
+        files.push((name, bytes[at..end].to_vec()));
+        at = end;
+    }
+    let mut e = End { state: "done", files, ..Default::default() };
+    if ended["code"] != 0 {
+        e = End::new("failed", "ended", "Its program did not end well");
+    }
+    if result["none"] == true { e.with("none", json!(true)) } else { e.with("answer", result["answer"].clone()) }
+}

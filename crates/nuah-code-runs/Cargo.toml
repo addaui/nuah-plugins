@@ -1,0 +1,26 @@
+[package]
+name = "nuah-code-runs"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Runs code once: code in, answer out, the code deleted."
+
+[dependencies]
+base64 = "0.22"
+nuah-kernel = { workspace = true }
+nuah-runtimes = { path = "../nuah-runtimes" }
+serde_json = { workspace = true }
+sha2 = "0.10"
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }
+nuah-egress = { path = "../nuah-egress" }
+nuah-files = { path = "../nuah-files" }
+nuah-package-store = { path = "../nuah-package-store" }
+nuah-run-limits = { path = "../nuah-run-limits" }
+nuah-runtime-node = { path = "../nuah-runtime-node" }
+nuah-runtime-python = { path = "../nuah-runtime-python" }
+nuah-wall = { workspace = true }
+nuah-wall-light = { path = "../nuah-wall-light" }
+nuah-walls = { path = "../nuah-walls" }

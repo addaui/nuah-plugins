@@ -37,7 +37,7 @@ function broke(e) {
   const stack = String(e?.stack ?? e)
   const line = stack.match(/code\.mts:(\d+)/)?.[1]
   const own = stack.split('\n').filter(l => !/^\s+at /.test(l) || l.includes('code.mts')).join('\n')
-  const kind = e instanceof Error && /^[A-Za-z]{1,40}$/.test(e.constructor.name) ? e.constructor.name : 'Error'
+  const kind = ['TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'AggregateError'].find(k => e?.name === k) ?? 'Error'
   return { kind: 'error', says: own.replaceAll(pathToFileURL(process.cwd() + '/').href, '').slice(0, 4000), kept: kind + (line ? ` in line ${line}` : '') }
 }
 function fail(e) {

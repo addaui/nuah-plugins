@@ -62,4 +62,6 @@ nuah-runtimes = { path = "../nuah-runtimes" }
 nuah-runtime-python = { path = "../nuah-runtime-python" }
 nuah-runtime-node = { path = "../nuah-runtime-node" }
 nuah-package-store = { path = "../nuah-package-store" }
+nuah-run-limits = { path = "../nuah-run-limits" }
+nuah-code-runs = { path = "../nuah-code-runs" }
 serde_json = { workspace = true }

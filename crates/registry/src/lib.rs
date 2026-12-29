@@ -76,6 +76,8 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-runtime-python", Arc::new(nuah_runtime_python::RuntimePython)),
         ("nuah-runtime-node", Arc::new(nuah_runtime_node::RuntimeNode)),
         ("nuah-package-store", Arc::new(nuah_package_store::PackageStore::default())),
+        ("nuah-run-limits", Arc::new(nuah_run_limits::RunLimits::default())),
+        ("nuah-code-runs", Arc::new(nuah_code_runs::CodeRuns::default())),
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));

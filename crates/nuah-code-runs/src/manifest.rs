@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the plugin says of itself.
+use nuah_kernel::Manifest;
+use serde_json::{json, Map, Value};
+
+/// What a run may end with when it did not end well (`reason`), apart from the names other plugins give (`packages.not_found`).
+const ENDS: &str = "error (the code broke), ended (it ended itself, or a signal did), not_json, too_big, files (what it handed back is not possible), limit, stopped, stopping, restarted";
+
+pub(crate) fn manifest() -> Manifest {
+    let obj = |p: Value, r: &[&str]| json!({"type": "object", "additionalProperties": false, "properties": p, "required": r});
+    let (text, int, yes) = (json!({"type": "string"}), json!({"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64}), json!({"type": "boolean"}));
+    let id = json!({"type": "string", "minLength": 1, "maxLength": 100});
+    let texts = |most: u64, long: u64| json!({"type": "array", "maxItems": most, "items": {"type": "string", "minLength": 1, "maxLength": long}});
+    let state = json!({"type": "string", "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]});
+    let any = json!({"type": "object", "additionalProperties": true});
+    let json_value = |about: &str| json!({"type": ["object", "array", "string", "number", "boolean", "null"], "additionalProperties": true, "description": about});
+    let of_run = obj(json!({"run": id}), &["run"]);
+    let none = obj(json!({}), &[]);
+    let number = json!({"type": "number", "minimum": 0, "maximum": 9_007_199_254_740_991u64});
+    let limits: Map<String, Value> = super::LIMITS.iter().map(|l| (l.0.to_string(), number.clone())).collect();
+    let versions = json!({"type": "object", "additionalProperties": text});
+    let file = json!({"name": text, "type": text, "size": int, "pieces": int});
+    let shown = json!({"run": id, "state": state, "runtime": text, "started": int, "until": int, "through": text, "code_hash": text, "limits": any, "reach": {"type": "array", "items": text},
+        "versions": versions, "limit": text, "reason": {"type": "string", "description": ENDS}, "why": text, "code": int, "answer": json_value("What the code answered"), "none": yes, "log": text, "cut": yes,
+        "files": {"type": "array", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "ms": int, "memory_mb": int, "place": int, "next": int});
+    let mut piece = file;
+    piece["data"] = json!({"type": "string", "description": "In base64"});
+
+    let mut settings = Map::new();
+    let setting = |least: u64, most: u64, or: u64, title: String, about: &str| json!({"type": "integer", "minimum": least, "maximum": most, "default": or, "title": title, "description": about, "x-tier": "owner", "x-apply": "live"});
+    settings.insert("keep_days".into(), setting(1, 3650, 7, "Days a run is kept".into(), "Its answer, files and log. Then they are deleted"));
+    for (name, normal, most, what) in super::LIMITS {
+        settings.insert(format!("normal_{name}"), setting(1, 1 << 30, normal, format!("A run gets: {what}"), "When it asks for nothing else"));
+        settings.insert(format!("most_{name}"), setting(1, 1 << 30, most, format!("A run may ask for: {what}"), "The most one run can have"));
+    }
+
+    let why: Map<String, Value> = [
+        ("limit", "A limit is 0 or above the highest; `params` names it"),
+        ("no_runtime", "There is no such language here"),
+        ("script", "The list of packages at the top of the code cannot be read"),
+        ("package", "Something named is not a package"),
+        ("file_name", "A file has a name that is not possible, or it is there twice"),
+        ("file", "A file has neither an id nor content"),
+        ("no_file", "There is no such file"),
+        ("files_too_big", "The files are too big together"),
+        ("full", "Too many runs wait already; try again later"),
+        ("stopping", "The service is stopping; try again in a moment"),
+    ]
+    .map(|(k, v)| (format!("code_runs.{k}"), json!(v)))
+    .into_iter()
+    .collect();
+    let effects = |changes: &str, external: &str, retry: &str| json!({"changes": changes, "external": external, "recovery": "irreversible", "retry": retry, "cancel": "finishes"});
+    let inner = |kind: &str, about: &str, input: &Value, output: &Value| {
+        let mut op = json!({"kind": kind, "permission": "code_runs.write", "description": about, "input": input, "output": output});
+        if kind != "query" {
+            op["effects"] = json!({"changes": "What this plugin keeps about a run", "recovery": "irreversible", "retry": "safe"});
+        }
+        op
+    };
+    let mut work = inner("outbound", "Work on a run until it ends (only this plugin)", &of_run, &none);
+    work["effects"] = effects("Runs the code once", "Starts a room, fetches packages, and lets the code reach the addresses it named", "unsafe");
+    let mut tidy = inner("outbound", "End what an earlier start left behind, and delete runs that were kept long enough. It also happens every hour", &none, &obj(json!({"lost": int, "expired": int}), &["lost", "expired"]));
+    tidy["effects"] = effects("Deletes old runs, and rooms nobody works in", "Asks the program that starts rooms", "safe");
+    tidy["permission"] = json!("code_runs.clear");
+
+    serde_json::from_value(json!({
+        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.1.0", "name": "Code runs", "namespaces": ["code_runs"],
+        "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
+        "requires": {"capabilities": ["call:runtimes.runtime", "serve"], "extension_points": ["runtimes.runtime@^1"]},
+        "imports": {
+            "walls": {"plugin": "@nuah/walls", "version": ">=0.1.0, <1.0.0", "operations": ["walls.start", "walls.follow", "walls.stop", "walls.collect", "walls.remove", "walls.rooms"]},
+            "egress": {"plugin": "@nuah/egress", "version": ">=0.1.0, <1.0.0", "operations": ["egress.open", "egress.close"]},
+            "packages": {"plugin": "@nuah/package-store", "version": ">=0.1.0, <1.0.0", "operations": ["packages.ready"]},
+            "line": {"plugin": "@nuah/run-limits", "version": ">=0.1.0, <1.0.0", "operations": ["limits.take", "limits.give_back"]},
+            "files": {"plugin": "@nuah/files", "version": ">=0.1.0, <1.0.0", "operations": ["files.read"], "optional": true}},
+        "settings_schema": obj(settings.into(), &[]),
+        "permissions": {
+            "code_runs.use": {"description": "Run code, and see, stop and remove your own runs", "default": ["admin", "member"]},
+            "code_runs.clear": {"description": "Delete runs that were kept long enough", "default": ["admin", "plugin:@nuah/code-runs"]},
+            "code_runs.write": {"description": "Write down what becomes of a run (only this plugin)", "default": ["plugin:@nuah/code-runs"]}},
+        "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/code-runs.json")).expect("the schema file is JSON")},
+        "operations": {
+            "code_runs.start": {"kind": "outbound", "permission": "code_runs.use", "description": "Run code once. Python: `def main(input, files)`; TypeScript: `export default (input, files) =>`; without either, what it prints is the answer. It reaches only the addresses in `reach`. Answers the run at once; `code_runs.look` follows it",
+                "input": obj(json!({"runtime": {"type": "string", "minLength": 1, "maxLength": 20, "description": "python or node"}, "code": {"type": "string", "minLength": 1, "maxLength": nuah_runtimes::ANSWER},
+                    "packages": texts(50, 200), "input": json_value("Handed to the code as it is"), "reach": texts(100, 260), "limits": obj(limits.into(), &[]),
+                    "files": {"type": "array", "maxItems": 50, "description": "Put beside the code. `file` is the id of a file of yours, `data` its content in base64", "items": obj(json!({"name": {"type": "string", "minLength": 1, "maxLength": 200}, "file": id, "data": text}), &["name"])}}), &["runtime", "code"]),
+                "output": of_run, "effects": {"changes": "Begins a run", "external": "Fetches packages and starts the code, which may call the addresses named", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes"}, "reasons": why},
+            "code_runs.look": {"kind": "outbound", "permission": "code_runs.use", "description": "Where a run is: its state, what it printed after `from`, and at the end its answer and files. Waits for news at most `wait_ms`. Shortly after the end `why` tells more than is kept",
+                "input": obj(json!({"run": id, "from": int, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 50000}}), &["run"]), "output": obj(shown.clone(), &["run", "state", "log", "next", "cut"]), "effects": effects("Nothing", "Nothing", "safe")},
+            "code_runs.stop": {"kind": "outbound", "permission": "code_runs.use", "description": "Stop a run, whether it waits, fetches packages or runs. One that ended stays as it is", "input": of_run, "output": obj(json!({"state": state}), &["state"]), "effects": effects("Ends the run", "Ends the programs of its room", "safe")},
+            "code_runs.get": {"kind": "query", "permission": "code_runs.use", "description": "What is kept about a run", "input": of_run, "output": obj(shown.clone(), &["run", "state"])},
+            "code_runs.list": {"kind": "query", "permission": "code_runs.use", "description": "Your runs, newest first", "input": none, "output": obj(json!({"runs": {"type": "array", "items": obj(json!({"run": id, "state": state, "runtime": text, "started": int, "limit": text, "ms": int, "until": int}), &["run", "state", "started"])}}), &["runs"])},
+            "code_runs.file": {"kind": "query", "permission": "code_runs.use", "description": "One piece of a file a run handed back, counted from 0", "input": obj(json!({"run": id, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "index": int}), &["run", "name"]), "output": obj(piece, &["name", "type", "size", "pieces", "data"])},
+            "code_runs.remove": {"kind": "command", "permission": "code_runs.use", "description": "Delete a run that ended, with its answer, files and log", "input": of_run, "output": none, "effects": {"changes": "Deletes the run", "recovery": "irreversible", "retry": "safe"}, "reasons": {"code_runs.working": "It still goes on"}},
+            "code_runs.work": work,
+            "code_runs.tidy": tidy,
+            "code_runs.runtime": inner("query", "The language of this name", &obj(json!({"id": id}), &["id"]), &any),
+            "code_runs.old": inner("query", "Runs nobody works on any more, and those kept long enough", &none, &obj(json!({"lost": {"type": "array", "items": text}, "expired": {"type": "array", "items": text}}), &["lost", "expired"])),
+            "code_runs.note": inner("command", "Write down a run, or what became of it. One that ended is not changed", &obj(json!({"run": id, "set": any, "new": yes}), &["run", "set"]), &none),
+            "code_runs.piece": inner("command", "Keep a piece of a file", &obj(json!({"run": id, "file": int, "index": int, "data": text}), &["run", "file", "index", "data"]), &none),
+            "code_runs.lose": inner("command", "Say of a run that nobody knows what became of it", &of_run, &none),
+            "code_runs.drop": inner("command", "Delete a run that was kept long enough", &of_run, &none)
+        }
+    }))
+    .expect("a valid manifest")
+}

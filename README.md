@@ -38,6 +38,8 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-runtime-python` | `runtime-python` | Python, with packages from the Python Package Index |
 | `nuah-runtime-node` | `runtime-node` | Node, with packages from npm |
 | `nuah-package-store` | `packages` | Fetches a set of packages once, keeps it while it is used, clears it |
+| `nuah-run-limits` | `limits` | A line for work: how much goes on at once, and for one person |
+| `nuah-code-runs` | `code_runs` | Runs code once behind a wall; keeps the answer, deletes the code |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml
