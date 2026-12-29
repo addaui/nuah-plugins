@@ -546,7 +546,7 @@ impl Plugin for Runs {
             op
         };
         manifest(json!({
-            "id": "@nuah/runs", "version": "0.2.0", "name": "Runs", "namespaces": ["runs"],
+            "id": "@nuah/runs", "version": "0.2.1", "name": "Runs", "namespaces": ["runs"],
             "description": "Long work that has an id, steps you can follow, a stop button and survives a restart: a product names the operation that does the work",
             "requires": {"capabilities": ["emit", "serve", "delegate"]},
             // `runs.finish` is no action: it is handed over so that an action of a product, whose work is a run, may name it as `later`

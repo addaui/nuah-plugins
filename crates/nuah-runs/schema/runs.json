@@ -1,10 +1,11 @@
 {
-  "version": 4,
+  "version": 5,
   "collections": {
     "runs.runs": {
       "type": "object",
+      "x-refs": "complete",
       "per_subject": true,
-      "description": "One run of long work: what started it (executor, input), where it stands, how it ended, and what it used. `ref` is the product's own handle (a thread id, say) so a product can list its runs; `meta` is the product's free notes about the run",
+      "description": "One run of long work: what started it (executor, input), where it stands, how it ended, and what it used. `ref` is the product's own handle (a thread id, say) so a product can list its runs; `meta` is the product's free notes about the run. The grouping handle, executor payload and notes have no reference semantics in Runs",
       "required": [
         "status",
         "started"
@@ -36,6 +37,7 @@
         },
         "delegation": {
           "type": "string",
+          "x-ref": {"to": "_delegations", "as": "link"},
           "description": "The person's approval this run works under; it ends with the run",
           "index": true
         },
@@ -80,15 +82,18 @@
         },
         "under": {
           "type": "string",
+          "x-ref": {"to": "_delegations", "as": "link"},
           "index": true,
           "description": "The approval of the work that started this one"
         },
         "parent": {
           "type": "string",
+          "x-ref": {"to": "runs.runs", "as": "link"},
           "description": "The run that started this one"
         },
         "next": {
           "type": "string",
+          "x-ref": {"to": "runs.runs", "as": "link"},
           "description": "The run that followed this one"
         },
         "alone": {
@@ -102,6 +107,7 @@
     },
     "runs.events": {
       "type": "object",
+      "x-refs": "complete",
       "per_subject": true,
       "description": "What a run did, step by step, in order",
       "required": [
@@ -111,6 +117,7 @@
       "properties": {
         "run": {
           "type": "string",
+          "x-ref": {"to": "runs.runs", "as": "link"},
           "index": true
         },
         "ref": {
@@ -149,6 +156,7 @@
         },
         "delegation": {
           "type": "string",
+          "x-ref": {"to": "_delegations", "as": "link"},
           "index": true
         }
       }
