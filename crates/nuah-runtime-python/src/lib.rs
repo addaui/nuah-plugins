@@ -55,6 +55,13 @@ fn between<'a>(text: &'a str, from: &str, to: &str) -> Option<&'a str> {
     let after = &text[text.find(from)? + from.len()..];
     Some(after[..after.find(to)?].trim()).filter(|n| is_name(n))
 }
+/// The first two packages of which uv says that one depends on the other.
+fn conflict(log: &str) -> Option<(&str, &str)> {
+    let name = |w: &str| w.split(['=', '<', '>', '!', '~', '[', ',']).next().map(str::len).filter(|n| is_name(&w[..*n]));
+    let (before, after) = [" depends on ", " depend on "].iter().filter_map(|d| log.split_once(d)).min_by_key(|(b, _)| b.len())?;
+    let (package, with) = (before.rsplit(' ').next()?, after.split(' ').next()?);
+    Some((&package[..name(package)?], &with[..name(with)?]))
+}
 /// What uv said, as versions or as a problem that names the package.
 pub fn read(well: bool, log: &str, lock: Option<&str>) -> Value {
     let problem = |kind: &str, package: Option<&str>| match package {
@@ -79,6 +86,10 @@ pub fn read(well: bool, log: &str, lock: Option<&str>) -> Value {
     }
     if let Some(before) = log.split("` was filtered by `exclude-newer`").next().filter(|b| b.len() < log.len()) {
         return problem("too_new", before.rsplit('`').next().filter(|n| is_name(n)));
+    }
+    // before the versions that are not there: uv also speaks of those to explain a conflict
+    if let Some((package, with)) = conflict(&log) {
+        return json!({"problem": {"kind": "conflict", "package": package, "with": with}});
     }
     for from in ["there is no version of ", "there are no versions of "] {
         if let Some((_, after)) = log.split_once(from) {

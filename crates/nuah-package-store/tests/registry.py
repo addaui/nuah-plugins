@@ -27,7 +27,8 @@ def package(name, version, scripts):
         for f, c in {"package.json": json.dumps({"name": name, "version": version, "main": "index.js", "scripts": scripts}), "index.js": f"module.exports='{version}'"}.items():
             c = c.encode(); i = tarfile.TarInfo("package/" + f); i.size = len(c); t.addfile(i, io.BytesIO(c))
     return b.getvalue()
-JS = {"hello": {"1.0.0": OLD, "2.0.0": NOW}, "fresh": {"1.0.0": NOW}}
+JS = {"hello": {"1.0.0": OLD, "2.0.0": NOW}, "fresh": {"1.0.0": NOW}, "quarrel": {"1.0.0": OLD}}
+PEERS = {"quarrel": {"hello": "0.9"}}
 SCRIPTS = {"postinstall": "node -e \"require('fs').writeFileSync(process.env.INIT_CWD+'/node_modules/ran','x')\""}
 
 class Answer(http.server.BaseHTTPRequestHandler):
@@ -50,7 +51,7 @@ class Answer(http.server.BaseHTTPRequestHandler):
             return self.say(200, "application/vnd.pypi.simple.v1+json", json.dumps({"meta": {"api-version": "1.1"}, "name": parts[1], "versions": [], "files": files}).encode())
         if host == "npm.test" and parts[0] in JS:
             name, all = parts[0], JS[parts[0]]
-            vs = {v: {"name": name, "version": v, "hasInstallScript": True, "scripts": SCRIPTS, "dist": {"tarball": f"http://npm.test/{name}/-/{name}-{v}.tgz",
+            vs = {v: {"name": name, "version": v, "hasInstallScript": True, "scripts": SCRIPTS, "peerDependencies": PEERS.get(name, {}), "dist": {"tarball": f"http://npm.test/{name}/-/{name}-{v}.tgz",
                   "integrity": "sha512-" + base64.b64encode(hashlib.sha512(FILES[f"{name}-{v}.tgz"]).digest()).decode()}} for v in all}
             return self.say(200, "application/json", json.dumps({"name": name, "dist-tags": {"latest": max(all)}, "versions": vs, "time": {"created": OLD, "modified": NOW, **all}}).encode())
         self.say(404, "application/json", b'{"error":"Not found"}')

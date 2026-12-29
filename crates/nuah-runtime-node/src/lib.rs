@@ -49,14 +49,21 @@ pub fn read(well: bool, log: &str, lock: Option<&str>) -> Value {
         let at = text.char_indices().skip(1).find(|c| c.1 == '@').map_or(text.len(), |c| c.0);
         Some(&text[..at]).filter(|n| is_name(n))
     };
+    // `peer react@"17.0.2" from react-dom@17.0.2`: the first line after this one says who wants what
+    let wants = log.split_once("Could not resolve dependency:").and_then(|(_, l)| l.trim_start().lines().next()).unwrap_or("");
+    let bare = |w: &str| w.char_indices().skip(1).find(|c| c.1 == '@').map(|c| w[..c.0].to_string()).filter(|n| is_name(n));
+    let (with, wanting) = wants.split_once(" from ").map_or((None, None), |(what, who)| (what.split(' ').find_map(bare), bare(who.trim())));
     let (kind, package) = if log.contains("npm error code E404") { ("not_found", named("The requested resource '", '\'')) } else if log.contains("npm error code ENOVERSIONS") {
         ("too_new", named("No versions available for ", ' '))
     } else if log.contains("npm error code ETARGET") {
         (if log.contains("with a date before") { "too_new" } else { "not_found" }, named("No matching version found for ", ' '))
+    } else if log.contains("npm error code ERESOLVE") {
+        ("conflict", wanting.as_deref().filter(|_| with.is_some()))
     } else {
         ("failed", None)
     };
     match package {
+        Some(p) if kind == "conflict" => json!({"problem": {"kind": kind, "package": p, "with": with}}),
         Some(p) => json!({"problem": {"kind": kind, "package": p}}),
         None => json!({"problem": {"kind": kind}}),
     }

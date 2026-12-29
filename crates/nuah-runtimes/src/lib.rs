@@ -26,9 +26,9 @@ pub fn operations(namespace: &str) -> Value {
             "input": obj(json!({"packages": {"type": "array", "maxItems": 50, "items": {"type": "string", "maxLength": 200}}, "wait_days": {"type": "integer", "minimum": 0, "maximum": 365}}), &["packages", "wait_days"]),
             "output": obj(json!({"packages": texts, "reach": texts, "files": {"type": "array", "items": file}, "env": {"type": "array", "items": texts}, "command": texts, "results": texts}), &["packages", "reach", "files", "env", "command", "results"]),
             "reasons": {format!("{namespace}.package"): "This is not the name of a package, with or without a version"}},
-        format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions, or which package was the problem and why",
+        format!("{namespace}.read"): {"kind": "query", "permission": "runtimes.provide", "description": "What came of it: the exact versions, or which package was the problem and why; of a conflict also `with`, the one it does not go with",
             "input": obj(json!({"well": {"type": "boolean"}, "log": text, "files": {"type": "array", "items": file}}), &["well", "log", "files"]),
-            "output": obj(json!({"versions": {"type": "object", "additionalProperties": text}, "problem": obj(json!({"kind": {"type": "string", "enum": KINDS}, "package": text}), &["kind"])}), &[])}
+            "output": obj(json!({"versions": {"type": "object", "additionalProperties": text}, "problem": obj(json!({"kind": {"type": "string", "enum": KINDS}, "package": text, "with": text}), &["kind"])}), &[])}
     })
 }
 /// What a language says of itself in its `provides` entry.

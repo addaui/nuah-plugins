@@ -44,6 +44,7 @@ fn hand(name: &str, program: &str) {
     std::thread::spawn(move || hand.serve(l));
 }
 /// The programs, once; and one test at a time, because one store has one keeper.
+#[allow(clippy::zombie_processes)] // the stand-in lives as long as the container
 fn world() -> MutexGuard<'static, ()> {
     static ONE: OnceLock<Mutex<()>> = OnceLock::new();
     let m = ONE.get_or_init(|| {
@@ -172,6 +173,7 @@ impl Rig {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_second_ask_fetches_nothing_and_order_and_spelling_do_not_matter() {
     let _one = world();
     let r = rig(json!({}));
@@ -195,6 +197,7 @@ except OSError: print('closed')";
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn two_asks_at_once_fetch_once() {
     let _one = world();
     let r = Arc::new(rig(json!({})));
@@ -205,6 +208,7 @@ fn two_asks_at_once_fetch_once() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn younger_than_three_days_is_not_taken() {
     let _one = world();
     let r = rig(json!({}));
@@ -221,6 +225,7 @@ fn younger_than_three_days_is_not_taken() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn install_scripts_do_not_run() {
     let _one = world();
     let r = rig(json!({}));
@@ -230,6 +235,7 @@ fn install_scripts_do_not_run() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn what_cannot_be_fetched_is_named_with_its_reason() {
     let _one = world();
     let r = rig(json!({}));
@@ -244,14 +250,18 @@ fn what_cannot_be_fetched_is_named_with_its_reason() {
     only("python", "greet==7", "packages.not_found");
     only("python", "git+https://example.com/x", "packages.invalid");
     only("node", "./x", "packages.invalid");
-    let (reason, _) = r.refused("python", &["quarrel", "helper>=1"]);
-    assert_eq!(reason, "packages.conflict");
+    for (runtime, packages) in [("python", ["quarrel", "helper>=1"]), ("node", ["quarrel", "hello@1"])] {
+        let (reason, says) = r.refused(runtime, &packages);
+        let other = packages[1].split(['>', '@']).next().unwrap();
+        assert!(reason == "packages.conflict" && says.contains("“quarrel”") && says.contains(other), "{runtime}: {reason}: {says}");
+    }
     assert_eq!(r.refused("cobol", &["x"]).0, "packages.no_runtime");
     assert_eq!(r.sets(), [""; 0]);
     assert_eq!(r.ask("walls.rooms", json!({})).unwrap()["rooms"], json!([]));
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_half_fetched_set_is_never_used() {
     let _one = world();
     for (settings, package, limit) in [(json!({"seconds": 2}), "slow", "time"), (json!({"disk_mb": 60}), "huge", "disk")] {
@@ -265,6 +275,7 @@ fn a_half_fetched_set_is_never_used() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn unused_sets_go_after_7_days_and_a_set_in_use_stays() {
     let _one = world();
     let r = rig(json!({}));
@@ -287,6 +298,7 @@ fn unused_sets_go_after_7_days_and_a_set_in_use_stays() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn over_the_size_limit_the_longest_unused_goes_first() {
     let _one = world();
     let r = rig(json!({"most_mb": 2}));
@@ -301,6 +313,7 @@ fn over_the_size_limit_the_longest_unused_goes_first() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn the_wall_must_hold_and_only_plugins_may_fetch() {
     let _one = world();
     let r = rig_at("/tmp/broken.sock", json!({}));

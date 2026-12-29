@@ -25,6 +25,8 @@ fn versions_or_the_package_that_was_the_problem() {
     assert_eq!(read(false, e, None), json!({"problem": {"kind": "not_found", "package": "nosuchpackage-zzqx1"}}));
     let e = "npm error code ENOVERSIONS\nnpm error No versions available for fresh\n";
     assert_eq!(read(false, e, None), json!({"problem": {"kind": "too_new", "package": "fresh"}}));
+    let e = "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error\nnpm error While resolving: undefined@undefined\nnpm error Found: react@18.3.1\nnpm error node_modules/react\nnpm error   react@\"18\" from the root project\nnpm error\nnpm error Could not resolve dependency:\nnpm error peer react@\"17.0.2\" from react-dom@17.0.2\nnpm error node_modules/react-dom\n";
+    assert_eq!(read(false, e, None), json!({"problem": {"kind": "conflict", "package": "react-dom", "with": "react"}}));
     assert_eq!(read(false, "npm error code E500\n", None), json!({"problem": {"kind": "failed"}}));
     assert_eq!(read(true, "", Some("{")), json!({"problem": {"kind": "failed"}}));
 }

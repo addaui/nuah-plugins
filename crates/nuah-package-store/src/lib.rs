@@ -162,10 +162,13 @@ fn problem(p: &Value, title: &str, days: u64) -> Error {
         "not_found" => ("not_found", format!("{name} is not there for {title}, or not in a version{wait}")),
         "no_ready_build" => ("no_ready_build", format!("{name} has no ready-made build for {title}, and packages are not built here")),
         "too_new" => ("too_new", format!("{name} has no version{wait}; younger ones are not taken yet")),
-        "conflict" => ("conflict", "These packages do not go together: one needs another version of a second one".to_string()),
+        "conflict" => match p["with"].as_str() {
+            Some(with) => ("conflict", format!("These packages do not go together: {name} needs another version of “{with}”")),
+            None => ("conflict", "These packages do not go together".to_string()),
+        },
         _ => ("failed", format!("The packages for {title} could not be fetched")),
     };
-    refusal(Category::Unsupported, why, &says).with_params(json!({"package": p["package"]}))
+    refusal(Category::Unsupported, why, &says).with_params(json!({"package": p["package"], "with": p["with"]}))
 }
 
 /// Take away what nobody speaks of or used for long, and the longest unused while there is too much.

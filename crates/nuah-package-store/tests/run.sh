@@ -17,7 +17,7 @@ pids=""
 for name in $all; do
   docker run --rm --init --network none --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add KILL \
     --security-opt no-new-privileges --security-opt writable-cgroups=true --memory 2g --pids-limit 1000 -v "$out:/out:ro" -v "$both/nuah-plugins/crates/nuah-package-store/tests:/tests:ro" \
-    -e REGISTRY=/tests/registry.py -e NUAH_HAND=/out/release/nuah-hand nuah-package-store-test "$t" --exact "$name" --nocapture > "$out/store-$name.said" 2>&1 & pids="$pids $!"
+    -e REGISTRY=/tests/registry.py -e NUAH_HAND=/out/release/nuah-hand nuah-package-store-test "$t" --include-ignored --exact "$name" --nocapture > "$out/store-$name.said" 2>&1 & pids="$pids $!"
 done
 bad=0; for p in $pids; do wait "$p" || bad=1; done
 for name in $all; do cat "$out/store-$name.said"; done; exit $bad

@@ -31,6 +31,14 @@ fn versions_or_the_package_that_was_the_problem() {
     assert_eq!(read(false, e, None), json!({"problem": {"kind": "too_new", "package": "fresh"}}));
     let e = "error: No solution found when resolving dependencies\n  cause: Because there is no version of greet==7 and you require greet==7, we can conclude that your requirements are unsatisfiable.";
     assert_eq!(read(false, e, None), json!({"problem": {"kind": "not_found", "package": "greet"}}));
+    for (e, package, with) in [
+        ("Because requests==2.31.0 depends on urllib3>=1.21.1,<3 and you require requests==2.31.0, we can conclude that you require urllib3>=1.21.1,<3.\n         And because you require urllib3==1.20, we can conclude", "requests", "urllib3"),
+        ("Because all versions of django depend on asgiref>=3.6.0,<4 and you require asgiref<3, we can conclude", "django", "asgiref"),
+        ("Because only foo[extra]<=1.0 is available and foo[extra]>=1.0 depends on bar[x]>2 and there are no versions of bar>2, we can conclude", "foo", "bar"),
+    ] {
+        let e = format!("error: No solution found when resolving dependencies\n  cause: {e} that your requirements are unsatisfiable.");
+        assert_eq!(read(false, &e, None), json!({"problem": {"kind": "conflict", "package": package, "with": with}}));
+    }
     assert_eq!(read(false, "something else\n", None), json!({"problem": {"kind": "failed"}}));
     // it says it went well and left no list
     assert_eq!(read(true, "", None), json!({"problem": {"kind": "failed"}}));
