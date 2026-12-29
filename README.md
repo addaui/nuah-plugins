@@ -31,6 +31,13 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-avatars` | `avatars` | Each person's saved avatars and the point `avatars.generator`; a Face draws them with `packages/avatar-engine` |
 | `nuah-avatar-*` | `avatar-*` | Avatar generators: pixel bots, spirit orbs, your own picture, scene packs, 3D characters |
 | `nuah-brands` | `brands` | Logos of services a person may connect, fetched once from a pinned release and kept |
+| `nuah-egress` | `egress` | Who may go where on the internet: a way out for one room, to named addresses only; `nuah-gate` is the small program that keeps to it |
+| `nuah-walls` | `walls` | Closed rooms for foreign code, whichever wall there is (`walls.wall`) |
+| `nuah-wall-light` | `wall-light` | The light wall: `hand`, a small program that starts code behind Linux's own locks |
+| `nuah-runtimes` | `runtimes` | The languages foreign code can be written in; each is a plugin of its own (`runtimes.runtime`) |
+| `nuah-runtime-python` | `runtime-python` | Python, with packages from the Python Package Index |
+| `nuah-runtime-node` | `runtime-node` | Node, with packages from npm |
+| `nuah-package-store` | `packages` | Fetches a set of packages once, keeps it while it is used, clears it |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml

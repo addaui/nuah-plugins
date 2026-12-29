@@ -2564,6 +2564,42 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-egress",
+      "defines": [],
+      "description": "Says which addresses foreign code may reach, and shows which it did. The program `nuah-gate` lets it out and is reached over a socket",
+      "fills": null,
+      "id": "@nuah/egress",
+      "kind": "plugin",
+      "name": "Ways out",
+      "operations": [
+        "egress.close",
+        "egress.open",
+        "egress.seen"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "socket": {
+            "default": "/run/gate/gate.sock",
+            "title": "Socket of the gate",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-emoji",
       "defines": [
         "emoji.set"
@@ -3539,6 +3575,95 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-package-store",
+      "defines": [],
+      "description": "Fetches the packages foreign code needs once, keeps them while they are used, and clears them",
+      "fills": null,
+      "id": "@nuah/package-store",
+      "kind": "plugin",
+      "name": "Package store",
+      "operations": [
+        "packages.all",
+        "packages.drop",
+        "packages.keep",
+        "packages.list",
+        "packages.ready",
+        "packages.runtime",
+        "packages.tidy",
+        "packages.used"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:runtimes.runtime",
+          "serve"
+        ],
+        "extension_points": [
+          "runtimes.runtime@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "disk_mb": {
+            "default": 3072,
+            "description": "Fetching one set may take this much, the packed files too",
+            "maximum": 1000000,
+            "minimum": 1,
+            "title": "Disk for fetching in MB",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "keep_days": {
+            "default": 7,
+            "description": "Counted from its last use",
+            "maximum": 3650,
+            "minimum": 1,
+            "title": "Days an unused set stays",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "most_mb": {
+            "default": 20480,
+            "description": "Above it, the sets unused for longest go first",
+            "maximum": 10000000,
+            "minimum": 1,
+            "title": "Largest store in MB",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "seconds": {
+            "default": 180,
+            "description": "Fetching one set ends after this",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Seconds for fetching",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "wait_days": {
+            "default": 3,
+            "description": "A version younger than this is not taken. 0 takes everything",
+            "maximum": 365,
+            "minimum": 0,
+            "title": "Days a new version waits",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-pictures",
       "defines": [],
       "description": "Your pictures as projects and versions: made here or added, starred, chosen, never overwritten. The pictures themselves are your files",
@@ -4394,6 +4519,152 @@
       "version": "0.3.0"
     },
     {
+      "crate": "nuah-runtime-node",
+      "defines": [],
+      "description": "JavaScript and TypeScript on Node 24 for foreign code, with packages from npm",
+      "fills": null,
+      "id": "@nuah/runtime-node",
+      "kind": "plugin",
+      "name": "Node",
+      "operations": [
+        "runtime-node.fetch",
+        "runtime-node.read"
+      ],
+      "provides": [
+        {
+          "data": {
+            "fetch": "runtime-node.fetch",
+            "folder": "node_modules",
+            "id": "node",
+            "read": "runtime-node.read",
+            "title": "Node",
+            "version": "24"
+          },
+          "extension_point": "runtimes.runtime",
+          "operations": [
+            "runtime-node.fetch",
+            "runtime-node.read"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "runtimes.runtime@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "registry": {
+            "default": "https://registry.npmjs.org/",
+            "description": "Where packages are looked up; a mirror of your own is possible",
+            "maxLength": 300,
+            "title": "Registry",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-runtime-python",
+      "defines": [],
+      "description": "Python 3.13 for foreign code, with packages from the Python Package Index",
+      "fills": null,
+      "id": "@nuah/runtime-python",
+      "kind": "plugin",
+      "name": "Python",
+      "operations": [
+        "runtime-python.fetch",
+        "runtime-python.read"
+      ],
+      "provides": [
+        {
+          "data": {
+            "fetch": "runtime-python.fetch",
+            "folder": "packages",
+            "id": "python",
+            "read": "runtime-python.read",
+            "title": "Python",
+            "version": "3.13"
+          },
+          "extension_point": "runtimes.runtime",
+          "operations": [
+            "runtime-python.fetch",
+            "runtime-python.read"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "runtimes.runtime@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "files_host": {
+            "default": "files.pythonhosted.org",
+            "description": "The address the index sends to for the packages themselves",
+            "maxLength": 253,
+            "title": "Where its files are",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
+          "index": {
+            "default": "https://pypi.org/simple",
+            "description": "Where packages are looked up; a mirror of your own is possible",
+            "maxLength": 300,
+            "title": "Package index",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "owner"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-runtimes",
+      "defines": [
+        "runtimes.runtime"
+      ],
+      "description": "Lists the languages foreign code can be written in; each language is a plugin of its own",
+      "fills": null,
+      "id": "@nuah/runtimes",
+      "kind": "plugin",
+      "name": "Languages",
+      "operations": [
+        "runtimes.list"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "runtimes.runtime@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-schedule",
       "defines": [],
       "description": "Does something for you at a time you set, by the clock of your city",
@@ -5157,6 +5428,97 @@
           "emit"
         ],
         "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-wall-light",
+      "defines": [],
+      "description": "Keeps foreign code apart with what Linux itself offers. The program `nuah-hand` does it and is reached over a socket. For people you trust: all rooms share one Linux",
+      "fills": null,
+      "id": "@nuah/wall-light",
+      "kind": "plugin",
+      "name": "Light wall",
+      "operations": [
+        "wall-light.order"
+      ],
+      "provides": [
+        {
+          "data": {
+            "gaps": [
+              "it shares the kernel: a hole in Linux is a way out",
+              "disk is counted and not fixed, so a full disk is noticed late",
+              "it closes known doors and leaves other system calls to the container's own list",
+              "no program is administrator inside, and /proc is not there: a few programs miss it"
+            ],
+            "op": "wall-light.order",
+            "strength": "shared kernel"
+          },
+          "extension_point": "walls.wall",
+          "operations": [
+            "wall-light.order"
+          ],
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "walls.wall@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "socket": {
+            "default": "/run/hand/hand.sock",
+            "title": "Socket of the program that starts rooms",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-walls",
+      "defines": [
+        "walls.wall"
+      ],
+      "description": "Starts foreign code behind the wall an operator chose, for the plugins that have checked whose it is",
+      "fills": null,
+      "id": "@nuah/walls",
+      "kind": "plugin",
+      "name": "Walls",
+      "operations": [
+        "walls.about",
+        "walls.chosen",
+        "walls.collect",
+        "walls.follow",
+        "walls.forget",
+        "walls.remove",
+        "walls.rooms",
+        "walls.seal",
+        "walls.sets",
+        "walls.start",
+        "walls.stop"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "call:walls.wall"
+        ],
+        "extension_points": [
+          "walls.wall@^1"
+        ],
         "plugins": [],
         "ports": []
       },

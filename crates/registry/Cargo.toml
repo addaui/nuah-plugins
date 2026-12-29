@@ -55,4 +55,11 @@ nuah-mermaid = { path = "../nuah-mermaid" }
 nuah-excalidraw = { path = "../nuah-excalidraw" }
 nuah-notebook = { path = "../nuah-notebook" }
 nuah-python = { path = "../nuah-python" }
+nuah-egress = { path = "../nuah-egress" }
+nuah-walls = { path = "../nuah-walls" }
+nuah-wall-light = { path = "../nuah-wall-light" }
+nuah-runtimes = { path = "../nuah-runtimes" }
+nuah-runtime-python = { path = "../nuah-runtime-python" }
+nuah-runtime-node = { path = "../nuah-runtime-node" }
+nuah-package-store = { path = "../nuah-package-store" }
 serde_json = { workspace = true }

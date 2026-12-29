@@ -69,6 +69,13 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-excalidraw", Arc::new(nuah_excalidraw::Excalidraw)),
         ("nuah-notebook", Arc::new(nuah_notebook::Notebook)),
         ("nuah-python", Arc::new(nuah_python::Python)),
+        ("nuah-egress", Arc::new(nuah_egress::Egress)),
+        ("nuah-walls", Arc::new(nuah_walls::Walls)),
+        ("nuah-wall-light", Arc::new(nuah_wall_light::WallLight)),
+        ("nuah-runtimes", Arc::new(nuah_runtimes::Runtimes)),
+        ("nuah-runtime-python", Arc::new(nuah_runtime_python::RuntimePython)),
+        ("nuah-runtime-node", Arc::new(nuah_runtime_node::RuntimeNode)),
+        ("nuah-package-store", Arc::new(nuah_package_store::PackageStore::default())),
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));

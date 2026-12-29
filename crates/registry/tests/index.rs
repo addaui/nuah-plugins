@@ -141,6 +141,13 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/excalidraw", Feature),
         ("@nuah/notebook", Feature),
         ("@nuah/python", Feature),
+        ("@nuah/egress", Platform),
+        ("@nuah/walls", Feature),
+        ("@nuah/wall-light", Platform),
+        ("@nuah/runtimes", Feature),
+        ("@nuah/runtime-python", Feature),
+        ("@nuah/runtime-node", Feature),
+        ("@nuah/package-store", Platform),
     ];
     let mut seen = vec![];
     for (_, p) in registry::plugins() {
