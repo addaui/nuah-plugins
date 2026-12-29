@@ -1,0 +1,11 @@
+{
+  "name": "@nuah/code-editor",
+  "version": "0.1.0",
+  "description": "What a page and an editor for code agree on, and how the page finds the editor that is switched on. No editor in here, and no framework.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit" },
+  "devDependencies": { "typescript": "^5.9", "vitest": "^3", "jsdom": "^26" }
+}

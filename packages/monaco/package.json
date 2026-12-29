@@ -1,0 +1,12 @@
+{
+  "name": "@nuah/monaco",
+  "version": "0.1.0",
+  "description": "Monaco, the editor of VS Code, as an editor for code in a page (the point code_editor.editor). Built so that it keeps a page policy without inline styles.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit", "build": "node --experimental-strip-types build.ts" },
+  "dependencies": { "@nuah/browser-kit": "workspace:*", "@nuah/code-editor": "workspace:*", "monaco-editor": "0.58.0" },
+  "devDependencies": { "@types/node": "^22", "esbuild": "0.25.12", "jsdom": "^26", "typescript": "^5.9", "vitest": "^3" }
+}

@@ -1841,6 +1841,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-code-editor"
+version = "0.34.0"
+dependencies = [
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-code-runs"
 version = "0.34.0"
 dependencies = [
@@ -2152,6 +2160,16 @@ name = "nuah-metric-prometheus"
 version = "0.34.0"
 dependencies = [
  "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-monaco"
+version = "0.34.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-code-editor",
  "nuah-kernel",
  "serde_json",
 ]
@@ -2961,6 +2979,7 @@ dependencies = [
  "nuah-avatars",
  "nuah-brands",
  "nuah-channels",
+ "nuah-code-editor",
  "nuah-code-runs",
  "nuah-comments",
  "nuah-connection-web-address",
@@ -2986,6 +3005,7 @@ dependencies = [
  "nuah-mcp",
  "nuah-mermaid",
  "nuah-metric-prometheus",
+ "nuah-monaco",
  "nuah-notebook",
  "nuah-package-store",
  "nuah-pictures",

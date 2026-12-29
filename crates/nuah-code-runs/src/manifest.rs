@@ -33,6 +33,12 @@ pub(crate) fn manifest() -> Manifest {
     let shown = json!({"run": id, "state": state, "runtime": text, "started": int, "until": int, "through": text, "code_hash": text, "limits": any, "reach": {"type": "array", "items": text},
         "versions": versions, "limit": text, "reason": {"type": "string", "description": ENDS}, "why": text, "code": int, "answer": json_value("What the code answered"), "none": yes, "log": text, "stamps": stamps, "since": {"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64, "description": "When its turn came, in milliseconds since 1970"}, "cut": yes,
         "files": {"type": "array", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "ms": int, "times": times, "memory_mb": int, "place": int, "next": int, "of": of, "how": how, "list": list, "owner": text});
+    let kind = json!({"type": "string", "enum": ["run", "kept"]});
+    let mut count = json!({"hour": int, "kind": kind});
+    for k in ["done", "failed", "stopped", "measured", "load", "run", "reply", "memory_mb"] {
+        count[k] = int.clone();
+    }
+    let count = obj(count, &["hour", "kind", "done", "failed", "stopped", "measured", "load", "run", "reply", "memory_mb"]);
     let mut in_list = Map::new();
     for k in ["run", "state", "runtime", "started", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until", "of", "how"] {
         in_list.insert(k.into(), shown[k].clone());
@@ -47,6 +53,7 @@ pub(crate) fn manifest() -> Manifest {
     let mut settings = Map::new();
     let setting = |least: u64, most: u64, or: u64, title: String, about: &str| json!({"type": "integer", "minimum": least, "maximum": most, "default": or, "title": title, "description": about, "x-tier": "owner", "x-apply": "live"});
     settings.insert("keep_days".into(), setting(1, 3650, 7, "Days a run is kept".into(), "Its answer, files and log. Then they are deleted"));
+    settings.insert("count_days".into(), setting(31, 3650, 365, "Days the numbers are kept".into(), "How many runs there were and how long they took. Never what they did"));
     for (name, normal, most, what) in super::LIMITS {
         settings.insert(format!("normal_{name}"), setting(1, 1 << 30, normal, format!("A run gets: {what}"), "When it asks for nothing else"));
         settings.insert(format!("most_{name}"), setting(1, 1 << 30, most, format!("A run may ask for: {what}"), "The most one run can have"));
@@ -83,7 +90,7 @@ pub(crate) fn manifest() -> Manifest {
     tidy["permission"] = json!("code_runs.clear");
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.4.0", "name": "Code runs", "namespaces": ["code_runs"],
+        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.5.0", "name": "Code runs", "namespaces": ["code_runs"],
         "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
         "requires": {"capabilities": ["call:runtimes.runtime", "serve", "emit"], "optional": ["emit"], "extension_points": ["runtimes.runtime@^1"]},
         "imports": {
@@ -115,7 +122,11 @@ pub(crate) fn manifest() -> Manifest {
                 "input": obj(json!({"run": id, "from": int, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 50000}}), &["run"]), "output": obj(shown.clone(), &["run", "state", "log", "next", "cut"]), "effects": effects("Nothing", "Nothing", "safe")},
             "code_runs.stop": {"kind": "outbound", "permission": "code_runs.use", "description": "Stop a run, whether it waits, fetches packages or runs. One that ended stays as it is", "input": of_run, "output": obj(json!({"state": state}), &["state"]), "effects": effects("Ends the run", "Ends the programs of its room", "safe")},
             "code_runs.get": {"kind": "query", "permission": "code_runs.use", "description": "What is kept about a run", "input": of_run, "output": obj(shown.clone(), &["run", "state"])},
-            "code_runs.list": {"kind": "query", "permission": "code_runs.use", "description": "Your runs, newest first, with where the time went (`times`) and the most memory they used", "input": none, "output": obj(json!({"runs": {"type": "array", "items": obj(in_list.into(), &["run", "state", "started"])}}), &["runs"])},
+            "code_runs.list": {"kind": "query", "permission": "code_runs.use", "description": "Your runs, newest first, with where the time went (`times`) and the most memory they used. `kind`: only code sent for once (`run`), or only code that a plugin keeps (`kept`); `of`: only one piece of kept code, by its id. `more` says that there are older ones",
+                "input": obj(json!({"kind": kind, "of": id, "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "200 when it is not said"}}), &[]), "output": obj(json!({"runs": {"type": "array", "items": obj(in_list.into(), &["run", "state", "started"])}, "more": yes}), &["runs", "more"])},
+            "code_runs.stats": {"kind": "query", "permission": "code_runs.use", "description": "Your numbers of the last days, one line for each hour and kind: how many runs ended and how, and where their time went, added up (`measured` says over how many). They stay when a run is deleted",
+                "input": obj(json!({"days": {"type": "integer", "minimum": 1, "maximum": 31}}), &[]), "output": obj(json!({"from": int, "counts": {"type": "array", "items": count}}), &["from", "counts"])},
+            "code_runs.settle": inner("command", "Bring what an earlier version wrote up to date, and delete numbers that were kept long enough", &none, &obj(json!({"more": yes}), &["more"])),
             "code_runs.file": {"kind": "query", "permission": "code_runs.use", "description": "One piece of a file a run handed back, counted from 0", "input": obj(json!({"run": id, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "index": int}), &["run", "name"]), "output": obj(piece, &["name", "type", "size", "pieces", "data"])},
             "code_runs.remove": {"kind": "command", "permission": "code_runs.use", "description": "Delete a run that ended, with its answer, files and log", "input": of_run, "output": none, "effects": {"changes": "Deletes the run", "recovery": "irreversible", "retry": "safe"}, "reasons": {"code_runs.working": "It still goes on"}},
             "code_runs.work": work,

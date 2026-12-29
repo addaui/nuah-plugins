@@ -44,6 +44,8 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-run-limits` | `limits` | A line for work: how much goes on at once, and for one person |
 | `nuah-code-runs` | `code_runs` | Runs code once behind a wall; keeps the answer, deletes the code |
 | `nuah-lambdas` | `lambdas` | Keeps code that is needed again: called by name, with versions, exact packages and a lock |
+| `nuah-code-editor` | `code_editor` | The place for an editor for code in a page (`code_editor.editor`); a page finds it with `packages/code-editor` |
+| `nuah-monaco` | `monaco` | Monaco, the editor of VS Code, for that place: write code, and compare two texts |
 | `nuah-remote-code` | `remote_code` | A Runner for the code of pages: it runs at another Nuah instance, with each person's own key. Switch on this or `nuah-python`, one for each language |
 | `registry` | | generates `registry.json`, the index of the above |
 

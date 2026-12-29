@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "collections": {
     "code_runs.runs": {
       "type": "object",
@@ -12,6 +12,8 @@
         "state": {"type": "string", "index": true, "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]},
         "of": {"type": "object", "description": "Whose kept code it was: the plugin that keeps it, and what it calls it", "additionalProperties": false, "properties": {"by": {"type": "string"}, "id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "integer"}}},
         "how": {"type": "string", "enum": ["load", "call"]},
+        "kind": {"type": "string", "index": true, "enum": ["run", "kept"], "description": "Code sent for once, or code that a plugin keeps. One without it is from an earlier version and not counted yet"},
+        "kept": {"type": "string", "index": true, "description": "The id of the kept code"},
         "list": {"type": "string", "description": "The list of packages it had"},
         "began": {"type": "boolean", "description": "Written before its room is started"},
         "runtime": {"type": "string", "maxLength": 20},
@@ -45,6 +47,26 @@
       "properties": {
         "run": {"type": "string", "x-ref": {"to": "code_runs.runs", "as": "part_of"}},
         "data": {"type": "string"}
+      }
+    },
+    "code_runs.counts": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "How many runs of one person ended in one hour, and where their time went. Nothing of what they did",
+      "required": ["owner", "kind", "hour", "done", "failed", "stopped", "measured", "load", "run", "reply", "memory_mb", "until"],
+      "properties": {
+        "owner": {"type": "string", "index": true},
+        "kind": {"type": "string", "enum": ["run", "kept"]},
+        "hour": {"type": "integer", "index": true, "description": "When the hour began they were asked in"},
+        "done": {"type": "integer"},
+        "failed": {"type": "integer"},
+        "stopped": {"type": "integer"},
+        "measured": {"type": "integer", "description": "Over how many the times are added up"},
+        "load": {"type": "integer"},
+        "run": {"type": "integer"},
+        "reply": {"type": "integer"},
+        "memory_mb": {"type": "integer", "description": "The most that one of them used"},
+        "until": {"type": "integer", "index": true}
       }
     }
   }

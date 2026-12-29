@@ -55,6 +55,8 @@ nuah-previews = { path = "../nuah-previews" }
 nuah-editor = { path = "../nuah-editor" }
 nuah-editor-basic = { path = "../nuah-editor-basic" }
 nuah-mermaid = { path = "../nuah-mermaid" }
+nuah-code-editor = { path = "../nuah-code-editor" }
+nuah-monaco = { path = "../nuah-monaco" }
 nuah-excalidraw = { path = "../nuah-excalidraw" }
 nuah-notebook = { path = "../nuah-notebook" }
 nuah-python = { path = "../nuah-python" }

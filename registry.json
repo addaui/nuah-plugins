@@ -1478,6 +1478,27 @@
       "version": "0.4.0"
     },
     {
+      "crate": "nuah-code-editor",
+      "defines": [
+        "code_editor.editor"
+      ],
+      "description": "The place for an editor for code in a page; each editor is a plugin of its own",
+      "fills": null,
+      "id": "@nuah/code-editor",
+      "kind": "plugin",
+      "name": "Code editor",
+      "operations": [],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-code-runs",
       "defines": [],
       "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
@@ -1498,7 +1519,9 @@
         "code_runs.piece",
         "code_runs.remove",
         "code_runs.runtime",
+        "code_runs.settle",
         "code_runs.start",
+        "code_runs.stats",
         "code_runs.stop",
         "code_runs.tidy",
         "code_runs.work"
@@ -1522,6 +1545,16 @@
       "settings_schema": {
         "additionalProperties": false,
         "properties": {
+          "count_days": {
+            "default": 365,
+            "description": "How many runs there were and how long they took. Never what they did",
+            "maximum": 3650,
+            "minimum": 31,
+            "title": "Days the numbers are kept",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "owner"
+          },
           "keep_days": {
             "default": 7,
             "description": "Its answer, files and log. Then they are deleted",
@@ -1636,7 +1669,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "crate": "nuah-comments",
@@ -3712,6 +3745,40 @@
         },
         "type": "object"
       },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-monaco",
+      "defines": [],
+      "description": "Monaco, the editor of VS Code: write code, and compare two texts",
+      "fills": null,
+      "id": "@nuah/monaco",
+      "kind": "plugin",
+      "name": "Monaco",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "languages": [
+              "python",
+              "typescript",
+              "javascript"
+            ]
+          },
+          "extension_point": "code_editor.editor",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "code_editor.editor@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
       "version": "0.1.0"
     },
     {

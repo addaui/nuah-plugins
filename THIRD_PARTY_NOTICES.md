@@ -6,6 +6,10 @@ The plugins in this repository are under the [Apache License 2.0](LICENSE). Some
 
 The built module carries the npm packages `pixi.js` 8.23.0 and `@pixi/3d` 0.1.0 (https://pixijs.com), both MIT. Their license texts are in `crates/nuah-avatar-pixijs3d/browser/LICENSES.txt`.
 
+## Code editor (`crates/nuah-monaco/browser`)
+
+The built module carries parts of the npm package `monaco-editor` 0.58.0 (https://github.com/microsoft/monaco-editor), MIT, (c) Microsoft Corporation, with its icon font. At build time the places where it writes inline styles are changed (`packages/monaco/rewrite.ts`). The license text is in `crates/nuah-monaco/browser/LICENSE-monaco.txt`.
+
 ## Service logos (`crates/nuah-brands/catalogue.json`)
 
 No logo is shipped. The catalogue names icons of **theSVG** (https://github.com/glincker/thesvg, release 4.0.20) with the license that release states for each; an instance fetches one when it is first shown. Only icons whose license allows an unmodified copy to be kept are listed. The logos themselves belong to their owners.

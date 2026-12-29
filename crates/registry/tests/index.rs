@@ -141,6 +141,8 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/editor", Feature),
         ("@nuah/editor-basic", Feature),
         ("@nuah/mermaid", Feature),
+        ("@nuah/code-editor", Feature),
+        ("@nuah/monaco", Feature),
         ("@nuah/excalidraw", Feature),
         ("@nuah/notebook", Feature),
         ("@nuah/python", Feature),

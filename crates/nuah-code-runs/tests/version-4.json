@@ -1,0 +1,51 @@
+{
+  "version": 4,
+  "collections": {
+    "code_runs.runs": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "One run of code: whose it is, what became of it, and until when that is kept. Never the code itself, only its SHA-256",
+      "required": ["owner", "state", "runtime", "code_hash", "limits", "asked", "until"],
+      "properties": {
+        "owner": {"type": "string", "index": true},
+        "through": {"type": "string", "description": "The key or other way the owner came in by"},
+        "state": {"type": "string", "index": true, "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]},
+        "of": {"type": "object", "description": "Whose kept code it was: the plugin that keeps it, and what it calls it", "additionalProperties": false, "properties": {"by": {"type": "string"}, "id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "integer"}}},
+        "how": {"type": "string", "enum": ["load", "call"]},
+        "list": {"type": "string", "description": "The list of packages it had"},
+        "began": {"type": "boolean", "description": "Written before its room is started"},
+        "runtime": {"type": "string", "maxLength": 20},
+        "code_hash": {"type": "string"},
+        "limits": {"type": "object", "additionalProperties": {"type": "number"}},
+        "reach": {"type": "array", "items": {"type": "string"}},
+        "versions": {"type": "object", "additionalProperties": {"type": "string"}},
+        "limit": {"type": "string", "description": "The limit that ended it"},
+        "reason": {"type": "string"},
+        "why": {"type": "string", "description": "In words, and never a line of the code"},
+        "code": {"type": "integer", "description": "What its program ended with"},
+        "answer": {},
+        "none": {"type": "boolean", "description": "The code had nothing to call; what it printed is its answer"},
+        "log": {"type": "string"},
+        "stamps": {"type": "array", "description": "When its lines were printed: pairs of the line, counted from 0, and milliseconds since 1970", "items": {"type": "array", "items": {"type": "integer"}}},
+        "since": {"type": "integer", "description": "When its turn came"},
+        "cut": {"type": "boolean"},
+        "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "pieces": {"type": "integer"}}}},
+        "ms": {"type": "integer", "description": "How long its room was there"},
+        "times": {"type": "object", "description": "Milliseconds in the line, until the code began, in the code, and until what it left was kept", "additionalProperties": false, "properties": {"wait": {"type": "integer"}, "load": {"type": "integer"}, "run": {"type": "integer"}, "reply": {"type": "integer"}}},
+        "memory_mb": {"type": "integer"},
+        "asked": {"type": "integer", "index": true},
+        "until": {"type": "integer", "index": true}
+      }
+    },
+    "code_runs.pieces": {
+      "type": "object",
+      "x-refs": "complete",
+      "description": "A piece of a file a run handed back. It goes with its run",
+      "required": ["run", "data"],
+      "properties": {
+        "run": {"type": "string", "x-ref": {"to": "code_runs.runs", "as": "part_of"}},
+        "data": {"type": "string"}
+      }
+    }
+  }
+}

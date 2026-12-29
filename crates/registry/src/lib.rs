@@ -69,6 +69,8 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-editor", Arc::new(nuah_editor::Editor)),
         ("nuah-editor-basic", Arc::new(nuah_editor_basic::EditorBasic)),
         ("nuah-mermaid", Arc::new(nuah_mermaid::Mermaid)),
+        ("nuah-code-editor", Arc::new(nuah_code_editor::CodeEditor)),
+        ("nuah-monaco", Arc::new(nuah_monaco::Monaco)),
         ("nuah-excalidraw", Arc::new(nuah_excalidraw::Excalidraw)),
         ("nuah-notebook", Arc::new(nuah_notebook::Notebook)),
         ("nuah-python", Arc::new(nuah_python::Python)),

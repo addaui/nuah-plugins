@@ -6,6 +6,7 @@
 //! itself and with no right of the person, so somebody who came in with a key can start one. Nothing is repeated: a run nobody can account
 //! for after a restart is `unknown`.
 #![recursion_limit = "256"]
+mod counts;
 mod manifest;
 mod work;
 
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 
 pub const RUNS: &str = "code_runs.runs";
 pub const PIECES: &str = "code_runs.pieces";
+pub const COUNTS: &str = "code_runs.counts";
 /// What the rooms of this plugin are called, so that those of an earlier life are known.
 const ROOM: &str = "run-";
 const DAY: i64 = 86_400_000;
@@ -312,6 +314,8 @@ fn stop(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
 
 /// End what an earlier life left, and what is older than it is kept.
 fn tidy(going: &Going, cx: &Outbound) -> Result<Value> {
+    // what an earlier version wrote is counted before any of it is deleted
+    while cx.call_as_self("code_runs.settle", json!({}))?["more"] == true {}
     let old = cx.call_as_self("code_runs.old", json!({}))?;
     let list = |k: &str| -> Vec<String> { old[k].as_array().into_iter().flatten().filter_map(|r| r.as_str().map(String::from)).collect() };
     // the rooms first: nothing of a run goes on once it is said how it ended
@@ -393,15 +397,24 @@ impl Plugin for CodeRuns {
             if state != text(&v, "state") {
                 v["why"] = json!(lost(&v).1);
             }
-            for k in ["owner", "began", "asked"] {
+            for k in ["owner", "began", "asked", "kind", "kept"] {
                 v.as_object_mut().map(|o| o.remove(k));
             }
             (v["run"], v["state"], v["started"]) = (json!(d.id), json!(state), d.body["asked"].clone());
             Ok(v)
         });
         let going = g(self);
-        b.op("code_runs.list", move |tx, _| {
-            let mine = tx.query(RUNS, &Query::new().eq("owner", tx.who().subject.clone()).desc("asked").limit(200))?.items;
+        b.op("code_runs.list", move |tx, i| {
+            let most = i["limit"].as_u64().unwrap_or(200) as usize;
+            let mut q = Query::new().eq("owner", tx.who().subject.clone()).desc("asked").limit(most + 1);
+            for (field, asked) in [("kind", "kind"), ("kept", "of")] {
+                if let Some(v) = i[asked].as_str() {
+                    q = q.eq(field, v);
+                }
+            }
+            let mut mine = tx.query(RUNS, &q)?.items;
+            let more = mine.len() > most;
+            mine.truncate(most);
             let show = |d: &Doc| {
                 let mut v = json!({"run": d.id, "state": going.state(d), "started": d.body["asked"]});
                 for k in ["runtime", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until", "of", "how"] {
@@ -411,8 +424,10 @@ impl Plugin for CodeRuns {
                 }
                 v
             };
-            Ok(json!({"runs": mine.iter().map(show).collect::<Vec<_>>()}))
+            Ok(json!({"runs": mine.iter().map(show).collect::<Vec<_>>(), "more": more}))
         });
+        b.op("code_runs.stats", |tx, i| counts::stats(tx, i["days"].as_i64().unwrap_or(7)));
+        b.op("code_runs.settle", |tx, _| counts::settle(tx));
         b.op("code_runs.file", |tx, i| {
             let d = own(tx, text(&i, "run"))?;
             let index = i["index"].as_u64().unwrap_or(0);
@@ -447,7 +462,9 @@ impl Plugin for CodeRuns {
             for (k, v) in i["set"].as_object().into_iter().flatten() {
                 body[k] = v.clone();
             }
+            counts::sort(&mut body);
             if is_over(text(&body, "state")) {
+                counts::add(tx, &body)?;
                 body["until"] = json!(tx.now() + tx.settings()["keep_days"].as_i64().unwrap_or(7) * DAY);
             }
             if new && !body["of"].is_null() {
@@ -482,6 +499,8 @@ impl Plugin for CodeRuns {
             let (state, why) = lost(&d.body);
             (d.body["state"], d.body["why"], d.body["reason"]) = (json!(state), json!(why), json!("restarted"));
             d.body["until"] = json!(tx.now() + tx.settings()["keep_days"].as_i64().unwrap_or(7) * DAY);
+            counts::sort(&mut d.body);
+            counts::add(tx, &d.body)?;
             tx.put(RUNS, &d.id, d.body.clone(), Expect::Any)?;
             tell(tx, &d.id, &d.body)?;
             Ok(json!({}))
