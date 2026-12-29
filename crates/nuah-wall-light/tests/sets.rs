@@ -64,6 +64,7 @@ fn with(set: &str, room: &str, code: &str) -> Start {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn what_one_room_made_others_can_use() {
     let mut t = talk();
     made(&mut t, "maker", "os.mkdir('packages/sub'); os.chmod('packages/sub', 0o777); open('packages/sub/run','w').write('x'); os.chmod('packages/sub/run', 0o755); os.chmod('packages/greet.py', 0)");
@@ -100,6 +101,7 @@ fn what_one_room_made_others_can_use() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_set_cannot_be_written_from_a_run() {
     let mut t = talk();
     made(&mut t, "w-maker", "");
@@ -115,6 +117,7 @@ print('end')";
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_half_fetched_set_is_never_used() {
     let mut t = talk();
     // still fetching
@@ -170,6 +173,7 @@ fn a_half_fetched_set_is_never_used() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn only_plain_files_become_a_set() {
     let mut t = talk();
     for (room, more) in [
@@ -240,6 +244,7 @@ fn only_plain_files_become_a_set() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn two_that_make_the_same_set_agree_and_a_set_in_use_stays() {
     let mut t = talk();
     made(&mut t, "first", "");
@@ -269,6 +274,7 @@ fn two_that_make_the_same_set_agree_and_a_set_in_use_stays() {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn the_store_must_be_on_the_disk_of_the_rooms() {
     let mut c = config("/tmp/elsewhere");
     c.store = "/dev/shm/store".into();

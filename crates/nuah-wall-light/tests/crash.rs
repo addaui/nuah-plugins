@@ -16,6 +16,7 @@ fn hand() -> Child {
 }
 
 #[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn after_a_crash_rooms_are_listed_and_do_not_run() {
     let socket = Path::new("/tmp/crash.sock");
     let mut first = hand();
