@@ -1513,6 +1513,9 @@
         "extension_points": [
           "runtimes.runtime@^1"
         ],
+        "optional": [
+          "emit"
+        ],
         "plugins": [],
         "ports": []
       },

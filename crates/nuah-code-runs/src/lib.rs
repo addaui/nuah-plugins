@@ -347,7 +347,8 @@ fn own(tx: &Tx, run: &str) -> Result<Doc> {
     tx.get(RUNS, run)?.filter(|d| d.body["owner"] == json!(tx.who().subject)).ok_or_else(|| Error::not_found("run"))
 }
 
-/// Tell that a run ended: how, and never what it said.
+/// Tell that a run ended: how, and never what it said. Where it may not tell, a run of the person's own ends all the same; a plugin whose code
+/// ran would wait for ever, so for those nothing begins there.
 fn tell(tx: &mut Tx, run: &str, body: &Value) -> Result<()> {
     if !is_over(text(body, "state")) {
         return Ok(());
@@ -358,7 +359,8 @@ fn tell(tx: &mut Tx, run: &str, body: &Value) -> Result<()> {
             news[k] = v.clone();
         }
     }
-    tx.emit("code_runs.ended", Audience::subject(text(body, "owner")), news)
+    let told = tx.emit("code_runs.ended", Audience::subject(text(body, "owner")), news);
+    if body["of"].is_null() { Ok(()) } else { told }
 }
 
 impl Plugin for CodeRuns {
@@ -447,6 +449,10 @@ impl Plugin for CodeRuns {
             }
             if is_over(text(&body, "state")) {
                 body["until"] = json!(tx.now() + tx.settings()["keep_days"].as_i64().unwrap_or(7) * DAY);
+            }
+            if new && !body["of"].is_null() {
+                let news = json!({"run": run, "owner": body["owner"], "of": body["of"], "how": body["how"]});
+                tx.emit("code_runs.began", Audience::subject(text(&body, "owner")), news).map_err(|_| refusal(Category::Unsupported, "no_news", "Code runs may not tell of their end here. Whoever looks after this server has to give @nuah/code-runs the right “emit”"))?;
             }
             tx.put(RUNS, run, body.clone(), if new { Expect::Absent } else { Expect::Any })?;
             tell(tx, run, &body)?;

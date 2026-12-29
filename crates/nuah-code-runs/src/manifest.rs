@@ -38,6 +38,7 @@ pub(crate) fn manifest() -> Manifest {
         in_list.insert(k.into(), shown[k].clone());
     }
     let news: Map<String, Value> = NEWS.iter().map(|k| (k.to_string(), shown[k].clone())).collect();
+    let began = json!({"run": shown["run"], "owner": shown["owner"], "of": shown["of"], "how": shown["how"]});
     let mut shown = shown;
     shown.as_object_mut().map(|o| o.remove("owner"));
     let mut piece = file;
@@ -56,6 +57,7 @@ pub(crate) fn manifest() -> Manifest {
         ("no_runtime", "There is no such language here"),
         ("script", "The list of packages at the top of the code cannot be read"),
         ("package", "Something named is not a package"),
+        ("no_news", "This plugin may not tell of the end of a run here, and the caller needs that"),
         ("file_name", "A file has a name that is not possible, or it is there twice"),
         ("file", "A file has neither an id nor content"),
         ("no_file", "There is no such file"),
@@ -83,7 +85,7 @@ pub(crate) fn manifest() -> Manifest {
     serde_json::from_value(json!({
         "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.4.0", "name": "Code runs", "namespaces": ["code_runs"],
         "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
-        "requires": {"capabilities": ["call:runtimes.runtime", "serve", "emit"], "extension_points": ["runtimes.runtime@^1"]},
+        "requires": {"capabilities": ["call:runtimes.runtime", "serve", "emit"], "optional": ["emit"], "extension_points": ["runtimes.runtime@^1"]},
         "imports": {
             "walls": {"plugin": "@nuah/walls", "version": ">=0.1.0, <1.0.0", "operations": ["walls.start", "walls.follow", "walls.stop", "walls.collect", "walls.remove", "walls.rooms"]},
             "egress": {"plugin": "@nuah/egress", "version": ">=0.1.0, <1.0.0", "operations": ["egress.open", "egress.close"]},
@@ -97,7 +99,8 @@ pub(crate) fn manifest() -> Manifest {
             "code_runs.clear": {"description": "Delete runs that were kept long enough", "default": ["admin", "plugin:@nuah/code-runs"]},
             "code_runs.write": {"description": "Write down what becomes of a run (only this plugin)", "default": ["plugin:@nuah/code-runs"]}},
         "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/code-runs.json")).expect("the schema file is JSON")},
-        "events": {"code_runs.ended": {"description": "A run ended: how, how long and with how much memory; never what it answered or printed. Of kept code also whose code it was", "data": obj(news.into(), &["run", "owner", "state"])}},
+        "events": {"code_runs.began": {"description": "Code that a plugin keeps began to run", "data": obj(began, &["run", "owner", "of", "how"])},
+            "code_runs.ended": {"description": "A run ended: how, how long and with how much memory; never what it answered or printed. Of kept code also whose code it was", "data": obj(news.into(), &["run", "owner", "state"])}},
         "operations": {
             "code_runs.start": {"kind": "outbound", "permission": "code_runs.use", "description": "Run code once. Python: `def main(input, files)`; TypeScript: `export default (input, files) =>`; without either, what it prints is the answer. It reaches only the addresses in `reach`. Answers the run at once; `code_runs.look` follows it",
                 "input": obj(json!({"runtime": {"type": "string", "minLength": 1, "maxLength": 20, "description": "python or node"}, "code": {"type": "string", "minLength": 1, "maxLength": nuah_runtimes::ANSWER},

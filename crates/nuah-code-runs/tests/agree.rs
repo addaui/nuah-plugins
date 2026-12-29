@@ -5,8 +5,7 @@ use nuah_kernel::*;
 use serde_json::json;
 use std::sync::Arc;
 
-#[test]
-fn they_start_together_and_say_what_is_missing() {
+fn core(may: fn(&str) -> bool) -> Core {
     let plugins: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(AdapterMemory), Arc::new(PolicyRoles), Arc::new(AuthLocal), Arc::new(StdClock), Arc::new(StdIds), Arc::new(nuah_egress::Egress), Arc::new(nuah_walls::Walls),
         Arc::new(nuah_wall_light::WallLight), Arc::new(nuah_runtimes::Runtimes), Arc::new(nuah_runtime_python::RuntimePython), Arc::new(nuah_runtime_node::RuntimeNode),
@@ -15,9 +14,23 @@ fn they_start_together_and_say_what_is_missing() {
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let mut p = Profile { name: "test".into(), enabled: manifests.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
     for m in &manifests {
-        p.grants.insert(m.id.clone(), nuah_kernel::asks(m, manifests.iter()).into_iter().map(|a| a.grant).collect());
+        p.grants.insert(m.id.clone(), nuah_kernel::asks(m, manifests.iter()).into_iter().map(|a| a.grant).filter(|g| may(g)).collect());
     }
-    let core = Core::start(&Distribution { name: "test".into(), catalog: Catalog(plugins), profile: p }).unwrap_or_else(|e| panic!("{e:#?}"));
+    Core::start(&Distribution { name: "test".into(), catalog: Catalog(plugins), profile: p }).unwrap_or_else(|e| panic!("{e:#?}"))
+}
+
+/// An instance from before it told of the end of a run did not give it that right. It starts all the same, and runs.
+#[test]
+fn without_the_right_to_tell_it_runs_all_the_same() {
+    runs_and_says_what_is_missing(core(|g| g != "emit"));
+}
+
+#[test]
+fn they_start_together_and_say_what_is_missing() {
+    runs_and_says_what_is_missing(core(|_| true));
+}
+
+fn runs_and_says_what_is_missing(core: Core) {
     let ada = Identity::new("ada", "ada", &["member"]);
     let ask = |op: &str, i: serde_json::Value| core.call_as(&ada, op, i, None).map(|r| r.output);
     let code = json!({"runtime": "python", "code": "print(1)"});
