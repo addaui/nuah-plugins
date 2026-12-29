@@ -3336,6 +3336,67 @@
       "version": "0.2.0"
     },
     {
+      "crate": "nuah-github-app",
+      "defines": [],
+      "description": "Sign in to GitHub with a button, and give a plugin the operator named a pass for one repository, for as long as one send",
+      "fills": null,
+      "id": "@nuah/github-app",
+      "kind": "plugin",
+      "name": "GitHub sign-in",
+      "operations": [
+        "githubapp.about",
+        "githubapp.app.drop",
+        "githubapp.app.exchange",
+        "githubapp.app.keep",
+        "githubapp.app.pass",
+        "githubapp.app.sign_out",
+        "githubapp.drop",
+        "githubapp.ended",
+        "githubapp.finish",
+        "githubapp.forget",
+        "githubapp.holds",
+        "githubapp.keep",
+        "githubapp.pass",
+        "githubapp.pass.end",
+        "githubapp.permit",
+        "githubapp.permit.take",
+        "githubapp.repos",
+        "githubapp.setup",
+        "githubapp.sign_in",
+        "githubapp.sign_out",
+        "githubapp.state.take"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": [
+          "secrets",
+          "net"
+        ]
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "wait_seconds": {
+            "default": 20,
+            "maximum": 60,
+            "minimum": 1,
+            "title": "Seconds to wait for GitHub",
+            "type": "integer",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-history",
       "defines": [
         "history.event",

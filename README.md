@@ -20,6 +20,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-connections` | `connections` | The services a person connected, in one list; each kind keeps its own key (`connections.kind`) |
 | `nuah-connection-web-address` | `connection-web-address` | A web address with an optional key, as a connection |
 | `nuah-github` | `github` | Read your repositories, files, issues and pull requests at GitHub, with a token of your own |
+| `nuah-github-app` | `githubapp` | Sign in to GitHub with a button, and give the plugin that sends a pass for one repository |
 | `nuah-telegram` | `telegram` | One Telegram bot of your own: it tells you things and passes on what you write to it |
 | `nuah-usage` | `usage, budgets` | What was used of anything, and limits that stop spending; two plugins |
 | `nuah-websearch` | `websearch` | Ask the web, get links, from the providers an administrator chose (`websearch.provider`); Tavily, Brave, Exa and Parallel as plugins |
