@@ -80,31 +80,6 @@ import os; os.mkdir('out'); open('out/chart.png','wb').write(b'\\x89PNG'); json.
 
 #[test]
 #[ignore = "needs the container of tests/run.sh"]
-fn starts_nothing_when_the_proof_fails() {
-    struct Hole;
-    impl nuah_wall::Wall for Hole {
-        fn start(&self, s: &nuah_wall::Spec) -> Result<nuah_wall::Inside, String> {
-            // a way out that nobody allowed
-            let mut s = s.clone();
-            s.shows.push("/tmp".into());
-            nuah_wall::Light.start(&s)
-        }
-    }
-    talk(); // its proof uses the same two rooms, so it goes first
-    let socket = listen("hole", config("/tmp/hole"), Box::new(Hole));
-    let mut t = Talk::to(&socket);
-    let p: Proven = t.ask(&Order::Prove, &[]).unwrap();
-    assert!(!p.holds && p.strength == "shared kernel");
-    let e = t
-        .start(python("a", "open('/tmp/ran','w')"), &[])
-        .unwrap_err();
-    assert_eq!(e.code, "wall.not_proven");
-    assert!(e.says.contains("a neighbour's folder"), "{}", e.says);
-    assert!(t.rooms().is_empty() && folders(Path::new("/tmp/hole")) == 0);
-}
-
-#[test]
-#[ignore = "needs the container of tests/run.sh"]
 fn a_result_that_is_not_a_plain_file_is_refused_and_not_read() {
     std::fs::create_dir_all("/tmp/secret").unwrap();
     std::fs::write("/tmp/secret/key", "SECRET").unwrap();

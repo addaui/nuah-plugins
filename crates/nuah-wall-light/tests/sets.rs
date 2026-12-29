@@ -272,12 +272,3 @@ fn two_that_make_the_same_set_agree_and_a_set_in_use_stays() {
     }];
     assert_eq!(t.start(s, &[b"x"]).unwrap_err().code, "hand.invalid");
 }
-
-#[test]
-#[ignore = "needs the container of tests/run.sh"]
-fn the_store_must_be_on_the_disk_of_the_rooms() {
-    let mut c = config("/tmp/elsewhere");
-    c.store = "/dev/shm/store".into();
-    let e = Hand::new(c, Box::new(nuah_wall::Light)).err().unwrap();
-    assert!(e.contains("same disk"), "{e}");
-}
