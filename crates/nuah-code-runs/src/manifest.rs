@@ -21,8 +21,9 @@ pub(crate) fn manifest() -> Manifest {
     let versions = json!({"type": "object", "additionalProperties": text});
     let file = json!({"name": text, "type": text, "size": int, "pieces": int});
     let times = obj(json!({"wait": int, "load": int, "run": int, "reply": int}), &["wait", "load", "run", "reply"]);
+    let stamps = json!({"type": "array", "items": {"type": "array", "items": int}, "description": "When the lines in `log` were printed: pairs of the line, counted from 0 over the whole log, and milliseconds since 1970. A line without one came with the line before it, at most a tenth of a second later"});
     let shown = json!({"run": id, "state": state, "runtime": text, "started": int, "until": int, "through": text, "code_hash": text, "limits": any, "reach": {"type": "array", "items": text},
-        "versions": versions, "limit": text, "reason": {"type": "string", "description": ENDS}, "why": text, "code": int, "answer": json_value("What the code answered"), "none": yes, "log": text, "cut": yes,
+        "versions": versions, "limit": text, "reason": {"type": "string", "description": ENDS}, "why": text, "code": int, "answer": json_value("What the code answered"), "none": yes, "log": text, "stamps": stamps, "since": {"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64, "description": "When its turn came, in milliseconds since 1970"}, "cut": yes,
         "files": {"type": "array", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "ms": int, "times": times, "memory_mb": int, "place": int, "next": int});
     let mut in_list = Map::new();
     for k in ["run", "state", "runtime", "started", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until"] {
@@ -69,7 +70,7 @@ pub(crate) fn manifest() -> Manifest {
     tidy["permission"] = json!("code_runs.clear");
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.2.0", "name": "Code runs", "namespaces": ["code_runs"],
+        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.3.0", "name": "Code runs", "namespaces": ["code_runs"],
         "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
         "requires": {"capabilities": ["call:runtimes.runtime", "serve"], "extension_points": ["runtimes.runtime@^1"]},
         "imports": {
@@ -90,7 +91,7 @@ pub(crate) fn manifest() -> Manifest {
                     "packages": texts(50, 200), "input": json_value("Handed to the code as it is"), "reach": texts(100, 260), "limits": obj(limits.into(), &[]),
                     "files": {"type": "array", "maxItems": 50, "description": "Put beside the code. `file` is the id of a file of yours, `data` its content in base64", "items": obj(json!({"name": {"type": "string", "minLength": 1, "maxLength": 200}, "file": id, "data": text}), &["name"])}}), &["runtime", "code"]),
                 "output": of_run, "effects": {"changes": "Begins a run", "external": "Fetches packages and starts the code, which may call the addresses named", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes"}, "reasons": why},
-            "code_runs.look": {"kind": "outbound", "permission": "code_runs.use", "description": "Where a run is: its state, what it printed after `from`, and at the end its answer and files. Waits for news at most `wait_ms`. Shortly after the end `why` tells more than is kept",
+            "code_runs.look": {"kind": "outbound", "permission": "code_runs.use", "description": "Where a run is: its state, what it printed after `from` and when, and at the end its answer and files. Waits for news at most `wait_ms`. Shortly after the end `why` tells more than is kept",
                 "input": obj(json!({"run": id, "from": int, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 50000}}), &["run"]), "output": obj(shown.clone(), &["run", "state", "log", "next", "cut"]), "effects": effects("Nothing", "Nothing", "safe")},
             "code_runs.stop": {"kind": "outbound", "permission": "code_runs.use", "description": "Stop a run, whether it waits, fetches packages or runs. One that ended stays as it is", "input": of_run, "output": obj(json!({"state": state}), &["state"]), "effects": effects("Ends the run", "Ends the programs of its room", "safe")},
             "code_runs.get": {"kind": "query", "permission": "code_runs.use", "description": "What is kept about a run", "input": of_run, "output": obj(shown.clone(), &["run", "state"])},

@@ -70,7 +70,8 @@ impl Plugin for Walls {
         let limits = obj(json!({"cores": {"type": "number"}, "memory_mb": int, "ms": int, "disk_mb": int, "processes": int}), &["cores", "memory_mb", "ms", "disk_mb", "processes"]);
         let ended = json!({"type": ["object", "null"], "additionalProperties": false, "required": ["code", "limit", "ms", "memory_mb"], "properties": {"code": {"type": ["integer", "null"], "minimum": 0, "maximum": 255, "description": "Null when a signal ended it"},
             "limit": {"type": ["string", "null"], "description": "time, memory, disk or processes"}, "ms": int, "memory_mb": int}});
-        let state = obj(json!({"state": text, "log": text, "next": int, "cut": {"type": "boolean"}, "ended": ended}), &["state", "log", "next", "cut", "ended"]);
+        let stamps = json!({"type": "array", "description": "When the lines that begin in `log` were printed: pairs of the line, counted from 0 over all that was printed, and milliseconds since 1970. A line without one came with the line before it, at most a tenth of a second later", "items": {"type": "array", "items": int}});
+        let state = obj(json!({"state": text, "log": text, "stamps": stamps, "next": int, "cut": {"type": "boolean"}, "ended": ended}), &["state", "log", "next", "cut", "ended"]);
         let room = obj(json!({"room": name}), &["room"]);
         let strength = json!({"type": "string", "enum": ["shared kernel", "own kernel"]});
         let tried = json!({"type": "array", "items": obj(json!({"what": text, "held": {"type": "boolean"}}), &["what", "held"])});
@@ -87,7 +88,7 @@ impl Plugin for Walls {
             obj(json!({"plugin": text, "strength": strength, "gaps": texts, "holds": {"type": "boolean"}, "tried": tried, "kernel": text}), &["plugin", "strength", "gaps", "holds", "tried", "kernel"]), "Nothing", None, "safe");
         about["permission"] = json!("walls.see");
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/walls", "publisher": "nuah", "version": "0.1.0", "name": "Walls", "namespaces": ["walls"],
+            "manifest": 2, "id": "@nuah/walls", "publisher": "nuah", "version": "0.2.0", "name": "Walls", "namespaces": ["walls"],
             "description": "Starts foreign code behind the wall an operator chose, for the plugins that have checked whose it is",
             "requires": {"capabilities": ["call:walls.wall"], "extension_points": ["walls.wall@^1"]},
             "defines": {"extension_points": {"walls.wall": {"policy": "first", "version": "1.0.0", "input": none, "output": none,

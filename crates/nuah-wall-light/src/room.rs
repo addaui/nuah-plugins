@@ -7,14 +7,45 @@ use std::io::{Read, Result as Io};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::ExitStatusExt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
 struct Now {
     log: Vec<u8>,
+    stamps: Stamps,
     cut: bool,
     asked_to_stop: bool,
     ended: Option<Ended>,
+}
+/// When lines came. Many of them share one stamp, so that the list stays short whatever a program prints.
+#[derive(Default)]
+struct Stamps {
+    /// Where the line begins in the log, which one it is, and when it came.
+    all: Vec<(usize, u64, i64)>,
+    lines: u64,
+    in_line: bool,
+}
+impl Stamps {
+    /// From this many on, one for each tenth of a second.
+    const MANY: usize = 4000;
+    fn add(&mut self, at: usize, new: &[u8], now: i64) {
+        let ends = |b: &&u8| **b == b'\n';
+        // where the first line of these begins, if one does
+        let first = if self.in_line { new.iter().position(|b| *b == b'\n').map(|i| i + 1) } else { Some(0) };
+        if let Some(i) = first.filter(|i| *i < new.len()) {
+            let least = if self.all.len() < Self::MANY { 1 } else { 100 };
+            if self.all.last().is_none_or(|l| now - l.2 >= least) {
+                self.all.push((at + i, self.lines + u64::from(self.in_line), now));
+            }
+        }
+        self.lines += new.iter().filter(ends).count() as u64;
+        if let Some(last) = new.last() {
+            self.in_line = *last != b'\n';
+        }
+    }
+    fn between(&self, from: usize, to: usize) -> Vec<(u64, i64)> {
+        self.all.iter().filter(|s| (from..to).contains(&s.0)).map(|s| (s.1, s.2)).collect()
+    }
 }
 #[derive(Default)]
 struct Shared {
@@ -57,10 +88,12 @@ impl Room {
                 new = &new[..e.valid_up_to()];
             }
         }
+        let next = from.min(now.log.len()) + new.len();
         State {
             state: name(&now).into(),
             log: String::from_utf8_lossy(new).into_owned(),
-            next: (from.min(now.log.len()) + new.len()) as u64,
+            next: next as u64,
+            stamps: now.stamps.between(from, next),
             cut: now.cut,
             ended: now.ended.clone(),
         }
@@ -177,9 +210,12 @@ fn run(
 fn read(mut from: std::io::PipeReader, most: usize, shared: &Shared) {
     let mut b = [0; 16 << 10];
     while let Ok(n @ 1..) = from.read(&mut b) {
+        let came = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
         let mut now = shared.now();
-        let room = most - now.log.len();
-        now.log.extend_from_slice(&b[..n.min(room)]);
+        let (at, room) = (now.log.len(), most - now.log.len());
+        let kept = &b[..n.min(room)];
+        now.stamps.add(at, kept, came);
+        now.log.extend_from_slice(kept);
         now.cut |= n > room;
         shared.changed.notify_all();
     }

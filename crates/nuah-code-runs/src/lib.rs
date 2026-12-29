@@ -58,6 +58,10 @@ struct Now {
     /// Its room was started.
     room: bool,
     log: String,
+    /// When its lines were printed, as the wall says it: `[line, milliseconds since 1970]`.
+    stamps: Vec<Value>,
+    /// When its turn came.
+    since: Option<i64>,
     cut: bool,
     stop: bool,
     /// Somebody is writing down how it ended.
@@ -228,6 +232,7 @@ fn look(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
     let mut kept = get()?;
     let from = i["from"].as_u64().unwrap_or(0) as usize;
     let (mut log, mut cut) = (text(&kept, "log").to_string(), kept["cut"] == true);
+    let mut stamps = kept["stamps"].as_array().cloned();
     if let Some(one) = going.get(run) {
         let until = Instant::now() + Duration::from_millis(i["wait_ms"].as_u64().unwrap_or(0));
         let mut n = hold(&one.0);
@@ -236,6 +241,8 @@ fn look(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
         }
         let over = is_over(&n.state);
         (log, cut) = (n.log.clone(), n.cut);
+        stamps = n.since.map(|_| n.stamps.clone());
+        let since = n.since;
         let (state, place, said) = (n.state.clone(), n.place, n.said.clone());
         drop(n);
         if over {
@@ -245,6 +252,9 @@ fn look(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
             }
         } else {
             kept["state"] = json!(state);
+            if let Some(s) = since {
+                kept["since"] = json!(s);
+            }
             if let Some(p) = place.filter(|_| state == "waiting") {
                 kept["place"] = json!(p);
             }
@@ -254,7 +264,14 @@ fn look(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
         kept["answer"] = json!(log.trim_end());
     }
     kept.as_object_mut().map(|o| o.remove("none"));
-    kept["log"] = json!(tail(&log, from));
+    let rest = tail(&log, from);
+    if let Some(all) = stamps {
+        // the lines that begin in what is told
+        let before = &log[..log.len() - rest.len()];
+        let first = before.matches('\n').count() + usize::from(!before.is_empty() && !before.ends_with('\n'));
+        kept["stamps"] = all.into_iter().filter(|s| s[0].as_u64().unwrap_or(0) >= first as u64).collect();
+    }
+    kept["log"] = json!(rest);
     kept["next"] = json!(log.len());
     kept["cut"] = json!(cut);
     Ok(kept)

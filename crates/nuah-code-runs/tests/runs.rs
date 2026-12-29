@@ -266,6 +266,39 @@ fn it_says_where_the_time_went() {
 
 #[test]
 #[ignore = "needs the container of tests/run.sh"]
+fn it_says_when_each_line_was_printed() {
+    let r = rig();
+    let python = "import sys, time\nprint('a')\nprint('b')\ntime.sleep(0.4)\nsys.stdout.write('c')\ntime.sleep(0.3)\nsys.stdout.write('c\\n')\ntime.sleep(0.3)\nprint('d')";
+    let node = "const w = ms => new Promise(r => setTimeout(r, ms))\nconsole.log('a\\nb')\nawait w(400)\nprocess.stdout.write('c')\nawait w(300)\nprocess.stdout.write('c\\n')\nawait w(300)\nconsole.log('d')";
+    for (runtime, code) in [("python", python), ("node", node)] {
+        let run = r.ada("code_runs.start", json!({"runtime": runtime, "code": code})).unwrap()["run"].as_str().unwrap().to_string();
+        // while it goes on they are there too
+        until("its words", || r.look(&run)["log"].as_str().unwrap().starts_with("a\nb\n"));
+        let early = r.look(&run);
+        assert!(early["state"] == "working" && early["stamps"][0][0] == 0 && early["since"].is_i64(), "{early}");
+        let a = r.end(&run);
+        assert_eq!(a["log"], "a\nb\ncc\nd\n");
+        // the time of a line is that of the last stamp at or before it, counted from when its turn came
+        let at = |line: i64| {
+            let all = a["stamps"].as_array().unwrap_or_else(|| panic!("no stamps: {a}"));
+            all.iter().rfind(|s| s[0].as_i64().unwrap() <= line).unwrap()[1].as_i64().unwrap() - a["since"].as_i64().unwrap()
+        };
+        let load = a["times"]["load"].as_i64().unwrap();
+        assert!(at(0) >= load && at(0) < load + 300 && at(1) - at(0) < 100, "{a}");
+        // a line that comes in parts has the time of its first letter
+        assert!((390..600).contains(&(at(2) - at(1))) && (590..900).contains(&(at(3) - at(2))), "{a}");
+        assert_eq!((&r.kept(&run)["stamps"], &r.kept(&run)["since"]), (&a["stamps"], &a["since"]));
+        // who goes on reading gets the stamps of the lines from there on
+        let rest = r.ada("code_runs.look", json!({"run": run, "from": 4})).unwrap();
+        assert!(rest["log"] == "cc\nd\n" && rest["stamps"][0][0] == 2 && rest["stamps"].as_array().unwrap().len() == 2, "{rest}");
+    }
+    // a lot of lines: the list of stamps stays short
+    let a = r.run(json!({"runtime": "python", "code": "import os\nfor i in range(200000): os.write(1, b'x\\n')"}));
+    assert!(a["log"].as_str().unwrap().len() == 400_000 && a["stamps"].as_array().unwrap().len() < 6000, "{} stamps", a["stamps"].as_array().map_or(0, Vec::len));
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_script_without_main_answers_with_its_output() {
     let r = rig();
     for a in [r.python("print(6 * 7)\nopen('out/n.txt', 'w').write('x')"), r.node("import fs from 'node:fs'\nconsole.log(6 * 7)\nfs.writeFileSync('out/n.txt', 'x')")] {

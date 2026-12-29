@@ -85,13 +85,13 @@ pub(crate) fn work(cx: &Outbound, one: &One, run: &str) {
 
 /// Write down how it ended, once: the first who knows says it.
 pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End, marks: &Marks) {
-    let (log, cut) = {
+    let (log, stamps, cut) = {
         let mut n = hold(&one.0);
         if std::mem::replace(&mut n.ending, true) {
             return;
         }
         n.job = None;
-        (n.log.clone(), n.cut)
+        (n.log.clone(), n.since.map(|_| n.stamps.clone()), n.cut)
     };
     let write = || -> Result<()> {
         let mut files = vec![];
@@ -102,7 +102,7 @@ pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End, marks: &Marks) {
             files.push(json!({"name": name, "type": kind(name, bytes), "size": bytes.len(), "pieces": bytes.len().div_ceil(PIECE)}));
         }
         let mut set = e.set.clone();
-        for (k, v) in [("state", json!(e.state)), ("log", json!(log)), ("cut", json!(cut)), ("files", json!(files)), ("reason", json!(e.reason)), ("why", json!(e.why)), ("times", json!(marks.times(cx.now())))] {
+        for (k, v) in [("state", json!(e.state)), ("log", json!(log)), ("stamps", json!(stamps)), ("cut", json!(cut)), ("files", json!(files)), ("reason", json!(e.reason)), ("why", json!(e.why)), ("times", json!(marks.times(cx.now())))] {
             if !v.is_null() {
                 set.insert(k.into(), v);
             }
@@ -178,13 +178,13 @@ fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: 
         drop(one.1.wait_timeout(n, Duration::from_millis(200)));
     }
     marks.begun = Some(cx.now());
-    if let Err(e) = note(json!({"state": "working"})) {
+    if let Err(e) = note(json!({"state": "working", "since": marks.begun})) {
         return End::refused(e);
     }
     {
         let mut n = hold(&one.0);
         if !n.ending {
-            n.state = "working".into();
+            (n.state, n.since) = ("working".into(), marks.begun);
         }
     }
     let mut versions = json!({});
@@ -254,6 +254,7 @@ fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>
         {
             let mut n = hold(&one.0);
             n.log += text(&now, "log");
+            n.stamps.extend(now["stamps"].as_array().into_iter().flatten().cloned());
             n.cut |= now["cut"] == true;
         }
         one.1.notify_all();

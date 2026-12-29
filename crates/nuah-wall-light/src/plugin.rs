@@ -113,7 +113,7 @@ impl Plugin for WallLight {
         let (strength, gaps) = ("shared kernel", vec!["it works on Linux only"]);
         let reasons: serde_json::Map<String, Value> = nuah_walls::WHY.iter().map(|w| (w.0.replace("walls.", "wall-light."), json!(w.1))).collect();
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/wall-light", "publisher": "nuah", "version": "0.1.0", "name": "Light wall", "namespaces": ["wall-light"],
+            "manifest": 2, "id": "@nuah/wall-light", "publisher": "nuah", "version": "0.2.0", "name": "Light wall", "namespaces": ["wall-light"],
             "description": "Keeps foreign code apart with what Linux itself offers. The program `nuah-hand` does it and is reached over a socket. For people you trust: all rooms share one Linux",
             "requires": {"extension_points": ["walls.wall@^1"]},
             "provides": [{"extension_point": "walls.wall", "operations": [OP], "data": {"strength": strength, "gaps": gaps, "op": OP}}],

@@ -92,6 +92,10 @@ pub struct State {
     pub log: String,
     /// Where to go on reading.
     pub next: u64,
+    /// When the lines that begin in `log` were printed: `(line, milliseconds since 1970)`, the lines counted from 0 over all that was printed.
+    /// A line without one came with the line before it, at most a tenth of a second later.
+    #[serde(default)]
+    pub stamps: Vec<(u64, i64)>,
     /// More was printed than is kept.
     pub cut: bool,
     pub ended: Option<Ended>,

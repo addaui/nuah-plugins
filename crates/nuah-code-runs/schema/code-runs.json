@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "collections": {
     "code_runs.runs": {
       "type": "object",
@@ -23,6 +23,8 @@
         "answer": {},
         "none": {"type": "boolean", "description": "The code had nothing to call; what it printed is its answer"},
         "log": {"type": "string"},
+        "stamps": {"type": "array", "description": "When its lines were printed: pairs of the line, counted from 0, and milliseconds since 1970", "items": {"type": "array", "items": {"type": "integer"}}},
+        "since": {"type": "integer", "description": "When its turn came"},
         "cut": {"type": "boolean"},
         "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "pieces": {"type": "integer"}}}},
         "ms": {"type": "integer", "description": "How long its room was there"},
