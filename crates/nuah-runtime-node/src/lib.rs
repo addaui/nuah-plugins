@@ -112,7 +112,7 @@ impl Plugin for RuntimeNode {
     fn manifest(&self) -> Manifest {
         let ns = "runtime-node";
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/runtime-node", "publisher": "nuah", "version": "0.1.0", "name": "Node", "namespaces": [ns],
+            "manifest": 2, "id": "@nuah/runtime-node", "publisher": "nuah", "version": "0.1.1", "name": "Node", "namespaces": [ns],
             "description": "JavaScript and TypeScript on Node 24 for foreign code, with packages from npm",
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
             "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.start"), format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "node", "Node", VERSION, FOLDER)}],

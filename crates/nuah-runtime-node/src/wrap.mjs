@@ -25,11 +25,14 @@ function left(given) {
   if ([...all.values()].reduce((s, b) => s + b.length, 0) > FILES) throw new Problem('files', `The files are larger than ${FILES >> 20} MB together`)
   return all
 }
-let done = false
+// when the code itself began. The clock is taken now: the code may change what `Date` says
+const clock = Date.now
+let began, done = false
 function leave(what, files = new Map()) {
   done = true
+  const over = clock()
   fs.writeFileSync('result.bin', Buffer.concat([...files.values()]))
-  fs.writeFileSync('result.json', JSON.stringify({ ...what, files: [...files].map(([name, b]) => ({ name, size: b.length })) }))
+  fs.writeFileSync('result.json', JSON.stringify({ ...what, began: began ?? over, over, files: [...files].map(([name, b]) => ({ name, size: b.length })) }))
 }
 // said whole to whoever sent the code; what is kept names the kind and the line, never the code
 function broke(e) {
@@ -56,6 +59,7 @@ process.on('exit', code => {
 
 fs.mkdirSync('out', { recursive: true })
 process.argv = [process.argv[0], path.resolve('code.mts')]
+began = clock()
 try {
   const { default: main } = await import(pathToFileURL(path.resolve('code.mts')).href)
   if (typeof main === 'function') {

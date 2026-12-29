@@ -272,7 +272,7 @@ fn stop(going: &Going, cx: &Outbound, i: Value) -> Result<Value> {
     };
     if !room {
         // it waits or fetches packages: what goes on is not begun any more
-        work::end(cx, &one, run, work::End::stopped());
+        work::end(cx, &one, run, work::End::stopped(), &work::Marks::default());
         let _ = cx.call_as_self("limits.give_back", json!({"for": run}));
     }
     let until = Instant::now() + Duration::from_secs(20);
@@ -359,7 +359,7 @@ impl Plugin for CodeRuns {
             let mine = tx.query(RUNS, &Query::new().eq("owner", tx.who().subject.clone()).desc("asked").limit(200))?.items;
             let show = |d: &Doc| {
                 let mut v = json!({"run": d.id, "state": going.state(d), "started": d.body["asked"]});
-                for k in ["runtime", "limit", "ms", "until"] {
+                for k in ["runtime", "through", "limit", "limits", "why", "versions", "ms", "times", "memory_mb", "until"] {
                     if let Some(x) = d.body.get(k) {
                         v[k] = x.clone();
                     }

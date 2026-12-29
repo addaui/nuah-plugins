@@ -240,6 +240,32 @@ fn code_in_answer_out() {
 
 #[test]
 #[ignore = "needs the container of tests/run.sh"]
+fn it_says_where_the_time_went() {
+    let r = rig();
+    for a in [r.python("import time\ntime.sleep(0.6)"), r.node("await new Promise(r => setTimeout(r, 600))")] {
+        let t = |k: &str| a["times"][k].as_u64().unwrap_or_else(|| panic!("{k}: {a}"));
+        assert!((600..1500).contains(&t("run")), "only the code itself: {a}");
+        assert!(t("load") > 0 && t("load") < 3000 && t("reply") < 600 && t("wait") < 600, "{a}");
+        let all = r.ada("code_runs.list", json!({})).unwrap();
+        let one = all["runs"].as_array().unwrap().iter().find(|o| o["run"] == a["run"]).unwrap();
+        assert_eq!((&one["times"], &one["memory_mb"], &one["limits"], &one["ms"]), (&a["times"], &a["memory_mb"], &a["limits"], &a["ms"]));
+        assert!(one.get("log").is_none() && one.get("answer").is_none(), "a list stays short: {one}");
+    }
+    // the room says when its code began, and a room is not believed
+    let lies = "import json, os\nopen('result.bin', 'w').close()\njson.dump({'none': True, 'began': -5, 'over': 9e15, 'files': []}, open('result.json', 'w'))\nos._exit(0)";
+    let a = r.python(lies);
+    let sum: u64 = ["load", "run", "reply"].iter().map(|k| a["times"][k].as_u64().unwrap()).sum();
+    assert!(a["state"] == "done" && sum < 5000, "{a}");
+    // stopped by a limit, it cannot say so any more; what is known is told
+    let a = r.run(json!({"runtime": "python", "code": "while True: pass", "limits": {"ms": 700}}));
+    assert!(a["limit"] == "time" && a["times"]["run"].as_u64().unwrap() >= 600, "{a}");
+    // nothing ran
+    let a = r.run(json!({"runtime": "python", "packages": ["nosuchthing"], "code": "print(1)"}));
+    assert_eq!((&a["times"]["run"], &a["times"]["reply"]), (&json!(0), &json!(0)), "{a}");
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_script_without_main_answers_with_its_output() {
     let r = rig();
     for a in [r.python("print(6 * 7)\nopen('out/n.txt', 'w').write('x')"), r.node("import fs from 'node:fs'\nconsole.log(6 * 7)\nfs.writeFileSync('out/n.txt', 'x')")] {

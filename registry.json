@@ -1631,7 +1631,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-comments",
@@ -4891,7 +4891,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "crate": "nuah-runtime-python",
@@ -4959,7 +4959,7 @@
         },
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "crate": "nuah-runtimes",

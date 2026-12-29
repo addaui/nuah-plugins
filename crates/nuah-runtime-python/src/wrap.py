@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Runs code.py once: calls its `main(input, files)` if there is one, and writes what came of it for whoever started the room.
-import inspect, json, linecache, os, stat, sys, threading, traceback, types, warnings
+import inspect, json, linecache, os, stat, sys, threading, time, traceback, types, warnings
 
 ANSWER, FILES, MOST = int(os.environ.pop("RUN_ANSWER")), int(os.environ.pop("RUN_FILES")), int(os.environ.pop("RUN_COUNT"))
+# when the code itself began. The clock is taken now: the code may change what `time` says
+clock, began = time.time, None
 class Problem(Exception):
     def __init__(self, kind, says, kept=None):
         self.kind, self.says, self.kept = kind, says, kept or says
@@ -32,6 +34,8 @@ def left(given):
     if sum(map(len, all.values())) > FILES: raise Problem("files", f"The files are larger than {FILES >> 20} MB together")
     return all
 def leave(done, files=()):
+    over = int(clock() * 1000)
+    done["began"], done["over"] = began or over, over
     with open("result.bin", "wb") as f:
         for n in files: f.write(files[n])
     done["files"] = [{"name": n, "size": len(files[n])} for n in files]
@@ -53,7 +57,7 @@ def broke_shortly(e):
     return kept
 
 def run():
-    global source
+    global source, began
     source = open("code.py", encoding="utf-8").read()
     # with the file gone, nothing that prints where it broke can print the line itself into the log
     os.unlink("code.py")
@@ -64,6 +68,7 @@ def run():
     code.__file__ = "code.py"
     sys.modules["__main__"], sys.argv = code, ["code.py"]
     threading.excepthook = lambda a: a.exc_value and print("A thread broke:", broke_shortly(a.exc_value), file=sys.stderr)
+    began = int(clock() * 1000)
     exec(compile(source, "code.py", "exec"), code.__dict__)
     main = getattr(code, "main", None)
     takes = len([p for p in inspect.signature(main).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)]) if inspect.isfunction(main) else 0

@@ -160,7 +160,7 @@ impl Plugin for RuntimePython {
     fn manifest(&self) -> Manifest {
         let ns = "runtime-python";
         serde_json::from_value(json!({
-            "manifest": 2, "id": "@nuah/runtime-python", "publisher": "nuah", "version": "0.1.0", "name": "Python", "namespaces": [ns],
+            "manifest": 2, "id": "@nuah/runtime-python", "publisher": "nuah", "version": "0.1.1", "name": "Python", "namespaces": [ns],
             "description": "Python 3.13 for foreign code, with packages from the Python Package Index",
             "requires": {"extension_points": ["runtimes.runtime@^1"]},
             "provides": [{"extension_point": "runtimes.runtime", "operations": [format!("{ns}.start"), format!("{ns}.fetch"), format!("{ns}.read")], "data": nuah_runtimes::data(ns, "python", "Python", VERSION, FOLDER)}],

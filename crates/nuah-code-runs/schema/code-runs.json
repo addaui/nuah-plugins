@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "code_runs.runs": {
       "type": "object",
@@ -25,7 +25,8 @@
         "log": {"type": "string"},
         "cut": {"type": "boolean"},
         "files": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "size": {"type": "integer"}, "pieces": {"type": "integer"}}}},
-        "ms": {"type": "integer"},
+        "ms": {"type": "integer", "description": "How long its room was there"},
+        "times": {"type": "object", "description": "Milliseconds in the line, until the code began, in the code, and until what it left was kept", "additionalProperties": false, "properties": {"wait": {"type": "integer"}, "load": {"type": "integer"}, "run": {"type": "integer"}, "reply": {"type": "integer"}}},
         "memory_mb": {"type": "integer"},
         "asked": {"type": "integer", "index": true},
         "until": {"type": "integer", "index": true}

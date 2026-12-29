@@ -30,6 +30,31 @@ impl End {
     }
 }
 
+/// When what happened, in milliseconds since 1970. `code` is what the room says: when its code began, and when that was over.
+#[derive(Default)]
+pub(crate) struct Marks {
+    asked: i64,
+    begun: Option<i64>,
+    up: Option<i64>,
+    shut: Option<i64>,
+    code: Option<(i64, i64)>,
+}
+impl Marks {
+    /// Where the time went: in the line, until the code began (packages, the room, the language), in the code, and until its room was gone and what it left was kept.
+    fn times(&self, now: i64) -> Option<Value> {
+        let begun = self.begun?;
+        let part = |from: i64, to: i64| (to - from).max(0);
+        let wait = part(self.asked, begun);
+        let Some(up) = self.up else { return Some(json!({"wait": wait, "load": part(begun, now), "run": 0, "reply": 0})) };
+        let up = up.max(begun);
+        let shut = self.shut.unwrap_or(now).max(up);
+        // a room says what it likes; it cannot have begun before it was asked for, nor go on after its end
+        let (from, to) = self.code.map_or((up, shut), |(a, b)| (a.clamp(begun, shut), b.clamp(begun, shut)));
+        let to = to.max(from);
+        Some(json!({"wait": wait, "load": part(begun, from), "run": part(from, to), "reply": part(to, now)}))
+    }
+}
+
 /// The longest a place in the line is held: fetching packages, the run itself and some time around it.
 pub(crate) fn longest(limits: &Value) -> i64 {
     limits["ms"].as_i64().unwrap_or(0) + 3_600_000 + 120_000
@@ -49,16 +74,17 @@ pub(crate) fn clear(cx: &Outbound, room: &str, started: bool, way: bool) {
 pub(crate) fn work(cx: &Outbound, one: &One, run: &str) {
     let room = format!("{ROOM}{run}");
     let (mut started, mut way) = (false, false);
-    let done = go(cx, one, run, &room, &mut started, &mut way);
+    let mut marks = Marks { asked: cx.now(), ..Default::default() };
+    let done = go(cx, one, run, &room, &mut started, &mut way, &mut marks);
     clear(cx, &room, started, way);
-    end(cx, one, run, done);
+    end(cx, one, run, done, &marks);
     if let Err(e) = cx.call_as_self("limits.give_back", json!({"for": run})) {
         cx.log(Level::Warn, "code_runs.place_kept", json!({"run": run, "reason": e.reason}));
     }
 }
 
 /// Write down how it ended, once: the first who knows says it.
-pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End) {
+pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End, marks: &Marks) {
     let (log, cut) = {
         let mut n = hold(&one.0);
         if std::mem::replace(&mut n.ending, true) {
@@ -76,7 +102,7 @@ pub(crate) fn end(cx: &Outbound, one: &One, run: &str, e: End) {
             files.push(json!({"name": name, "type": kind(name, bytes), "size": bytes.len(), "pieces": bytes.len().div_ceil(PIECE)}));
         }
         let mut set = e.set.clone();
-        for (k, v) in [("state", json!(e.state)), ("log", json!(log)), ("cut", json!(cut)), ("files", json!(files)), ("reason", json!(e.reason)), ("why", json!(e.why))] {
+        for (k, v) in [("state", json!(e.state)), ("log", json!(log)), ("cut", json!(cut)), ("files", json!(files)), ("reason", json!(e.reason)), ("why", json!(e.why)), ("times", json!(marks.times(cx.now())))] {
             if !v.is_null() {
                 set.insert(k.into(), v);
             }
@@ -126,7 +152,7 @@ fn kind(name: &str, b: &[u8]) -> &'static str {
     }
 }
 
-fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: &mut bool) -> End {
+fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: &mut bool, marks: &mut Marks) -> End {
     let note = |set: Value| cx.call_as_self("code_runs.note", json!({"run": run, "set": set}));
     let halted = || {
         if hold(&one.0).stop {
@@ -151,6 +177,7 @@ fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: 
         n.place = line["place"].as_u64();
         drop(one.1.wait_timeout(n, Duration::from_millis(200)));
     }
+    marks.begun = Some(cx.now());
     if let Err(e) = note(json!({"state": "working"})) {
         return End::refused(e);
     }
@@ -168,12 +195,12 @@ fn go(cx: &Outbound, one: &One, run: &str, room: &str, started: &mut bool, way: 
             Err(e) => return End::refused(e),
         }
     }
-    let ended = in_room(cx, one, &job, room, set, started, way, &note, &halted);
+    let ended = in_room(cx, one, &job, room, set, started, way, marks, &note, &halted);
     ended.with("versions", versions)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>, started: &mut bool, way: &mut bool, note: &dyn Fn(Value) -> Result<Value>, halted: &dyn Fn() -> Option<End>) -> End {
+fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>, started: &mut bool, way: &mut bool, marks: &mut Marks, note: &dyn Fn(Value) -> Result<Value>, halted: &dyn Fn() -> Option<End>) -> End {
     let limits = &job["limits"];
     let mut order = json!({"room": room, "command": job["command"], "files": job["files"], "env": job["env"], "limits": limits, "results": ["result.json", "result.bin"]});
     if let Some(s) = set {
@@ -210,6 +237,7 @@ fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>
     if let Err(e) = cx.call_as_self("walls.start", order) {
         return if gone(&e) { nobody_knows(e) } else { End::refused(e) };
     }
+    marks.up = Some(cx.now());
     let (mut from, mut asked) = (json!(0), false);
     let ended = loop {
         let halt = halted();
@@ -233,16 +261,17 @@ fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>
             break now["ended"].clone();
         }
     };
+    marks.shut = Some(cx.now());
     let e = match halted().filter(|_| asked) {
         Some(e) => e,
-        None => came_of(cx, room, limits, &ended),
+        None => came_of(cx, room, limits, &ended, marks),
     };
     let e = e.with("ms", ended["ms"].clone()).with("memory_mb", ended["memory_mb"].clone());
     if ended["code"].is_i64() { e.with("code", ended["code"].clone()) } else { e }
 }
 
 /// What the code handed back. The room wrote it, so nothing in it is believed.
-fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value) -> End {
+fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value, marks: &mut Marks) -> End {
     if let Some(limit) = ended["limit"].as_str() {
         let had = match limit {
             "time" => format!("{} seconds", limits["ms"].as_f64().unwrap_or(0.0) / 1000.0),
@@ -264,6 +293,9 @@ fn came_of(cx: &Outbound, room: &str, limits: &Value, ended: &Value) -> End {
             None => End::new("failed", "ended", "Its program was ended by a signal"),
         };
     };
+    if let (Some(a), Some(b)) = (result["began"].as_i64(), result["over"].as_i64()) {
+        marks.code = Some((a, b));
+    }
     if result["problem"].is_object() {
         let p = &result["problem"];
         let known = ["error", "ended", "not_json", "too_big", "files"].into_iter().find(|k| p["kind"] == *k).unwrap_or("error");
