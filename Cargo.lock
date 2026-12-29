@@ -2386,6 +2386,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-templates"
+version = "0.32.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-templates-html"
+version = "0.32.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "nuah-templates",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-triggers"
 version = "0.33.0"
 dependencies = [
@@ -2964,6 +2983,8 @@ dependencies = [
  "nuah-speech",
  "nuah-tasks",
  "nuah-telegram",
+ "nuah-templates",
+ "nuah-templates-html",
  "nuah-triggers",
  "nuah-usage",
  "nuah-wall-light",

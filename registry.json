@@ -5332,6 +5332,70 @@
       "version": "0.4.0"
     },
     {
+      "crate": "nuah-templates",
+      "defines": [
+        "templates.kind",
+        "templates.starter"
+      ],
+      "description": "A person's templates: made once, filled in with words and numbers, with drafts, versions and a lock",
+      "fills": null,
+      "id": "@nuah/templates",
+      "kind": "plugin",
+      "name": "Templates",
+      "operations": [
+        "templates.approve",
+        "templates.draft.drop",
+        "templates.fill",
+        "templates.fork",
+        "templates.get",
+        "templates.list",
+        "templates.lock",
+        "templates.remove",
+        "templates.save",
+        "templates.try",
+        "templates.versions"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "templates.kind@^1",
+          "templates.starter@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-templates-html",
+      "defines": [],
+      "description": "Templates that are one HTML page: the data goes in, and one file that opens without a network comes out",
+      "fills": null,
+      "id": "@nuah/templates-html",
+      "kind": "plugin",
+      "name": "Templates: HTML pages",
+      "operations": [],
+      "provides": [
+        {
+          "extension_point": "templates.kind",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "templates.kind@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-appearance",
       "defines": [],
       "description": "pastel, puffy, round",
