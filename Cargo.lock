@@ -2189,6 +2189,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-run-limits"
+version = "0.29.3"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-runs"
 version = "0.29.3"
 dependencies = [
