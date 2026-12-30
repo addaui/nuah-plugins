@@ -2,7 +2,7 @@
 //! What can be started now, and one worker at a time: a claim is "I am on it", with an end time. The end is looked at when somebody
 //! reads or takes, so a worker that died holds a task no longer than its claim.
 use crate::waits::{self, all, Waits};
-use crate::{answer, answer_one, audience, end_of, entity, find, no_worker, project_of, text, util::ids_of, util::stale, workers, GAP, TASKS};
+use crate::{add_note, answer, answer_one, audience, completed, end_of, entity, find, last_status, no_worker, project_of, text, util::ids_of, util::stale, workers, GAP, TASKS};
 use nuah_kernel::*;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -31,8 +31,12 @@ fn runs(c: &Doc, now: i64) -> bool {
 }
 
 impl State {
-    /// `waiting`, `taken`, or null.
+    /// `waiting`, `taken`, `to_check`, or null.
     pub fn now(&self, d: &Doc) -> Value {
+        let c = &d.body["to_check"];
+        if c.is_object() {
+            return json!({"to_check": {"worker": c["worker"], "try": c["try"]}});
+        }
         if let Some(c) = self.on_it.get(&d.id) {
             return json!({"taken": {"worker": c.body["worker"], "until": c.body["until"], "try": c.body["try"]}});
         }
@@ -85,6 +89,9 @@ impl Field {
         if self.state.on_it.contains_key(&d.id) {
             return Err(taken());
         }
+        if b["to_check"].is_object() {
+            return not("to_check");
+        }
         let blocks = self.state.waits.blocks(d);
         if !blocks.is_empty() {
             return Err(waiting(&blocks));
@@ -111,14 +118,92 @@ impl Field {
     }
 }
 
-pub fn waiting(on: &[i64]) -> Error {
+fn waiting(on: &[i64]) -> Error {
     Error::reason(Category::Conflict, "tasks.waiting", "This task waits for others").with_params(json!({"on": on}))
+}
+
+fn over() -> Error {
+    Error::reason(Category::Conflict, "tasks.claim_over", "This claim is over: somebody else may have the task now")
+}
+
+fn needs_check() -> Error {
+    Error::reason(Category::Conflict, "tasks.needs_check", "Somebody else has to check this task first")
+}
+
+/// The caller is the person, by their own hand: no work under an approval, no key, no plugin in their name.
+fn by_hand(tx: &Tx) -> bool {
+    tx.who().via.is_none() && tx.who().acting_for.is_none()
+}
+
+/// What a change of a task would do to the one who works on it.
+#[derive(Default)]
+pub struct Wants<'a> {
+    /// The column it goes to, when that is another one.
+    pub status: Option<&'a str>,
+    /// Another worker, or a person.
+    pub given: bool,
+    /// Archived or deleted.
+    pub away: bool,
+    pub uncheck: bool,
+}
+
+/// The person's own hand goes past everything, and a claim that still runs ends with it. Anybody else is refused what would take a
+/// task from its worker, start what waits, or finish what needs a check. `body` is the task as it will be saved.
+pub fn guard(tx: &mut Tx, p: &Value, task: &Doc, wants: &Wants, body: &mut Value) -> Result<()> {
+    if wants.status.is_none() && !wants.given && !wants.away && !wants.uncheck {
+        return Ok(());
+    }
+    let claim = match task.body["claim"].as_str() {
+        Some(id) => tx.get(CLAIMS, id)?.filter(|c| runs(c, tx.now())),
+        None => None,
+    };
+    if by_hand(tx) {
+        if let Some(c) = claim.filter(|_| wants.status.is_some() || wants.given || wants.away) {
+            end(tx, p, &c, "taken_back", json!({}))?;
+            body["claim"] = Value::Null;
+        }
+        if wants.status.is_some() {
+            body["to_check"] = Value::Null;
+        }
+        return Ok(());
+    }
+    if claim.is_some() && (wants.status.is_some() || wants.given || wants.away) {
+        return Err(taken());
+    }
+    if wants.uncheck {
+        return Err(needs_check());
+    }
+    let Some(status) = wants.status else { return Ok(()) };
+    if task.body["to_check"].is_object() || (body["check"] == true && status == last_status(p)) {
+        return Err(needs_check());
+    }
+    if status != text(&p["statuses"][0], "id") {
+        let blocks = waits::open(tx, text(&task.body, "project"))?.blocks(task);
+        if !blocks.is_empty() {
+            return Err(waiting(&blocks));
+        }
+    }
+    Ok(())
+}
+
+/// Puts a task in the last column and saves it, as done now.
+fn close(tx: &mut Tx, p: &Value, t: &Doc, mut body: Value) -> Result<Doc> {
+    to_column(tx, &mut body, &last_status(p))?;
+    body["completed_at"] = json!(tx.now());
+    body["by_claim"] = json!(false);
+    body["to_check"] = Value::Null;
+    let d = save(tx, t, body)?;
+    tell_moved(tx, p, &d)?;
+    completed(tx, p, d)
+}
+
+fn save(tx: &mut Tx, t: &Doc, body: Value) -> Result<Doc> {
+    tx.put(TASKS, &t.id, body, Expect::Rev(t.rev)).map_err(|e| stale(e, "tasks.stale_revision", "The task"))
 }
 
 /// The claim a caller names, while it still holds, and its task.
 fn held(tx: &Tx, project: &str, i: &Value) -> Result<(Doc, Doc)> {
     let c = tx.get(CLAIMS, text(i, "claim"))?.filter(|c| text(&c.body, "project") == project).ok_or_else(|| Error::not_found("claim"))?;
-    let over = || Error::reason(Category::Conflict, "tasks.claim_over", "This claim is over: somebody else may have the task now");
     if !runs(&c, tx.now()) {
         return Err(over());
     }
@@ -134,7 +219,7 @@ fn end(tx: &mut Tx, p: &Value, c: &Doc, how: &str, more: Value) -> Result<()> {
     for (k, v) in more.as_object().into_iter().flatten().filter(|(_, v)| !v.is_null()) {
         body[k] = v.clone();
     }
-    tx.put(CLAIMS, &c.id, body, Expect::Rev(c.rev))?;
+    tx.put(CLAIMS, &c.id, body, Expect::Rev(c.rev)).map_err(|e| stale(e, "tasks.claim_over", "The claim"))?;
     let aud = audience(tx, p);
     tx.emit("tasks.claim_ended", aud, json!({"project": c.body["project"], "task": c.body["task"], "claim": c.id, "how": how}))
 }
@@ -212,7 +297,7 @@ pub fn bind(b: &mut Bindings) {
         let until = tx.now() + i["minutes"].as_i64().unwrap_or(MINUTES) * MINUTE;
         let mut body = c.body.clone();
         body["until"] = json!(until);
-        tx.put(CLAIMS, &c.id, body, Expect::Rev(c.rev))?;
+        tx.put(CLAIMS, &c.id, body, Expect::Rev(c.rev)).map_err(|e| stale(e, "tasks.claim_over", "The claim"))?;
         Ok(json!({"until": until}))
     });
 
@@ -228,10 +313,67 @@ pub fn bind(b: &mut Bindings) {
             to_column(tx, &mut body, text(&p["statuses"][0], "id"))?;
             body["by_claim"] = json!(false);
         }
-        let d = tx.put(TASKS, &t.id, body, Expect::Rev(t.rev)).map_err(|e| stale(e, "tasks.stale_revision", "The task"))?;
+        let d = save(tx, &t, body)?;
         if back {
             tell_moved(tx, &p, &d)?;
         }
+        Ok(json!({"task": answer_one(tx, &json!({}), &d)?}))
+    });
+
+    b.op("tasks.claim.finish", |tx, i| {
+        let project = text(&i, "project").to_string();
+        let p = project_of(tx, &project, true)?;
+        let (c, t) = held(tx, &project, &i)?;
+        end(tx, &p, &c, "finished", json!({"said": i["said"], "links": i["links"]}))?;
+        add_note(tx, &p, &t, text(&i, "said"))?;
+        let mut body = t.body.clone();
+        body["claim"] = Value::Null;
+        let d = if t.body["check"] == true {
+            body["to_check"] = json!({"try": c.body["try"], "worker": c.body["worker"]});
+            let d = save(tx, &t, body)?;
+            let aud = audience(tx, &p);
+            tx.emit("tasks.to_check", aud, json!({"project": project, "task": d.id, "try": c.body["try"]}))?;
+            d
+        } else {
+            close(tx, &p, &t, body)?
+        };
+        Ok(json!({"task": answer_one(tx, &json!({}), &d)?}))
+    });
+
+    b.op("tasks.check", |tx, i| {
+        let project = text(&i, "project").to_string();
+        let p = project_of(tx, &project, true)?;
+        let t = find(tx, &project, &i)?;
+        let waits = &t.body["to_check"];
+        if !waits.is_object() || waits["try"] != i["try"] {
+            return Err(Error::reason(Category::Conflict, "tasks.no_check", "This try does not wait for a check"));
+        }
+        match i["worker"].as_str() {
+            Some(w) if waits["worker"] == w => return Err(Error::reason(Category::Denied, "tasks.own_work", "Somebody else has to check this work")),
+            Some(w) if !workers(tx, &project)?.iter().any(|x| x == w) => return Err(no_worker(w)),
+            None if !by_hand(tx) => return Err(Error::denied("Only the person checks without naming a worker")),
+            _ => {}
+        }
+        let (ok, said) = (i["ok"] == true, text(&i, "said").trim());
+        if ok && waits["changed"] == true {
+            return Err(Error::reason(Category::Conflict, "tasks.stale_revision", "The task changed since it was finished: send it back, or move it yourself"));
+        }
+        if !ok && said.is_empty() {
+            return Err(Error::invalid("said", "say what is missing"));
+        }
+        if !said.is_empty() {
+            add_note(tx, &p, &t, said)?;
+        }
+        let mut body = t.body.clone();
+        body["to_check"] = Value::Null;
+        let d = if ok {
+            close(tx, &p, &t, body)?
+        } else {
+            let d = save(tx, &t, body)?;
+            let aud = audience(tx, &p);
+            tx.emit("tasks.updated", aud, json!({"project": project, "task": crate::view(&d), "changes": {"to_check": true}, "entity": entity(&d)}))?;
+            d
+        };
         Ok(json!({"task": answer_one(tx, &json!({}), &d)?}))
     });
 

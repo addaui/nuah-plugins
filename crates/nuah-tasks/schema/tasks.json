@@ -121,6 +121,13 @@
         "by_claim": {
           "type": "boolean",
           "description": "It stands in its column because a claim put it there"
+        },
+        "to_check": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Finished and waiting for somebody else to look: {try, worker, changed?}; changed since, it can only be sent back"
         }
       },
       "required": [

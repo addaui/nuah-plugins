@@ -290,6 +290,23 @@ fn spawn_next(tx: &mut Tx, p: &Value, done: Doc) -> Result<Doc> {
     Ok(done)
 }
 
+/// Tells that a task is done, and leaves the next one when it repeats.
+fn completed(tx: &mut Tx, p: &Value, d: Doc) -> Result<Doc> {
+    let (by, aud) = (tx.who().subject.clone(), audience(tx, p));
+    tx.emit("tasks.completed", aud, json!({"project": d.body["project"], "task": d.id, "title": d.body["title"], "created_by": d.body["created_by"], "assignee": d.body["assignee"], "by": by}))?;
+    spawn_next(tx, p, d)
+}
+
+fn add_note(tx: &mut Tx, p: &Value, t: &Doc, words: &str) -> Result<Value> {
+    let (by, at) = (tx.who().subject.clone(), tx.now());
+    // notes keep their order even when two come in the same millisecond
+    let seq = tx.count(NOTES, &[Cond { field: "task".into(), op: Cmp::Eq, value: json!(t.id) }])? as i64 + 1;
+    let d = tx.create(NOTES, json!({"project": t.body["project"], "task": t.id, "text": words, "by": by, "at": at, "seq": seq}))?;
+    let aud = audience(tx, p);
+    tx.emit("tasks.noted", aud, json!({"project": t.body["project"], "task": t.id, "note": d.id, "title": t.body["title"], "by": by}))?;
+    Ok(json!({"id": d.id, "task": t.id, "text": words, "by": by, "at": at}))
+}
+
 pub struct Tasks;
 
 impl Plugin for Tasks {
@@ -311,7 +328,7 @@ impl Plugin for Tasks {
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/tasks.json")).expect("the tasks schema")},
             "events": {
                 "tasks.created": {}, "tasks.recurred": {}, "tasks.updated": {}, "tasks.moved": {}, "tasks.removed": {},
-                "tasks.assigned": {}, "tasks.completed": {}, "tasks.label_created": {}, "tasks.label_removed": {}, "tasks.noted": {}, "tasks.claimed": {}, "tasks.claim_ended": {}
+                "tasks.assigned": {}, "tasks.completed": {}, "tasks.label_created": {}, "tasks.label_removed": {}, "tasks.noted": {}, "tasks.claimed": {}, "tasks.claim_ended": {}, "tasks.to_check": {}
             },
             "operations": {
                 "tasks.create": {"kind": "command", "description": "Add a task to a project, optionally as a subtask", "permission": "tasks.write",
@@ -331,7 +348,7 @@ impl Plugin for Tasks {
                         "archived":{"type":"boolean"},"compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":500},"after":{"type":"integer","minimum":0}},"additionalProperties":false},
                     "output": {"type":"object","required":["tasks"]}},
                 "tasks.update": {"kind": "command", "description": "Change a task's fields; pass expected_rev to refuse overwriting someone else's edit", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.taken": "Somebody works on this task now", "tasks.waiting": "This task waits for others", "tasks.needs_check": "Somebody else has to check this task first", "tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
                                 "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.bad_wait": "A task cannot wait for that one", "tasks.many_waits": "A task waits for at most 20 others", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
                     "input": {"type":"object","required":["project"],"properties":{
                         "project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"expected_rev":{"type":"integer","minimum":1},"title":{"type":"string","minLength":1,"maxLength":200},
@@ -339,11 +356,11 @@ impl Plugin for Tasks {
                         "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"waits_for":{"type":"array","maxItems":100,"items":{"type":["string","integer"]}},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.taken": "Somebody works on this task now", "tasks.waiting": "This task waits for others", "tasks.needs_check": "Somebody else has to check this task first", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"status":{"type":"string"},"after":{"type":["string","null"]},"compact":{"type":"boolean"}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.remove": {"kind": "command", "output": {"type":"object"}, "description": "Delete a task and its subtasks", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project"},
+                    "reasons": {"tasks.taken": "Somebody works on this task now", "tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1}},"additionalProperties":false}},
                 "tasks.query": {"kind": "query", "description": "Find tasks in a project: filter, sort (also by custom attributes), page", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"status":{"type":"string"},"assignee":{"type":["string","null"]},"worker":{"type":["string","null"]},"label":{"type":"string"},
@@ -365,6 +382,14 @@ impl Plugin for Tasks {
                 "tasks.claim.release": {"kind": "command", "description": "Give a task back unfinished: it can be started again", "permission": "tasks.write",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.claim_over": "This claim is over"},
                     "input": {"type":"object","required":["project","claim"],"properties":{"project":proj,"claim":{"type":"string"},"why":{"type":"string","maxLength":2000}},"additionalProperties":false},
+                    "output": {"type":"object","required":["task"]}},
+                "tasks.claim.finish": {"kind": "command", "description": "Say that a task is finished and what was done; it is closed, or waits for somebody else's check when it needs one", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.claim_over": "This claim is over", "tasks.stale_revision": "The task changed at the same moment"},
+                    "input": {"type":"object","required":["project","claim","said"],"properties":{"project":proj,"claim":{"type":"string"},"said":{"type":"string","minLength":1,"maxLength":20000},"links":{"type":"array","maxItems":20,"items":link}},"additionalProperties":false},
+                    "output": {"type":"object","required":["task"]}},
+                "tasks.check": {"kind": "command", "description": "Say whether a finished task is good: it is closed, or goes back with what is missing. Never by the worker who did it", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.own_work": "Somebody else has to check this work", "tasks.no_check": "This try does not wait for a check", "tasks.no_worker": "That worker is not available in this project", "tasks.stale_revision": "The task changed since it was finished"},
+                    "input": {"type":"object","required":["project","try","ok"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"try":{"type":"integer","minimum":1},"ok":{"type":"boolean"},"said":{"type":"string","maxLength":20000},"worker":{"type":"string","maxLength":100}},"additionalProperties":false},
                     "output": {"type":"object","required":["task"]}},
                 "tasks.claims": {"kind": "query", "description": "Who took a task, when, and how each try ended, newest first", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1}},"additionalProperties":false},
@@ -572,6 +597,17 @@ impl Plugin for Tasks {
             if changes.is_empty() {
                 return answer_one(tx, &json!({}), &old);
             }
+            if old.body["to_check"].is_object() && ["title", "description", "done_when"].iter().any(|k| changes.contains_key(*k)) {
+                body["to_check"]["changed"] = json!(true);
+            }
+            let status = text(&body, "status").to_string();
+            let wants = claims::Wants {
+                status: changes.contains_key("status").then_some(status.as_str()),
+                given: changes.contains_key("worker") || changes.contains_key("assignee"),
+                away: changes.contains_key("archived") && body["archived"] == true,
+                uncheck: changes.contains_key("check") && body["check"] != true,
+            };
+            claims::guard(tx, &p, &old, &wants, &mut body)?;
             let last = last_status(&p);
             let was_done = text(&old.body, "status") == last;
             let is_done = text(&body, "status") == last;
@@ -593,11 +629,7 @@ impl Plugin for Tasks {
             if changes.contains_key("assignee") {
                 notify_assigned(tx, aud.clone(), &d)?;
             }
-            let d = if is_done && !was_done {
-                let by = tx.who().subject.clone();
-                tx.emit("tasks.completed", aud, json!({"project": project, "task": d.id, "title": d.body["title"], "created_by": d.body["created_by"], "assignee": d.body["assignee"], "by": by}))?;
-                spawn_next(tx, &p, d)?
-            } else { d };
+            let d = if is_done && !was_done { completed(tx, &p, d)? } else { d };
             answer_one(tx, &i, &d)
         });
 
@@ -630,6 +662,7 @@ impl Plugin for Tasks {
             let is_done = status == last_status(&p);
             let mut body = t.body.clone();
             if text(&body, "status") != status {
+                claims::guard(tx, &p, &t, &claims::Wants { status: Some(&status), ..Default::default() }, &mut body)?;
                 body["by_claim"] = json!(false);
             }
             body["status"] = json!(status);
@@ -664,11 +697,9 @@ impl Plugin for Tasks {
                 tx.put(TASKS, &t.id, body, Expect::Rev(t.rev)).map_err(|e| stale(e, "tasks.stale_revision", "The task"))?
             };
             let aud = audience(tx, &p);
-            tx.emit("tasks.moved", aud.clone(), json!({"project": project, "task": t.id, "status": status, "positions": positions, "entity": entity(&moved)}))?;
+            tx.emit("tasks.moved", aud, json!({"project": project, "task": t.id, "status": status, "positions": positions, "entity": entity(&moved)}))?;
             if is_done && !was_done {
-                let by = tx.who().subject.clone();
-                tx.emit("tasks.completed", aud, json!({"project": project, "task": t.id, "title": t.body["title"], "created_by": t.body["created_by"], "assignee": t.body["assignee"], "by": by}))?;
-                moved = spawn_next(tx, &p, moved)?;
+                moved = completed(tx, &p, moved)?;
             }
             answer_one(tx, &i, &moved)
         });
@@ -678,6 +709,9 @@ impl Plugin for Tasks {
             let p = project_of(tx, &project, true)?;
             let t = find(tx, &project, &i)?;
             let subs = tx.query(TASKS, &Query::new().eq("parent", t.id.as_str()).limit(1000))?;
+            for d in std::iter::once(&t).chain(&subs.items) {
+                claims::guard(tx, &p, d, &claims::Wants { away: true, ..Default::default() }, &mut d.body.clone())?;
+            }
             let sub_ids: Vec<String> = subs.items.iter().map(|d| d.id.clone()).collect();
             for s in &sub_ids {
                 tx.delete(TASKS, s)?;
@@ -930,12 +964,7 @@ impl Plugin for Tasks {
             let project = text(&i, "project").to_string();
             let p = project_of(tx, &project, true)?;
             let t = find(tx, &project, &i)?;
-            let (by, at) = (tx.who().subject.clone(), tx.now());
-            // notes keep their order even when two come in the same millisecond
-            let seq = tx.count(NOTES, &[Cond { field: "task".into(), op: Cmp::Eq, value: json!(t.id) }])? as i64 + 1;
-            let d = tx.create(NOTES, json!({"project": project, "task": t.id, "text": i["text"], "by": by, "at": at, "seq": seq}))?;
-            tx.emit("tasks.noted", audience(tx, &p), json!({"project": project, "task": t.id, "note": d.id, "title": t.body["title"], "by": by}))?;
-            Ok(json!({"id": d.id, "task": t.id, "text": i["text"], "by": by, "at": at}))
+            add_note(tx, &p, &t, text(&i, "text"))
         });
         b.op("tasks.notes", |tx, i| {
             let project = text(&i, "project").to_string();
