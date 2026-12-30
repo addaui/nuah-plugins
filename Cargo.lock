@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-proposals"
-version = "0.30.10"
+version = "0.39.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
