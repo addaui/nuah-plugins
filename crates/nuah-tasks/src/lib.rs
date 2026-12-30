@@ -238,7 +238,7 @@ impl Plugin for Tasks {
         let date = json!({"type":["string","null"]});
         let proj = json!({"type":"string"});
         serde_json::from_value(json!({
-            "id": "@nuah/tasks", "version": "0.5.0", "name": "Tasks", "namespaces": ["tasks"],
+            "id": "@nuah/tasks", "version": "0.5.1", "name": "Tasks", "namespaces": ["tasks"],
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "description": "Tasks of a project: columns, order, subtasks, labels, notes and a Today view, shown however the product likes",
             "requires": {"extension_points": ["tasks.project@^1"], "capabilities": ["emit"]},
@@ -319,7 +319,7 @@ impl Plugin for Tasks {
                 "tasks.columns_free": {"kind": "query", "description": "For a product changing a project's columns: refuses when a column left out still holds tasks", "permission": "tasks.read",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.status_in_use": "A column that still holds tasks cannot be removed"},
                     "input": {"type":"object","required":["project","statuses"],"properties":{"project":proj,"statuses":{"type":"array"}},"additionalProperties":false}},
-                "tasks.project_gone": {"kind": "command", "output": {"type":"object"}, "description": "For a product that deleted a project: removes its tasks and labels (refused while the project is still there)", "permission": "tasks.write",
+                "tasks.project_gone": {"kind": "command", "output": {"type":"object"}, "description": "For a product that deleted a project: removes its tasks and labels (refused while the project is still there; nothing is removed for a caller who made no task in it)", "permission": "tasks.write",
                     "reasons": {"tasks.project_exists": "That project is still there"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj},"additionalProperties":false}},
                 "tasks.member_left": {"kind": "command", "output": {"type":"object"}, "description": "For a product that took a person off a project: unassigns their tasks (refused while they are a member)", "permission": "tasks.write",
@@ -767,6 +767,12 @@ impl Plugin for Tasks {
                 Ok(p) if !p.is_null() => return Err(Error::reason(Category::Conflict, "tasks.project_exists", "That project is still there")),
                 Err(e) if e.category != Category::NotFound => return Err(e),
                 _ => {}
+            }
+            // to somebody else a project they may not see looks gone too: only who made a task there clears it away, and the others
+            // are told what they would be told of a project that never was
+            let mine = Query::new().eq("project", project.as_str()).eq("created_by", tx.who().subject.as_str()).limit(1);
+            if tx.query(TASKS, &mine)?.items.is_empty() {
+                return Ok(json!({"removed": 0}));
             }
             let mut removed = 0;
             for coll in [TASKS, LABELS, NOTES] {

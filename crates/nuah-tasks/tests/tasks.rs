@@ -132,6 +132,31 @@ fn the_product_clears_a_gone_project_and_a_member_who_left_but_cannot_clear_a_li
 }
 
 #[test]
+fn to_somebody_else_a_live_project_looks_gone_and_its_tasks_stay() {
+    let c = core();
+    let (sam, kim) = (who("sam"), who("kim"));
+    let film = |more: Value| {
+        let mut i = json!({"project": "film"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        i
+    };
+    call(&c, &kim, "tasks.labels.create", film(json!({"name": "red"}))).unwrap();
+    let see = || ["tasks.list", "tasks.labels.list"].map(|op| call(&c, &kim, op, film(json!({}))).unwrap());
+    // with a label and no task yet, and then with a task and a note
+    let before = see();
+    assert_eq!(call(&c, &sam, "tasks.project_gone", film(json!({}))).unwrap(), json!({"removed": 0}));
+    assert_eq!(see(), before);
+    call(&c, &kim, "tasks.create", film(json!({"title": "Storyboard"}))).unwrap();
+    call(&c, &kim, "tasks.note", film(json!({"number": 1, "text": "Half done"}))).unwrap();
+    let before = see();
+    let told = call(&c, &sam, "tasks.project_gone", film(json!({}))).unwrap();
+    assert_eq!(see(), before);
+    assert_eq!(call(&c, &kim, "tasks.notes", film(json!({"number": 1}))).unwrap()["notes"].as_array().unwrap().len(), 1);
+    // and nothing says that there is such a project
+    assert_eq!(told, call(&c, &sam, "tasks.project_gone", json!({"project": "made-up"})).unwrap());
+}
+
+#[test]
 fn a_project_with_tasks_off_can_be_read_and_not_written() {
     let (c, sam) = (core(), who("sam"));
     let q = |more: Value| {
