@@ -4935,6 +4935,12 @@
       "kind": "plugin",
       "name": "Tasks",
       "operations": [
+        "tasks.check",
+        "tasks.claim",
+        "tasks.claim.finish",
+        "tasks.claim.release",
+        "tasks.claim.renew",
+        "tasks.claims",
         "tasks.columns_free",
         "tasks.create",
         "tasks.focus",
@@ -4950,6 +4956,7 @@
         "tasks.notes",
         "tasks.project_gone",
         "tasks.query",
+        "tasks.ready",
         "tasks.remove",
         "tasks.stats",
         "tasks.update"
@@ -4972,7 +4979,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.5.1"
+      "version": "0.6.0"
     },
     {
       "crate": "nuah-templates",

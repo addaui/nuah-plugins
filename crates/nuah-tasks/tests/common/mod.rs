@@ -77,7 +77,19 @@ impl Plugin for Ear {
     }
 }
 
+/// The memory database, shared with the test: it can count what is really kept.
+struct Shared(Arc<MemoryDb>);
+impl Plugin for Shared {
+    fn manifest(&self) -> Manifest {
+        AdapterMemory.manifest()
+    }
+    fn fill(&self, _: &Value) -> Result<Option<PortImpl>> {
+        Ok(Some(PortImpl::Db(self.0.clone())))
+    }
+}
+
 pub struct World {
+    db: Arc<MemoryDb>,
     pub core: Core,
     pub now: Arc<Now>,
     pub clock: Arc<FixedClock>,
@@ -85,13 +97,14 @@ pub struct World {
 }
 impl World {
     pub fn new() -> World {
+        let db = Arc::new(MemoryDb::new());
         let (now, clock, ear) = (Arc::new(Now::default()), FixedClock::at(1_800_000_000_000), Ear::default());
-        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Tasks), Arc::new(Product(now.clone())), Arc::new(ear.clone())]);
+        let catalog = Catalog(vec![Arc::new(Shared(db.clone())), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(Tasks), Arc::new(Product(now.clone())), Arc::new(ear.clone())]);
         let mut p = Profile { name: "t".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
         p.grants.insert("@nuah/tasks".into(), vec!["emit".into()]);
         p.grants.insert("@test/ear".into(), Tasks.manifest().events.keys().map(|e| format!("event:@nuah/tasks:{e}")).collect());
         let core = Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}"));
-        World { core, now, clock, ear }
+        World { db, core, now, clock, ear }
     }
     pub fn ask(&self, w: &Identity, op: &str, i: Value) -> Result<Value> {
         self.core.call_as(w, op, i, None).map(|r| r.output)
@@ -114,6 +127,15 @@ impl World {
     }
     pub fn get(&self, n: i64) -> Value {
         self.call(&who("sam"), "tasks.get", shop(n, json!({})))
+    }
+    /// How many records a collection holds.
+    pub fn kept(&self, collection: &str) -> usize {
+        let mut n = 0;
+        self.db.read(&mut |r| {
+            n = r.query(collection, &Query::new().limit(1000))?.items.len();
+            Ok(())
+        }).unwrap();
+        n
     }
     pub fn told(&self) -> Vec<(String, Value)> {
         while self.core.drain_listeners().unwrap() > 0 {}
