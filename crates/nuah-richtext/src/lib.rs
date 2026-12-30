@@ -4,6 +4,8 @@
 use nuah_kernel::*;
 use serde_json::{json, Value};
 
+pub mod markdown;
+
 pub const MAX_DEPTH: usize = 24;
 pub const MAX_NODES: usize = 20_000;
 pub const MAX_TEXT: usize = 200_000;
