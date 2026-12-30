@@ -275,7 +275,7 @@ impl Plugin for Docs {
         let link = json!({"type": "array", "maxItems": MAX_LINKS, "items": {"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 3, "maxLength": 80}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}}});
         let why = |names: &[&str]| -> Value { names.iter().map(|n| (format!("docs.{n}"), known[format!("docs.{n}")].clone())).collect::<serde_json::Map<_, _>>().into() };
         serde_json::from_value(json!({
-            "id": "@nuah/docs", "version": "0.1.0", "name": "Documents", "namespaces": ["docs"],
+            "id": "@nuah/docs", "version": "0.1.1", "name": "Documents", "namespaces": ["docs"],
             "description": "Documents of a project, with drafts and versions. What binds counts only once a person approved exactly that draft",
             "requires": {"extension_points": ["docs.project@^1"], "capabilities": ["emit"]},
             "defines": {"extension_points": {POINT: {"version": "1.0.0", "policy": "single",
@@ -385,6 +385,7 @@ impl Plugin for Docs {
             }
             if first {
                 tx.delete(ITEMS, &d.id)?;
+                tell(tx, &p, &d, "docs.removed")?;
             } else {
                 d.body["draft"] = Value::Null;
                 change(tx, &mut d)?;
