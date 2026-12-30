@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "collections": {
     "tasks.tasks": {
       "type": "object",
@@ -88,6 +88,25 @@
         },
         "repeats_into": {
           "type": "string"
+        },
+        "worker": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "index": true,
+          "description": "Somebody without an account who does the task, by the id the product gave"
+        },
+        "done_when": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Plain words that say when it is done"
+        },
+        "check": {
+          "type": "boolean",
+          "description": "Finished counts only after somebody else looked"
         }
       },
       "required": [

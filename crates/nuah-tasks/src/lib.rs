@@ -43,6 +43,7 @@ pub fn view(d: &Doc) -> Value {
         "position": b["position"], "archived": b["archived"], "created_by": b["created_by"],
         "created_at": b["created_at"], "completed_at": b["completed_at"],
         "repeat": b.get("repeat").cloned().unwrap_or(Value::Null), "description": b.get("description").cloned().unwrap_or(Value::Null), "custom": b.get("custom").cloned().unwrap_or_else(|| json!({})),
+        "worker": b["worker"], "done_when": b["done_when"], "check": b["check"] == true,
     })
 }
 
@@ -87,10 +88,13 @@ fn compact(d: &Doc) -> Value {
     if b["priority"].as_i64().unwrap_or(0) > 0 {
         out["priority"] = b["priority"].clone();
     }
-    for k in ["due", "assignee", "parent"] {
+    for k in ["due", "assignee", "parent", "worker", "done_when"] {
         if !b[k].is_null() {
             out[k] = b[k].clone();
         }
+    }
+    if b["check"] == true {
+        out["check"] = json!(true);
     }
     if b["labels"].as_array().is_some_and(|l| !l.is_empty()) {
         out["labels"] = b["labels"].clone();
@@ -135,6 +139,31 @@ fn check_assignee(tx: &mut Tx, project: &str, v: &Value) -> Result<()> {
     } else {
         Err(Error::reason(Category::Invalid, "tasks.assignee_not_member", "Only members of the project can be assigned").with_params(json!({"subject": who})))
     }
+}
+
+/// The ids of those who can do a task of this project without an account; a product that names none has none.
+fn workers(tx: &mut Tx, project: &str) -> Result<Vec<String>> {
+    let named = tx.extension_call(POINT, json!({"action": "members", "project": project}))?;
+    Ok(named["workers"].as_array().into_iter().flatten().map(|w| text(w, "id").to_string()).collect())
+}
+
+fn check_worker(tx: &mut Tx, project: &str, v: &Value) -> Result<()> {
+    match v.as_str() {
+        Some(id) if !workers(tx, project)?.iter().any(|w| w == id) => Err(no_worker(id)),
+        _ => Ok(()),
+    }
+}
+
+fn no_worker(id: &str) -> Error {
+    Error::reason(Category::Invalid, "tasks.no_worker", "That worker is not available in this project").with_params(json!({"worker": id}))
+}
+
+/// A task has a worker or a person, not both.
+fn one_of_two(i: &Value) -> Result<()> {
+    if i["worker"].is_string() && i["assignee"].is_string() {
+        return Err(Error::invalid("worker", "give a worker or an assignee, not both"));
+    }
+    Ok(())
 }
 
 fn check_labels(tx: &Tx, project: &str, v: &Value) -> Result<()> {
@@ -238,12 +267,12 @@ impl Plugin for Tasks {
         let date = json!({"type":["string","null"]});
         let proj = json!({"type":"string"});
         serde_json::from_value(json!({
-            "id": "@nuah/tasks", "version": "0.5.1", "name": "Tasks", "namespaces": ["tasks"],
+            "id": "@nuah/tasks", "version": "0.6.0", "name": "Tasks", "namespaces": ["tasks"],
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "description": "Tasks of a project: columns, order, subtasks, labels, notes and a Today view, shown however the product likes",
             "requires": {"extension_points": ["tasks.project@^1"], "capabilities": ["emit"]},
-            "defines": {"extension_points": {"tasks.project": {"version": "1.1.0", "policy": "single",
-                "description": "The projects tasks belong to. {action: get, project, write} answers {id, name, statuses [{id, name}] (the last is done), attributes, audience, off?} (`off`: its tasks may be read and not written for now) or refuses one the caller may not read (or change, for write); {action: members, project} answers {members [{subject}]}; {action: list} answers {projects [{id, name, statuses}]} the caller can see.",
+            "defines": {"extension_points": {"tasks.project": {"version": "1.2.0", "policy": "single",
+                "description": "The projects tasks belong to. {action: get, project, write} answers {id, name, statuses [{id, name}] (the last is done), attributes, audience, off?} (`off`: its tasks may be read and not written for now) or refuses one the caller may not read (or change, for write); {action: members, project} answers {members [{subject}], workers? [{id, name}]} (`workers`: who can do a task without an account; left out, there are none); {action: list} answers {projects [{id, name, statuses}]} the caller can see.",
                 "input": {"type": "object", "required": ["action"], "properties": {"action": {"enum": ["get", "members", "list"]}, "project": {"type": "string"}, "write": {"type": "boolean"}}}}}},
             "permissions": {"tasks.read": {"description": "Read the tasks of projects you can see", "default": ["admin", "member"]},
                 "tasks.write": {"description": "Add and change the tasks of projects you can change", "default": ["admin", "member"]}},
@@ -254,28 +283,28 @@ impl Plugin for Tasks {
             },
             "operations": {
                 "tasks.create": {"kind": "command", "description": "Add a task to a project, optionally as a subtask", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.assignee_not_member": "Only members can be assigned", "tasks.unknown_label": "That label is not in this project",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.unknown_label": "That label is not in this project",
                                 "tasks.bad_status": "That column does not exist", "tasks.bad_parent": "A subtask needs a top-level task of the same project as its parent"},
                     "input": {"type":"object","required":["project","title"],"properties":{
                         "project":proj,"title":{"type":"string","minLength":1,"maxLength":200},
                         "status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"due":date,
-                        "assignee":{"type":["string","null"]},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"parent":{"type":["string","null"]},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
+                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"parent":{"type":["string","null"]},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.get": {"kind": "query", "description": "One task", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"compact":{"type":"boolean"}},"additionalProperties":false},
                     "output": {"type":"object"}},
                 "tasks.list": {"kind": "query", "description": "Tasks of a project, filtered and paged", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{
-                        "project":proj,"status":{"type":"string"},"assignee":{"type":"string"},"label":{"type":"string"},"parent":{"type":["string","null"]},
+                        "project":proj,"status":{"type":"string"},"assignee":{"type":"string"},"worker":{"type":"string"},"label":{"type":"string"},"parent":{"type":["string","null"]},
                         "archived":{"type":"boolean"},"compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":500},"after":{"type":"integer","minimum":0}},"additionalProperties":false},
                     "output": {"type":"object","required":["tasks"]}},
                 "tasks.update": {"kind": "command", "description": "Change a task's fields; pass expected_rev to refuse overwriting someone else's edit", "permission": "tasks.write",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
-                                "tasks.assignee_not_member": "Only members can be assigned", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
+                                "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
                     "input": {"type":"object","required":["project"],"properties":{
                         "project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"expected_rev":{"type":"integer","minimum":1},"title":{"type":"string","minLength":1,"maxLength":200},
                         "status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"due":date,
-                        "assignee":{"type":["string","null"]},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
+                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it", "permission": "tasks.write",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
@@ -285,7 +314,7 @@ impl Plugin for Tasks {
                     "reasons": {"tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1}},"additionalProperties":false}},
                 "tasks.query": {"kind": "query", "description": "Find tasks in a project: filter, sort (also by custom attributes), page", "permission": "tasks.read",
-                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"status":{"type":"string"},"assignee":{"type":["string","null"]},"label":{"type":"string"},
+                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"status":{"type":"string"},"assignee":{"type":["string","null"]},"worker":{"type":["string","null"]},"label":{"type":"string"},
                         "priority_min":{"type":"integer","minimum":0,"maximum":10},"due_before":date,"due_after":date,"done":{"type":"boolean"},"archived":{"type":"boolean"},
                         "q":{"type":"string","maxLength":100},"custom":{"type":"object"},"sort":{"type":"string","maxLength":40},"desc":{"type":"boolean"},
                         "compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":500},"after":{"type":"integer","minimum":0}},"additionalProperties":false},
@@ -345,7 +374,10 @@ impl Plugin for Tasks {
                 return Err(Error::reason(Category::Invalid, "tasks.bad_status", "That column does not exist"));
             }
             let assignee = i.get("assignee").cloned().unwrap_or(Value::Null);
+            one_of_two(&i)?;
             check_assignee(tx, &project, &assignee)?;
+            let worker = i.get("worker").cloned().unwrap_or(Value::Null);
+            check_worker(tx, &project, &worker)?;
             let labels = i.get("labels").cloned().unwrap_or_else(|| json!([]));
             check_labels(tx, &project, &labels)?;
             if let Some(due) = i.get("due") {
@@ -375,6 +407,7 @@ impl Plugin for Tasks {
                 "assignee": assignee, "labels": labels, "parent": parent, "position": position, "archived": false,
                 "created_by": me, "created_at": now, "completed_at": if done { json!(now) } else { Value::Null }, "number": number,
                 "custom": custom, "description": description, "repeat": i.get("repeat").cloned().unwrap_or(Value::Null),
+                "worker": worker, "done_when": i.get("done_when").cloned().unwrap_or(Value::Null), "check": i["check"] == true,
             }))?;
             let aud = audience(tx, &p);
             tx.emit("tasks.created", aud.clone(), json!({"project": project, "task": view(&d), "entity": entity(&d), "refs": richtext::refs_for("tasks.task", &d.id, text(&d.body, "title"), &d.body["description"])}))?;
@@ -399,6 +432,9 @@ impl Plugin for Tasks {
             }
             if let Some(a) = i.get("assignee") {
                 q = q.eq("assignee", a.clone());
+            }
+            if let Some(w) = i.get("worker") {
+                q = q.eq("worker", w.clone());
             }
             if let Some(l) = i.get("label") {
                 q = q.has("labels", l.clone());
@@ -426,20 +462,29 @@ impl Plugin for Tasks {
             }
             let mut body = old.body.clone();
             let mut changes = serde_json::Map::new();
-            for field in ["title", "priority", "due", "assignee", "labels", "archived", "status"] {
+            one_of_two(&i)?;
+            for field in ["title", "priority", "due", "assignee", "worker", "done_when", "check", "labels", "archived", "status"] {
                 let Some(new) = i.get(field) else { continue };
-                if &body[field] == new {
+                if &body[field] == new || (new == false && body[field].is_null()) {
                     continue;
                 }
                 match field {
                     "status" if !has_status(&p, new.as_str().unwrap_or("")) => return Err(Error::reason(Category::Invalid, "tasks.bad_status", "That column does not exist")),
                     "due" => check_date("due", new)?,
                     "assignee" => check_assignee(tx, &project, new)?,
+                    "worker" => check_worker(tx, &project, new)?,
                     "labels" => check_labels(tx, &project, new)?,
                     _ => {}
                 }
                 changes.insert(field.into(), json!([body[field], new]));
                 body[field] = new.clone();
+            }
+            // who it is given to now takes the place of the other kind
+            for (given, other) in [("worker", "assignee"), ("assignee", "worker")] {
+                if i[given].is_string() && !body[other].is_null() {
+                    changes.insert(other.into(), json!([body[other], null]));
+                    body[other] = Value::Null;
+                }
             }
             if let Some(c) = i.get("custom") {
                 check_custom(&p, c)?;
@@ -585,6 +630,7 @@ impl Plugin for Tasks {
             let mut q = Query::new().eq("project", project.as_str()).eq("archived", i["archived"] == true);
             if let Some(s) = i.get("status") { q = q.eq("status", s.clone()); }
             if let Some(a) = i.get("assignee") { q = q.eq("assignee", a.clone()); }
+            if let Some(w) = i.get("worker") { q = q.eq("worker", w.clone()); }
             if let Some(l) = i.get("label") { q = q.has("labels", l.clone()); }
             if let Some(p) = i.get("priority_min") { q = q.gte("priority", p.clone()); }
             if let Some(d) = i.get("due_before") { check_date("due_before", d)?; q = q.lte("due", d.clone()); }
