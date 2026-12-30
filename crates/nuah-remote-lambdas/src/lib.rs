@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `@nuah/remote-lambdas`: calls the lambdas a person keeps at another Nuah instance, one with `@nuah/lambdas`. Each person connects that
+//! `@nuah/remote-lambdas`: calls the lambdas a person keeps at another Nuah instance, one with `@nuah/lambdas`, and hands over their
+//! code: to be read, tried with its way out closed, and kept as a new version. Each person connects that
 //! place with a key of their own; the key is their secret here, goes only to that address over https, and never to a browser.
 //!
 //! The id of a lambda stands for its name together with what it reached when it was listed. Whoever allowed that id, in a chat or in a
@@ -123,6 +124,9 @@ impl Place {
             // it broke there, so nobody knows how far it came
             (_, "internal", _) => refusal(Category::Unsupported, "away", "The place that keeps your lambdas has a problem of its own"),
             ("lambdas.none", ..) => refusal(Category::NotFound, "gone", "This lambda is no longer at its place"),
+            ("lambdas.no_version", ..) => refusal(Category::NotFound, "no_version", "There is no such version"),
+            ("lambdas.exists", ..) => refusal(Category::Conflict, "exists", "There is a lambda of this name already. To change it, read it first and name the version you change"),
+            ("lambdas.newer", ..) => refusal(Category::Conflict, "newer", "There is a newer version than the one this was made from. Nothing was kept. Read it again first"),
             ("lambdas.owner_first", ..) => refusal(Category::Denied, "owner_first", "This version uses a secret and has not worked yet. Open Lambdas at its place, look at the code, and press “Try it for real”"),
             (_, _, m) => refusal(Category::Unsupported, "refused", &format!("The place that keeps your lambdas refused: {}", head(m, 500))),
         })
@@ -248,25 +252,128 @@ fn call(cx: &Outbound, id: &str, input: Option<&Value>, wait: u64) -> Result<Val
         order["input"] = i.clone();
     }
     let mut out = json!({"connection": at, "name": name, "version": now["version"], "place": shown(&there.at)});
-    let begun = match there.ask(cx, "lambdas.call", order, 0) {
+    let run = match there.ask(cx, "lambdas.call", order, 0) {
         Ok(b) => b,
         // it was sent, and nobody said what became of it: it is not sent again
         Err(e) if is(&e, "away") || is(&e, "not_a_place") => {
-            out["state"] = json!("unknown");
-            out["why"] = json!(format!("The line broke while {name} was called. Nobody here knows whether it ran, so it was not called again. Its runs at {} show it", shown(&there.at)));
+            unknown(&mut out, &there, &format!("{name} was called"), "ran", "Its runs");
             return Ok(out);
         }
         Err(e) => return Err(tell(cx, at, e)),
     };
-    let Some(run) = begun["run"].as_str() else { return Err(not_a_place()) };
-    (out["run"], out["first"]) = (json!(run), json!(begun["first"] == true));
-    let _ = cx.import("connections", "connections.touch", json!({"id": at}));
-    // it has begun: from here on nothing may look as if it had not
-    match look(cx, &there, run, wait) {
+    out["first"] = json!(run["first"] == true);
+    begun(cx, &there, out, &run["run"], wait)
+}
+
+/// The code of a lambda with all that belongs to it: of one version, or of the newest, which is the one to change.
+fn code(cx: &Outbound, i: &Value) -> Result<Value> {
+    let (at, name) = (text(i, "connection"), text(i, "name"));
+    let there = place(cx, at)?;
+    let get = |version: Option<&Value>| {
+        let mut one = json!({"name": name});
+        if let Some(v) = version {
+            one["version"] = v.clone();
+        }
+        there.ask(cx, "lambdas.get", one, 0).map_err(|e| tell(cx, at, e))
+    };
+    let mut l = get(i.get("version"))?;
+    if i.get("version").is_none() && l["newer"]["version"].is_u64() {
+        if l["newer"]["state"] == "checking" {
+            return Err(refusal(Category::Conflict, "checking", "A new version of it is being looked at. Try again in a moment"));
+        }
+        l = get(Some(&l["newer"]["version"]))?;
+    }
+    if !l["code"].is_string() || !l["version"].is_u64() {
+        return Err(not_a_place());
+    }
+    let mut out = json!({"connection": at, "place": shown(&there.at), "name": name, "secrets": secrets_of(&l)});
+    for k in ["about", "version", "state", "used", "runtime", "code", "packages", "reach", "limits", "shape", "example"] {
+        if let Some(v) = l.get(k) {
+            out[k] = v.clone();
+        }
+    }
+    Ok(out)
+}
+fn secrets_of(l: &Value) -> Value {
+    l["secrets"].as_array().into_iter().flatten().map(|s| s["name"].clone()).filter(Value::is_string).collect()
+}
+
+/// It was sent, and nobody said what became of it: it is not sent again.
+fn unknown(out: &mut Value, there: &Place, what: &str, whether: &str, more: &str) {
+    out["state"] = json!("unknown");
+    out["why"] = json!(format!("The line broke while {what}. Nobody here knows whether it {whether}, so it was not sent again. {more} at {} show it", shown(&there.at)));
+}
+/// Follow what has begun there for a while. From here on nothing may look as if it had not begun.
+fn begun(cx: &Outbound, there: &Place, mut out: Value, run: &Value, wait: u64) -> Result<Value> {
+    let run = run.as_str().ok_or_else(not_a_place)?;
+    out["run"] = json!(run);
+    let _ = cx.import("connections", "connections.touch", json!({"id": out["connection"]}));
+    match look(cx, there, run, wait) {
         Ok(l) => l.as_object().into_iter().flatten().for_each(|(k, v)| out[k] = v.clone()),
         Err(_) => out["state"] = json!("working"),
     }
     Ok(out)
+}
+/// Run code there once. It reaches no address, whatever it names.
+fn attempt(cx: &Outbound, i: &Value) -> Result<Value> {
+    let at = text(i, "connection");
+    let there = place(cx, at)?;
+    let mut order = json!({"runtime": i["runtime"], "code": i["code"], "reach": []});
+    for k in ["packages", "input"] {
+        if let Some(v) = i.get(k) {
+            order[k] = v.clone();
+        }
+    }
+    let mut out = json!({"connection": at, "place": shown(&there.at)});
+    match there.ask(cx, "code_runs.start", order, 0) {
+        Ok(b) => begun(cx, &there, out, &b["run"], wait(i)),
+        Err(e) if is(&e, "away") || is(&e, "not_a_place") => {
+            unknown(&mut out, &there, "code was sent to be tried", "ran", "The runs");
+            Ok(out)
+        }
+        Err(e) => Err(tell(cx, at, e)),
+    }
+}
+/// Keep code there: a new lambda, or the version after the one it was made from. Then what is not named stays as it was in that one.
+fn save(cx: &Outbound, i: &Value) -> Result<Value> {
+    let (at, name) = (text(i, "connection"), text(i, "name"));
+    let there = place(cx, at)?;
+    let mut order = i.clone();
+    if let Some(o) = order.as_object_mut() {
+        o.retain(|k, _| !["connection", "wait_ms"].contains(&k.as_str()));
+    }
+    if let Some(after) = i.get("after") {
+        let old = there.ask(cx, "lambdas.get", json!({"name": name, "version": after}), 0).map_err(|e| tell(cx, at, e))?;
+        let same = old["runtime"] == i["runtime"];
+        for k in ["packages", "reach", "limits", "example", "shape"] {
+            // packages belong to a language; the shape belongs to its example
+            let stays = match k {
+                "packages" => same,
+                "shape" => i.get("example").is_none(),
+                _ => true,
+            };
+            if let (true, None, Some(v)) = (stays, i.get(k), old.get(k)) {
+                order[k] = v.clone();
+            }
+        }
+        if i.get("secrets").is_none() {
+            order["secrets"] = secrets_of(&old);
+        }
+    } else {
+        order["new"] = json!(true);
+    }
+    let mut out = json!({"connection": at, "name": name, "place": shown(&there.at)});
+    match there.ask(cx, "lambdas.save", order, 0) {
+        Ok(s) => {
+            out["version"] = s["version"].clone();
+            begun(cx, &there, out, &s["run"], wait(i))
+        }
+        Err(e) if is(&e, "away") || is(&e, "not_a_place") => {
+            unknown(&mut out, &there, &format!("{name} was sent to be kept"), "is kept", "The lambdas");
+            Ok(out)
+        }
+        Err(e) => Err(tell(cx, at, e)),
+    }
 }
 
 /// Where a run is, with its answer when it ended.
@@ -434,6 +541,9 @@ impl Plugin for RemoteLambdas {
             Ok(json!({"away": away}))
         });
         b.outbound("remote_lambdas.call", |cx, i| call(cx, text(&i, "lambda"), i.get("input"), wait(&i)));
+        b.outbound("remote_lambdas.code", |cx, i| code(cx, &i));
+        b.outbound("remote_lambdas.try", |cx, i| attempt(cx, &i));
+        b.outbound("remote_lambdas.save", |cx, i| save(cx, &i));
         b.outbound("remote_lambdas.look", |cx, i| {
             let (id, run) = (text(&i, "connection"), text(&i, "run"));
             let mut a = look(cx, &place(cx, id)?, run, wait(&i)).map_err(|e| tell(cx, id, e))?;
