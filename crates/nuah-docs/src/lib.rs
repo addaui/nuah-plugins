@@ -140,10 +140,18 @@ fn count(tx: &mut Tx, d: &mut Doc, said: &Value, rev: i64, approved_by: Value) -
     for k in ["title", "text", "why", "body", "by", "by_agent"] {
         v[k] = said[k].clone();
     }
-    tx.put(VERSIONS, &format!("{}.{n}", d.id), v, Expect::Absent)?;
+    tx.put(VERSIONS, &format!("{}.{n}", d.id), v, Expect::Absent).map_err(no_picture)?;
     d.body["current"] = json!(n);
     d.body["title"] = said["title"].clone();
     Ok(())
+}
+
+/// A picture the writer cannot reach, or that is not there, said in the words of this plugin.
+fn no_picture(e: Error) -> Error {
+    if e.reason.as_deref() != Some("kernel.reference_missing") {
+        return e;
+    }
+    Error::reason(Category::Invalid, "docs.no_picture", "it shows a picture that is not among your files")
 }
 
 /// No draft any more: what it said has become a version, or goes.
@@ -322,7 +330,7 @@ fn save(tx: &mut Tx, p: &Value, d: &mut Doc, mut said: Value, before: Option<&Va
     } else {
         count(tx, d, &said, rev, Value::Null)?;
     }
-    tx.put(DRAFTS, &d.id, said.clone(), Expect::Any)?;
+    tx.put(DRAFTS, &d.id, said.clone(), Expect::Any).map_err(no_picture)?;
     change(tx, d)?;
     tell(tx, p, d, if binding { "docs.drafted" } else { "docs.saved" })?;
     Ok(said)
@@ -409,7 +417,7 @@ impl Plugin for Docs {
         let known = json!({"docs.none": "There is no such document", "docs.off": "Documents are switched off in this project", "docs.stale": "The document was changed since it was read", "docs.no_draft": "It has no draft",
             "docs.no_version": "There is no such version", "docs.only_person": "Only the person can do this, signed in themselves", "docs.bad_kind": "This project has no such kind of document", "docs.kind_fixed": "The kind of a document does not change",
             "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive", "docs.many_links": "It has the most links allowed", "docs.empty": "It says nothing yet",
-            "docs.too_big": "It is larger than a document may be", "docs.bad_body": "Its blocks are not in a form that is known here",
+            "docs.too_big": "It is larger than a document may be", "docs.bad_body": "Its blocks are not in a form that is known here", "docs.no_picture": "It shows a picture that is not among your files",
             "docs.no_block": "There is no such block", "docs.bad_change": "A change does not say what to do", "docs.twice": "The same block is changed twice in one edit", "docs.not_found_once": "The words to find do not stand in the block exactly once",
             "docs.one_block": "One block stays one block", "docs.shorter": "It would lose more than half of its items or rows", "docs.only_whole": "It can only be moved or removed", "docs.project_exists": "That project is still there"});
         let link = json!({"type": "array", "maxItems": MAX_LINKS, "items": {"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 3, "maxLength": 80}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}}});
@@ -439,10 +447,10 @@ impl Plugin for Docs {
                 "docs.versions": {"kind": "query", "permission": "docs.read", "description": "The versions of a document, newest first", "input": one(json!({}), &[]), "reasons": why(&["off", "none"])},
                 "docs.write": {"kind": "command", "permission": "docs.write", "description": "Write a new document, or change one read at `base`, with its words as Markdown (`text`) or its blocks (`body`). What binds is kept as a draft; anything else counts at once",
                     "input": one(json!({"kind": {"type": "string", "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": body::MAX_TEXT}, "body": {"type": "object"}, "why": {"type": "string", "maxLength": 2000}, "base": rev}), &[]),
-                    "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived", "too_big", "bad_body"])},
+                    "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived", "too_big", "bad_body", "no_picture"])},
                 "docs.edit": {"kind": "command", "permission": "docs.write", "description": "Change single blocks, with words (`text`) or as blocks (`node`): replace or change one read at its `rev`, insert, move or remove with the `structure` that was read, or give another title or reason with `head`. All of it or nothing",
                     "input": one(json!({"changes": {"type": "array", "maxItems": 200, "items": change}, "structure": {"type": "integer", "minimum": 0}, "title": {"type": "string", "maxLength": 200}, "why": {"type": "string", "maxLength": 2000}, "head": {"type": "integer", "minimum": 0}}), &[]),
-                    "reasons": why(&["off", "none", "stale", "archived", "bad_kind", "too_big", "bad_body", "no_block", "bad_change", "twice", "not_found_once", "one_block", "shorter", "only_whole"])},
+                    "reasons": why(&["off", "none", "stale", "archived", "bad_kind", "too_big", "bad_body", "no_picture", "no_block", "bad_change", "twice", "not_found_once", "one_block", "shorter", "only_whole"])},
                 "docs.blocks": {"kind": "query", "permission": "docs.read", "description": "The blocks of a document as words, each with its id and number: as many whole ones as there is `room` for. Go on with `next` as `after`. `outline` gives the headings alone, `section` what stands under one of them. One larger than the room comes alone, without its words; `from` reads it in slices",
                     "input": one(json!({"version": {"type": "integer", "minimum": 1}, "draft": {"type": "boolean"}, "rev": rev, "outline": {"type": "boolean"}, "section": {"type": "string", "maxLength": 40}, "ids": {"type": "array", "maxItems": 200, "items": {"type": "string", "maxLength": 40}},
                         "after": {"type": "string", "maxLength": 40}, "room": {"type": "integer", "minimum": 100, "maximum": 200000}, "from": {"type": "integer", "minimum": 0}}), &[]), "reasons": why(&["off", "none", "no_version", "no_draft", "stale", "no_block"])},
@@ -461,6 +469,11 @@ impl Plugin for Docs {
             }
         }))
         .expect("the docs manifest")
+    }
+
+    /// A draft or a version needs the pictures it shows for as long as it is there.
+    fn references(&self, _: &str, said: &Value) -> Vec<Reference> {
+        nuah_richtext::pictures_of(body::blocks(&said["body"])).iter().map(|f| Reference::retains("files.files", f)).collect()
     }
 
     /// Data version 2: a draft leaves its document's record, and what it says becomes blocks too. Its words stay to the letter.

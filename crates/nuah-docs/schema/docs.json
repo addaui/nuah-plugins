@@ -24,6 +24,7 @@
     },
     "docs.versions": {
       "type": "object",
+      "x-extracts": {"version": 1, "refs": [{"to": "files.files", "as": "retains"}]},
       "required": ["project", "doc", "version", "title", "text", "at"],
       "properties": {
         "project": {"type": "string", "index": true},
@@ -51,6 +52,7 @@
     },
     "docs.drafts": {
       "type": "object",
+      "x-extracts": {"version": 1, "refs": [{"to": "files.files", "as": "retains"}]},
       "required": ["project", "doc", "title", "body", "text", "at"],
       "properties": {
         "project": {"type": "string", "index": true},

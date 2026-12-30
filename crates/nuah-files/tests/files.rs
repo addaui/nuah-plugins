@@ -237,3 +237,76 @@ fn an_administrator_sets_each_persons_room_or_no_limit_and_has_none_by_default()
     call(&c, &boss, "files.limits.set", json!({"subject": "boss", "mb": 2})).unwrap();
     assert_eq!(reason(&c, &boss, "files.put", json!({"name": "c", "data": b64(b"x")})), "files.full");
 }
+
+/// Keeps a file, as a document that shows a picture does.
+struct Holder;
+impl Plugin for Holder {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/holder", "version": "1", "name": "Holder", "namespaces": ["holder"],
+            "permissions": {"holder.use": {"description": "Use it", "default": ["member"]}},
+            "data": {"schema": {"version": 1, "collections": {"holder.items": {"type": "object", "properties": {"file": {"type": "string", "x-ref": {"to": "files.files", "as": "retains"}}}}}}},
+            "operations": {"holder.hold": {"kind": "command", "permission": "holder.use", "description": "Hold", "input": {"type": "object"}}, "holder.drop": {"kind": "command", "permission": "holder.use", "description": "Drop", "input": {"type": "object"}}}})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        b.op("holder.hold", |tx, i| tx.put("holder.items", i["file"].as_str().unwrap(), json!({"file": i["file"]}), Expect::Any).map(|_| json!({})));
+        b.op("holder.drop", |tx, i| tx.delete("holder.items", i["file"].as_str().unwrap()).map(|_| json!({})));
+    }
+}
+
+/// A store outside the database: what it was told is done, whatever becomes of the call.
+#[derive(Clone, Default)]
+struct Disk(Arc<std::sync::Mutex<std::collections::BTreeMap<String, Value>>>);
+impl Plugin for Disk {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/disk", "version": "1", "name": "Disk", "provides": [{"extension_point": "files.store"}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        let disk = self.0.clone();
+        b.provide("files.store", move |_, i| {
+            let (mut kept, id) = (disk.lock().unwrap(), i["id"].as_str().unwrap().to_string());
+            match i["action"].as_str() {
+                Some("put") => drop(kept.insert(id, i["data"].clone())),
+                Some("delete") => drop(kept.remove(&id)),
+                _ => return Ok(json!({"data": kept.get(&id)})),
+            }
+            Ok(json!({}))
+        });
+    }
+}
+
+fn held() -> (Core, Disk) {
+    let disk = Disk::default();
+    let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(Files), Arc::new(disk.clone()), Arc::new(Holder)]);
+    let p = Profile { name: "test".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
+    (Core::start(&Distribution { name: "test".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}")), disk)
+}
+
+#[test]
+fn a_refused_deletion_keeps_every_piece() {
+    let ((c, disk), sam) = (held(), who("sam"));
+    let id = put(&c, &sam, "a.png", PNG)["id"].clone();
+    call(&c, &sam, "holder.hold", json!({"file": id})).unwrap();
+    let before = call(&c, &sam, "files.usage", json!({})).unwrap();
+    assert_eq!(reason(&c, &sam, "files.delete", json!({"id": id})), "files.in_use");
+    assert_eq!(disk.0.lock().unwrap().len(), 1);
+    assert_eq!(call(&c, &sam, "files.usage", json!({})).unwrap(), before);
+    assert_eq!(call(&c, &sam, "files.read", json!({"id": id, "index": 0})).unwrap()["data"], b64(PNG));
+    call(&c, &sam, "holder.drop", json!({"file": id})).unwrap();
+    call(&c, &sam, "files.delete", json!({"id": id})).unwrap();
+    assert_eq!(disk.0.lock().unwrap().len(), 0);
+}
+
+#[test]
+fn a_source_with_many_files_in_use_loses_all_the_others() {
+    let ((c, disk), sam) = (held(), who("sam"));
+    let source = json!({"kind": "chat", "id": "t1"});
+    for n in 0..230 {
+        let id = call(&c, &sam, "files.put", json!({"name": "a.png", "data": b64(PNG), "source": source})).unwrap()["id"].clone();
+        if n % 2 == 0 {
+            call(&c, &sam, "holder.hold", json!({"file": id})).unwrap();
+        }
+    }
+    assert_eq!(call(&c, &sam, "files.delete_source", json!({"source": source})).unwrap(), json!({"removed": 115, "kept": 115}));
+    assert_eq!(disk.0.lock().unwrap().len(), 115);
+    assert_eq!(call(&c, &sam, "files.usage", json!({})).unwrap()["count"], 115);
+}

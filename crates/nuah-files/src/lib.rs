@@ -227,7 +227,13 @@ fn announce(tx: &mut Tx, most: usize) -> Result<usize> {
     Ok(told)
 }
 
-fn remove(tx: &mut Tx, doc: &Doc) -> Result<()> {
+/// Deletes a file; false when something else still needs it, and then nothing of it is touched. The record goes first: only that can be
+/// refused, and pieces kept outside the database do not come back.
+fn remove(tx: &mut Tx, doc: &Doc) -> Result<bool> {
+    match tx.delete(FILES, &doc.id) {
+        Err(e) if matches!(e.reason.as_deref(), Some("kernel.still_used" | "kernel.on_hold" | "kernel.kept")) => return Ok(false),
+        done => done?,
+    };
     for n in 0..doc.body["pieces"].as_u64().unwrap_or(0) {
         tx.extension_call("files.store", json!({"action": "delete", "id": piece_id(&doc.id, n)}))?;
     }
@@ -237,11 +243,10 @@ fn remove(tx: &mut Tx, doc: &Doc) -> Result<()> {
         usage.count(text(&doc.body, "kind"), -1);
     }
     usage.write(tx)?;
-    tx.delete(FILES, &doc.id)?;
     if doc.body["announced"] == true {
         tell(tx, "files.removed", &doc.id, json!({"kind": KIND, "id": doc.id, "removed": true}));
     }
-    Ok(())
+    Ok(true)
 }
 
 impl Files {
@@ -272,7 +277,7 @@ impl Plugin for Files {
         put["data"] = json!({"type": "string", "maxLength": 5600000});
         let limits = json!({"files.too_big": "That file is larger than allowed", "files.full": "Your files take up all the room you have"});
         serde_json::from_value(json!({
-            "id": "@nuah/files", "version": "0.3.0", "name": "Files", "namespaces": ["files"],
+            "id": "@nuah/files", "version": "0.4.0", "name": "Files", "namespaces": ["files"],
             "description": "Each person's own files of any type, in pieces kept by whichever plugin provides files.store",
             // `emit` only so that a search finds them
             "requires": {"extension_points": ["files.store@^1"], "capabilities": ["emit"], "optional": ["emit"]},
@@ -312,8 +317,9 @@ impl Plugin for Files {
                     "reasons": {"files.limit_both": "Give a size or no limit, not both"}},
                 "files.announce": {"kind": "command", "permission": "files.use", "description": "Make your files from before findable by name, some at a time: ask again while any are `left`, and stop when none were `announced`",
                     "input": {"type": "object", "additionalProperties": false}, "output": {"type": "object", "required": ["announced", "left"], "properties": {"announced": {"type": "integer"}, "left": {"type": "integer"}}}},
-                "files.delete": {"kind": "command", "permission": "files.use", "description": "Delete a file, or drop an upload", "input": id},
-                "files.delete_source": {"kind": "command", "permission": "files.use", "description": "Delete every file that came from one source (a chat, a task)",
+                "files.delete": {"kind": "command", "permission": "files.use", "description": "Delete a file, or drop an upload. One that something still shows stays", "input": id,
+                    "reasons": {"files.in_use": "Something still shows that file"}},
+                "files.delete_source": {"kind": "command", "permission": "files.use", "description": "Delete every file that came from one source (a chat, a task); those that something still shows are `kept`",
                     "input": {"type": "object", "required": ["source"], "properties": {"source": source}, "additionalProperties": false}}
             }
         }))
@@ -428,23 +434,24 @@ impl Plugin for Files {
         });
         b.op("files.delete", |tx, i| {
             let doc = tx.get(FILES, text(&i, "id"))?.filter(|d| !d.deleted).ok_or_else(|| Error::not_found("file"))?;
-            remove(tx, &doc)?;
+            if !remove(tx, &doc)? {
+                return Err(Error::reason(Category::Conflict, "files.in_use", "something still shows that file"));
+            }
             Ok(json!({}))
         });
         b.op("files.delete_source", |tx, i| {
             let key = source_key(&i["source"])?;
-            let mut removed = 0;
+            let (mut removed, mut kept) = (0, 0);
             loop {
-                let found = tx.query(FILES, &Query::new().eq("source", key.as_str()).limit(100))?.items;
+                let found = tx.query(FILES, &Query::new().eq("source", key.as_str()).asc("created_at").offset(kept).limit(100))?.items;
                 if found.is_empty() {
                     break;
                 }
                 for d in found {
-                    remove(tx, &d)?;
-                    removed += 1;
+                    *if remove(tx, &d)? { &mut removed } else { &mut kept } += 1;
                 }
             }
-            Ok(json!({"removed": removed}))
+            Ok(json!({"removed": removed, "kept": kept}))
         });
     }
 }

@@ -1867,6 +1867,7 @@ version = "0.30.9"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
+ "nuah-files",
  "nuah-kernel",
  "nuah-richtext",
  "serde_json",
