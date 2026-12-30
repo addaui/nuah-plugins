@@ -117,9 +117,15 @@ export interface FormatItem {
   run(c: EditorCommands): void | Promise<void>;
 }
 
+/** What a slash item may do instead of giving the element at once. */
+export interface NewElement {
+  /** Takes files in where the item was chosen, as if they had been dropped there; the item then gives null. */
+  insertFiles(files: File[]): void;
+}
+
 export interface Ways {
   /** Slash menu items. A card kind gets one from its declaration anyway; more items, or a content element's, are listed here. */
-  slash?: { id?: string; label: Label; keywords?: string; icon?: string; group?: string; init?: () => ElementInit | Promise<ElementInit | null>; apply?: (c: EditorCommands) => void }[];
+  slash?: { id?: string; label: Label; keywords?: string; icon?: string; group?: string; init?: (c: NewElement) => ElementInit | null | Promise<ElementInit | null>; apply?: (c: EditorCommands) => void }[];
   /** Typed at the start of an empty line, then Enter or space: `` ```mermaid ``. */
   shortcuts?: { match: string; init?: () => ElementInit }[];
   paste?: { text?: RegExp; url?: RegExp; make: (s: string) => ElementInit | Promise<ElementInit | null> }[];

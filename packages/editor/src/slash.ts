@@ -5,6 +5,7 @@
  */
 import { Plugin, PluginKey, type EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
+import type { NewElement } from "@nuah/editor-api";
 import type { CardHost } from "./card";
 import { commandsFor, insertElement } from "./commands";
 import { groupLabel } from "./messages";
@@ -29,6 +30,7 @@ function find(state: EditorState): Open | null {
 export function slashItems(host: CardHost): SlashItem[] {
   const lang = host.hooks.lang as "en" | "ar";
   const items: SlashItem[] = [];
+  const ways = (at: number): NewElement => ({ insertFiles: (fs) => void host.files?.(fs, at) });
   for (const k of host.list.kinds) {
     if (k.shape !== "card" || k.placement === "floating") continue;
     items.push({
@@ -36,7 +38,7 @@ export function slashItems(host: CardHost): SlashItem[] {
       run: async (view, at) => {
         await host.loader.loadFor(new Set([k.kind]));
         const s = host.elements.get(k.kind)?.def.ways?.slash?.find((x) => !x.apply && !x.id);
-        const init = s?.init ? await s.init() : {};
+        const init = s?.init ? await s.init(ways(at)) : {};
         if (init !== null) insertElement(view, host, k.kind, init ?? {}, at);
       },
     });
@@ -48,7 +50,7 @@ export function slashItems(host: CardHost): SlashItem[] {
         id: `${def.kind}#${s.id ?? i}`, label: s.label[lang] ?? s.label.en, group: s.group ?? "", icon: s.icon, keywords: `${s.keywords ?? ""} ${s.label.en}`.toLowerCase(),
         run: async (view, at) => {
           if (s.apply) s.apply(commandsFor(view, host, at));
-          else { const init = s.init ? await s.init() : {}; if (init !== null) insertElement(view, host, def.kind, init ?? {}, at); }
+          else { const init = s.init ? await s.init(ways(at)) : {}; if (init !== null) insertElement(view, host, def.kind, init ?? {}, at); }
         },
       });
     }

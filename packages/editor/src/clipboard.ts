@@ -3,7 +3,7 @@
  * Copying an element copies its own state (ADR 0094): the clipboard carries the container's content in the node (`copy`), and a
  * paste gives the element a new id and a new container filled from it, so the copy and the original never share state.
  */
-import { Fragment, Slice, type Node as PmNode } from "prosemirror-model";
+import { DOMParser as PmDOMParser, Fragment, Slice, type Node as PmNode, type Schema } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
 import type { LoroDoc } from "loro-crdt";
 import { kit } from "./live";
@@ -36,10 +36,31 @@ function restore(c: unknown, copy: { t: string; delta?: unknown[]; json?: unknow
   else if ((c instanceof kit().crdt.LoroList || c instanceof kit().crdt.LoroMovableList) && Array.isArray(copy.json)) copy.json.forEach((v, i) => c.insert(i, v as never));
 }
 
+/** Whether some plugin has its own way with a picture of a pasted page. */
+const takesPictures = (schema: Schema) => PmDOMParser.fromSchema(schema).rules.some((r) => "tag" in r && /^img\b/.test(r.tag ?? ""));
+
+/** Pictures of a pasted web page become links to them, by their words. The browser loads nothing: the page is parsed, never shown. */
+function picturesAsLinks(html: string): string {
+  if (!/<img\b/i.test(html)) return html;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const img of doc.querySelectorAll("img")) {
+    const src = img.getAttribute("src") ?? "", web = /^https?:\/\//i.test(src);
+    const words = img.alt.trim() || (web ? src.split(/[?#]/)[0]!.split("/").filter(Boolean).pop()! : "");
+    if (web && !img.closest("a[href]")) {
+      const a = doc.createElement("a");
+      a.href = src;
+      a.textContent = words;
+      img.replaceWith(a);
+    } else img.replaceWith(words);
+  }
+  return doc.body.innerHTML;
+}
+
 export function clipboardPlugin(host: CardHost): Plugin {
   return new Plugin({
     key: new PluginKey("nuahClipboard"),
     props: {
+      transformPastedHTML: (html, view) => (view && takesPictures(view.state.schema) ? html : picturesAsLinks(html)),
       transformCopied: (slice) => (host.doc ? mapSlice(slice, (n) => (isElement(n) && n.attrs.blockId ? n.type.create({ ...n.attrs, copy: save(host.doc!, n.attrs.blockId) }, n.content, n.marks) : n)) : slice),
       // a drag that moves a card keeps it (same id, same state, comments stay on it); anything else pasted is a new copy
       transformPasted: (slice, view) => view?.dragging?.move

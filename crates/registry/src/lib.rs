@@ -71,6 +71,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-previews", Arc::new(nuah_previews::Previews::default())),
         ("nuah-editor", Arc::new(nuah_editor::Editor)),
         ("nuah-editor-basic", Arc::new(nuah_editor_basic::EditorBasic)),
+        ("nuah-editor-image", Arc::new(nuah_editor_image::EditorImage)),
         ("nuah-editor-table", Arc::new(nuah_editor_table::EditorTable)),
         ("nuah-mermaid", Arc::new(nuah_mermaid::Mermaid)),
         ("nuah-code-editor", Arc::new(nuah_code_editor::CodeEditor)),

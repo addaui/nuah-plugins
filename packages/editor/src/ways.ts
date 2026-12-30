@@ -9,6 +9,8 @@ import { keydownHandler } from "prosemirror-keymap";
 import type { ElementDef, ElementInit } from "@nuah/editor-api";
 import type { CardHost } from "./card";
 import { commandsFor, insertElement } from "./commands";
+import { msg } from "./messages";
+import { addPending, type Pending } from "./pending";
 
 const extOf = (name: string) => (name.includes(".") ? "." + name.split(".").pop()!.toLowerCase() : "");
 const accepts = (list: string[] | undefined, f: File) => !!list?.some((a) => a.toLowerCase() === extOf(f.name) || (f.type && a.toLowerCase() === f.type.toLowerCase()));
@@ -38,19 +40,35 @@ export function fileRouter(host: CardHost, view: () => EditorView) {
     });
   };
   return async (files: File[], pos?: number): Promise<number> => {
-    let made = 0;
-    for (const f of files) {
+    const at = pos ?? view().state.selection.from;
+    const taken = files.flatMap((f) => {
       const kinds = host.list.kinds.filter((k) => accepts(k.accepts, f)).map((k) => k.kind);
-      if (kinds.length === 0) continue;
-      const kind = await pick(f, kinds);
-      if (!kind) continue;
-      await host.loader.loadFor(new Set([kind]));
-      const rule = host.elements.get(kind)?.def.ways?.files?.find((r) => accepts(r.accept, f));
-      const init: ElementInit | null = rule ? await rule.make(f) : {};
-      if (init === null) continue;
-      insertElement(view(), host, kind, init, pos);
-      made++;
-    }
+      if (!kinds.length) host.hooks.ui.toast(msg(host.hooks.lang, "noTaker", { name: f.name }));
+      return kinds.length ? [{ f, kinds }] : [];
+    });
+    if (!taken.length) return 0;
+    const notes = addPending(view(), taken.map((t) => t.f.name), at, host.hooks.lang);
+    const take = async ({ f, kinds }: (typeof taken)[number], note: Pending): Promise<number> => {
+      note.busy();
+      try {
+        const kind = await pick(f, kinds);
+        if (!kind) { note.drop(); return 0; }
+        await host.loader.loadFor(new Set([kind]));
+        const rule = host.elements.get(kind)?.def.ways?.files?.find((r) => accepts(r.accept, f));
+        const init: ElementInit | null = rule ? await rule.make(f) : {};
+        const now = note.pos();
+        if (now === null) return 0;
+        if (init === null) { note.drop(); return 0; }
+        if (!host.editable()) throw new Error(msg(host.hooks.lang, "readOnly"));
+        insertElement(view(), host, kind, init, now, note.settle);
+        return 1;
+      } catch (e) {
+        note.failed(e instanceof Error ? e.message : String(e), () => void take({ f, kinds }, note));
+        return 0;
+      }
+    };
+    let made = 0;
+    for (const [i, t] of taken.entries()) made += await take(t, notes[i]!);
     return made;
   };
 }
@@ -95,6 +113,9 @@ export function waysPlugin(host: CardHost, files: (fs: File[], pos?: number) => 
       },
       handlePaste(view, e) {
         const fs = [...(e.clipboardData?.files ?? [])];
+        // a copy of cells or of words often brings a picture of them along: the words are what was copied
+        const html = fs.length ? e.clipboardData?.getData("text/html") ?? "" : "";
+        if (html && new DOMParser().parseFromString(html, "text/html").body.textContent?.trim()) return false;
         if (fs.length) { void files(fs); return true; }
         const text = e.clipboardData?.getData("text/plain")?.trim() ?? "";
         if (!text) return false;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /** What the ways in do to the page: put an element in, change the block the person is in (ADR 0094). */
+import type { Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { Fragment, Slice, type Node as PmNode } from "prosemirror-model";
 import { setBlockType, toggleMark, wrapIn } from "prosemirror-commands";
@@ -10,19 +11,26 @@ import { stateFor, type StateType } from "./state";
 import type { CardHost } from "./card";
 
 /** Content goes between blocks: onto an empty line (which it replaces), or after the block the place is in. */
-export function insertAt(view: EditorView, content: PmNode | PmNode[], pos?: number) {
-  const s = view.state, $p = s.doc.resolve(Math.min(pos ?? s.selection.from, s.doc.content.size));
-  let range = { from: $p.pos, to: $p.pos };
-  if ($p.depth >= 1) { const from = $p.before(1), to = $p.after(1), top = $p.node(1); range = top.isTextblock && top.content.size === 0 ? { from, to } : { from: to, to }; }
-  view.dispatch(s.tr.replaceWith(range.from, range.to, content));
+export function landing(doc: PmNode, pos: number): { from: number; to: number } {
+  const $p = doc.resolve(Math.min(pos, doc.content.size));
+  if ($p.depth < 1) return { from: $p.pos, to: $p.pos };
+  const from = $p.before(1), to = $p.after(1), top = $p.node(1);
+  return top.isTextblock && top.content.size === 0 ? { from, to } : { from: to, to };
+}
+/** More to do in the same transaction. */
+export type Also = (tr: Transaction) => Transaction;
+const nothing: Also = (tr) => tr;
+export function insertAt(view: EditorView, content: PmNode | PmNode[], pos?: number, also = nothing) {
+  const s = view.state, range = landing(s.doc, pos ?? s.selection.from);
+  view.dispatch(also(s.tr.replaceWith(range.from, range.to, content)));
 }
 
 /** A new element of `kind` (its module need not be loaded): a block between blocks, or inline at the cursor. Returns its id. */
-export function insertElement(view: EditorView, host: CardHost, kind: string, init: ElementInit = {}, pos?: number): string {
+export function insertElement(view: EditorView, host: CardHost, kind: string, init: ElementInit = {}, pos?: number, also = nothing): string {
   if (init.node) {
     // a content element's way in gives the node itself
     const n = view.state.schema.nodeFromJSON(init.node);
-    if (n.isInline) view.dispatch(view.state.tr.replaceSelectionWith(n)); else insertAt(view, n, pos);
+    if (n.isInline) view.dispatch(also(view.state.tr.replaceSelectionWith(n))); else insertAt(view, n, pos, also);
     return (n.attrs.blockId as string) ?? "";
   }
   const decl = host.list.kinds.find((k) => k.kind === kind);
@@ -30,8 +38,8 @@ export function insertElement(view: EditorView, host: CardHost, kind: string, in
   const id = newBlockId();
   const type = decl.placement === "inline" ? "elementInline" : "element";
   const node = view.state.schema.nodes[type]!.create({ blockId: id, kind, v: decl.version, plugin: decl.plugin, data: { ...(init.data ?? {}), ...(host.doc ? {} : init.plain ?? {}) }, fallback: null });
-  if (type === "element") insertAt(view, node, pos);
-  else view.dispatch(view.state.tr.replaceSelectionWith(node));
+  if (type === "element") insertAt(view, node, pos, also);
+  else view.dispatch(also(view.state.tr.replaceSelectionWith(node)));
   if (init.fill && decl.state && host.doc) {
     init.fill(stateFor(host.doc, id, decl.state as StateType, true).container);
     host.doc.commit();

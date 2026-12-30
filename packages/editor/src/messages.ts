@@ -5,6 +5,7 @@ const M = {
     needs: "Needs {plugin}", enable: "Enable", ask: "Ask an admin", unknown: "This element needs a plugin to be viewed", viewRaw: "View raw data",
     rawTitle: "Raw data", failed: "Could not load {plugin}", newer: "This element is newer than its plugin ({plugin})", loading: "Loading {plugin}…",
     noRunner: "Running {language} needs a runner, and none is switched on.", notAllowed: "Only people who can edit this page can run it.", openWith: "Open with", turnInto: "Turn into",
+    adding: "Adding {name}…", notAdded: "{name} was not added.", tryAgain: "Try again", remove: "Remove", noTaker: "{name} cannot be added here", readOnly: "This page cannot be changed now.",
   },
   ar: {
     needs: "يحتاج {plugin}", enable: "تفعيل", ask: "اطلب من المسؤول", unknown: "يحتاج هذا العنصر إلى إضافة لعرضه", viewRaw: "عرض البيانات الخام",
@@ -21,6 +22,6 @@ const GROUPS: Record<string, Record<string, string>> = {
 };
 export const groupLabel = (lang: string, g: string) => GROUPS[lang]?.[g] ?? GROUPS.en![g] ?? g;
 export function msg(lang: string, key: MsgKey, vars: Record<string, string> = {}): string {
-  const t: string = (M as Record<string, Record<MsgKey, string>>)[lang]?.[key] ?? M.en[key];
+  const t: string = (M as Record<string, Partial<Record<MsgKey, string>>>)[lang]?.[key] ?? M.en[key];
   return t.replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? "");
 }
