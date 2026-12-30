@@ -90,6 +90,8 @@ impl World {
                 json!({"id": "l1", "version": i["after"].as_i64().unwrap_or(0) + 1, "run": "run-8"})
             }
             "code_runs.stop" => json!({}),
+            "code_runs.file" if i["name"] == "chart.png" && i["index"].as_u64().unwrap_or(0) < 2 => json!({"name": "chart.png", "type": "image/png", "size": 5, "pieces": 2, "data": if i["index"] == 1 { "ZGU=" } else { "YWJj" }, "more": "unasked"}),
+            "code_runs.file" => return Err(json!({"category": "not_found", "message": "There is no such file"})),
             "code_runs.look" if p.busy > 0 => {
                 p.busy -= 1;
                 json!({"run": "run-1", "state": "working", "log": "", "next": 0, "cut": false})
@@ -307,6 +309,39 @@ fn code_is_tried_with_its_way_out_closed() {
     assert_eq!(r.call("ada", "remote_lambdas.try", i.clone()).unwrap()["state"], "unknown");
     assert_eq!(r.asked("code_runs.start").len(), 2);
     assert_eq!(why(r.call("bob", "remote_lambdas.try", i).unwrap_err()), "remote_lambdas.not_connected");
+}
+
+#[test]
+fn files_go_along_with_code_and_what_it_made_is_fetched_in_pieces() {
+    let r = Rig::connected();
+    let id = r.known()[0]["connection"].clone();
+    let files = json!([{"name": "sales of مايو.csv", "data": "YSxi"}]);
+    r.call("ada", "remote_lambdas.try", json!({"connection": id, "runtime": "python", "code": "x", "files": files, "limits": {"ms": 120_000}})).unwrap();
+    let sent = r.asked("code_runs.start").pop().unwrap();
+    assert_eq!((&sent["files"], &sent["limits"], &sent["reach"]), (&files, &json!({"ms": 120_000}), &json!([])));
+    let piece = |who: &str, name: &str, index: u64| r.call(who, "remote_lambdas.file", json!({"connection": id, "run": "run-7", "name": name, "index": index}));
+    assert_eq!(piece("ada", "chart.png", 0).unwrap(), json!({"name": "chart.png", "type": "image/png", "size": 5, "pieces": 2, "data": "YWJj"}));
+    assert_eq!(piece("ada", "chart.png", 1).unwrap()["data"], "ZGU=");
+    // without a number it is the first
+    assert_eq!(r.call("ada", "remote_lambdas.file", json!({"connection": id, "run": "run-7", "name": "chart.png"})).unwrap()["data"], "YWJj");
+    assert_eq!(r.asked("code_runs.file").last().unwrap()["index"], 0);
+    assert!(piece("ada", "other.png", 0).is_err());
+    let asked = r.asked("code_runs.file").len();
+    assert_eq!(why(piece("ben", "chart.png", 0).unwrap_err()), "remote_lambdas.not_connected");
+    assert_eq!(r.asked("code_runs.file").len(), asked);
+}
+
+#[test]
+fn files_too_big_for_one_call_are_refused_before_anything_is_sent() {
+    let r = Rig::connected();
+    let go = |data: String| r.call("ada", "remote_lambdas.try", json!({"connection": r.known()[0]["connection"].clone(), "runtime": "python", "code": "x", "files": [{"name": "a", "data": data}]}));
+    assert_eq!(why(go("A".repeat(7 << 20)).unwrap_err()), "remote_lambdas.too_big");
+    assert!(r.asked("code_runs.start").is_empty());
+    // a file of 4 MB fits
+    go("A".repeat((4 << 20) / 3 * 4)).unwrap();
+    // something on the way takes less: it did not arrive, which is known
+    r.place(|p| p.says = vec![("code_runs.start", 413, "<html>too large</html>".into())]);
+    assert_eq!(why(go("AAAA".into()).unwrap_err()), "remote_lambdas.too_big");
 }
 
 #[test]
@@ -582,5 +617,5 @@ fn a_long_answer_is_cut_and_says_so() {
     let got = r.weather().unwrap();
     assert_eq!(got["cut"], true);
     assert!(got["answer"].as_str().unwrap().len() <= 40_000);
-    assert_eq!(got["files"], json!(["chart.png"]));
+    assert_eq!(got["files"], json!([{"name": "chart.png", "type": "image/png", "size": 10, "pieces": 1}]));
 }

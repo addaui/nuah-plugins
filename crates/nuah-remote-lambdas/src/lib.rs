@@ -32,6 +32,8 @@ const ANSWER: usize = 40_000;
 const LOG: usize = 4_000;
 /// What a rule gets of an answer.
 const TOLD: usize = 8_000;
+/// The most one request may weigh: what a Nuah instance takes in one call.
+const SENDS: usize = 7 << 20;
 /// How many earlier forms of lambdas are remembered for one place.
 const EARLIER: usize = 500;
 
@@ -102,16 +104,24 @@ struct Place {
 impl Place {
     /// One operation there. What the place says is passed on without the key, should it repeat it.
     fn ask(&self, cx: &Outbound, op: &str, input: Value, wait: u64) -> Result<Value> {
+        let body = input.to_string().into_bytes();
+        let too_big = || refusal(Category::Invalid, "too_big", "This is too much to send at once: files may weigh about 5 MB together. Nothing was sent");
+        if body.len() >= SENDS {
+            return Err(too_big());
+        }
         let mut q = NetRequest::get(&format!("{}/link/call/{op}", self.at.as_str().trim_end_matches('/')))
             .header("authorization", &format!("Bearer {}", self.key))
             .header("content-type", "application/json")
             .header("x-nuah-face", "remote-lambdas");
-        (q.method, q.body, q.follow) = ("POST".into(), Some(input.to_string().into_bytes()), false);
+        (q.method, q.body, q.follow) = ("POST".into(), Some(body), false);
         (q.max_bytes, q.timeout_ms) = (16 << 20, wait + 15_000);
         // the network may repeat the address in its words, so they are not passed on
         let got = cx.net()?.fetch(&q).map_err(|_| refusal(Category::Unsupported, "away", "The place that keeps your lambdas cannot be reached"))?;
         if got.status == 401 {
             return Err(refusal(Category::Denied, "needs_key", "The place that keeps your lambdas no longer accepts your key. Connect it again in Settings"));
+        }
+        if got.status == 413 {
+            return Err(too_big());
         }
         let mut said: Value = serde_json::from_slice(&got.body).map_err(|_| not_a_place())?;
         self.hide(&mut said);
@@ -319,7 +329,7 @@ fn attempt(cx: &Outbound, i: &Value) -> Result<Value> {
     let at = text(i, "connection");
     let there = place(cx, at)?;
     let mut order = json!({"runtime": i["runtime"], "code": i["code"], "reach": []});
-    for k in ["packages", "input"] {
+    for k in ["packages", "input", "files", "limits"] {
         if let Some(v) = i.get(k) {
             order[k] = v.clone();
         }
@@ -397,10 +407,24 @@ fn look(cx: &Outbound, there: &Place, run: &str, wait: u64) -> Result<Value> {
     if let Some(why) = a["why"].as_str() {
         out["why"] = json!(tail(why, LOG));
     }
-    let files: Vec<&Value> = a["files"].as_array().into_iter().flatten().map(|f| &f["name"]).filter(|n| n.is_string()).collect();
+    let files: Vec<Value> = a["files"].as_array().into_iter().flatten().filter_map(made).collect();
     if !files.is_empty() {
         out["files"] = json!(files);
     }
+    Ok(out)
+}
+
+/// What is said of a file that a run handed back.
+fn made(f: &Value) -> Option<Value> {
+    let known = f["name"].is_string() && f["type"].is_string() && f["size"].is_u64() && f["pieces"].is_u64();
+    known.then(|| json!({"name": f["name"], "type": f["type"], "size": f["size"], "pieces": f["pieces"]}))
+}
+/// One piece of such a file.
+fn file(cx: &Outbound, i: &Value) -> Result<Value> {
+    let at = text(i, "connection");
+    let got = place(cx, at)?.ask(cx, "code_runs.file", json!({"run": i["run"], "name": i["name"], "index": i["index"].as_u64().unwrap_or(0)}), 0).map_err(|e| tell(cx, at, e))?;
+    let mut out = made(&got).filter(|_| got["data"].is_string()).ok_or_else(not_a_place)?;
+    out["data"] = got["data"].clone();
     Ok(out)
 }
 
@@ -543,6 +567,7 @@ impl Plugin for RemoteLambdas {
         b.outbound("remote_lambdas.call", |cx, i| call(cx, text(&i, "lambda"), i.get("input"), wait(&i)));
         b.outbound("remote_lambdas.code", |cx, i| code(cx, &i));
         b.outbound("remote_lambdas.try", |cx, i| attempt(cx, &i));
+        b.outbound("remote_lambdas.file", |cx, i| file(cx, &i));
         b.outbound("remote_lambdas.save", |cx, i| save(cx, &i));
         b.outbound("remote_lambdas.look", |cx, i| {
             let (id, run) = (text(&i, "connection"), text(&i, "run"));
