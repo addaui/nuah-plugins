@@ -367,6 +367,20 @@ fn events_name_the_document_and_never_say_what_is_in_it() {
 }
 
 #[test]
+fn a_document_thrown_away_before_it_ever_counted_is_told_as_removed() {
+    let (w, sam) = (World::new(), who("sam"));
+    let d = w.decision(&sam, "Price", "Ten.");
+    assert_eq!(w.call(&sam, "docs.draft.drop", doc(&d, json!({"rev": 1})))["gone"], true);
+    assert_eq!(w.told().iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), ["docs.drafted", "docs.removed"]);
+    // one that counted is still there: only its draft went
+    let d = w.decision(&sam, "Place", "Here.");
+    let d = w.call(&sam, "docs.approve", doc(&d, json!({"rev": d["rev"]})));
+    let d = w.call(&sam, "docs.write", doc(&d, json!({"text": "There.", "base": d["rev"]})));
+    assert_eq!(w.call(&sam, "docs.draft.drop", doc(&d, json!({"rev": d["rev"]})))["gone"], false);
+    assert_eq!(w.told().iter().filter(|(k, _)| k == "docs.removed").count(), 1);
+}
+
+#[test]
 fn everything_can_be_taken_out_also_while_docs_are_off() {
     let (w, sam) = (World::new(), who("sam"));
     for n in 0..25 {
