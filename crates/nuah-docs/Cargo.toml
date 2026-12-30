@@ -13,4 +13,5 @@ sha2 = "0.10"
 
 [dev-dependencies]
 nuah-access = { path = "../nuah-access" }
+nuah-files = { path = "../nuah-files" }
 nuah-adapters = { workspace = true }

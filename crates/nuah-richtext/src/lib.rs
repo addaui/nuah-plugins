@@ -191,6 +191,19 @@ pub fn file_id(url: &str) -> Option<&str> {
     (!id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
 }
 
+/// The files that the picture elements among `blocks` show, once each.
+pub fn pictures_of(blocks: &[Value]) -> std::collections::BTreeSet<String> {
+    fn go(n: &Value, out: &mut std::collections::BTreeSet<String>) {
+        if n["type"] == "element" && n["attrs"]["kind"] == markdown::IMAGE {
+            out.extend(n["attrs"]["data"]["file"].as_str().filter(|f| !f.is_empty()).map(String::from));
+        }
+        n["content"].as_array().into_iter().flatten().for_each(|k| go(k, out));
+    }
+    let mut out = Default::default();
+    blocks.iter().for_each(|b| go(b, &mut out));
+    out
+}
+
 /// The uploaded files a document shows.
 pub fn files_of(v: &Value) -> Vec<String> {
     refs_of(v).into_iter().filter(|(k, _)| k == "files.file").map(|(_, i)| i).collect()
