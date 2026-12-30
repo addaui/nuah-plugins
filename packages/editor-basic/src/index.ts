@@ -38,7 +38,7 @@ export const KINDS: ElementKindDecl[] = [
   kind("code", L("Code block", "كتلة شيفرة"), "text", "code", "code snippet", ["codeBlock"], OPTIONS.code),
   kind("callout", L("Callout", "تنبيه"), "layout", "callout", "note highlight box", ["callout"], OPTIONS.callout),
   kind("toggle", L("Toggle", "قسم قابل للطي"), "layout", "toggle", "collapse fold details", ["toggle"]),
-  { kind: MARKDOWN, version: 1, shape: "card", placement: "block", label: { en: "Markdown" }, group: "code", icon: "markdown", keywords: "raw source html front matter", schema: { type: "object", properties: { source: { type: "string", maxLength: 100000 } } } },
+  { kind: MARKDOWN, version: 1, shape: "card", placement: "block", label: L("Markdown", "Markdown"), group: "code", icon: "markdown", keywords: "raw source html front matter", schema: { type: "object", properties: { source: { type: "string", maxLength: 100000 } } } },
   kind("hard-break", L("Line break", "سطر جديد"), "text", "type", "br", ["hardBreak"], [], "inline"),
 ];
 

@@ -825,7 +825,8 @@
    "shape": "card",
    "placement": "block",
    "label": {
-    "en": "Markdown"
+    "en": "Markdown",
+    "ar": "Markdown"
    },
    "group": "code",
    "icon": "markdown",
