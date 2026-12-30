@@ -340,7 +340,8 @@ fn wrong_orders_do_nothing() {
 #[test]
 #[ignore = "needs the container of tests/run.sh"]
 fn a_room_knows_its_way_out_and_nothing_else() {
-    let mut s = python("env", "import os; print(sorted(os.environ)); print(os.environ['https_proxy'], os.environ['TMPDIR'])");
+    let mut s = python("env", "import os; print(sorted(os.environ)); print(os.environ['https_proxy'], os.environ['TMPDIR'], os.environ['OWN'] == os.environ['HOME'] + '/x')");
+    s.env.push(("OWN".into(), "~/x".into()));
     s.way_out = Some(WayOut {
         host: "10.0.0.2".parse().unwrap(),
         port: 40001,
@@ -348,7 +349,7 @@ fn a_room_knows_its_way_out_and_nothing_else() {
     let mut t = talk();
     t.start(s, &[]).unwrap();
     let log = t.end("env").log;
-    assert!(log.contains("['HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'LANG', 'NODE_USE_ENV_PROXY', 'PATH', 'TMPDIR', 'http_proxy', 'https_proxy']"), "{log}");
-    assert!(log.contains("http://10.0.0.2:40001 "), "{log}");
+    assert!(log.contains("['HOME', 'HTTPS_PROXY', 'HTTP_PROXY', 'LANG', 'NODE_USE_ENV_PROXY', 'OWN', 'PATH', 'TMPDIR', 'http_proxy', 'https_proxy']"), "{log}");
+    assert!(log.contains("http://10.0.0.2:40001 ") && log.contains(" True"), "{log}");
     t.remove("env").unwrap();
 }

@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+mod service;
+use service::KEY;
 const SERVER: &str = "127.0.0.1:9100";
 const DAY: i64 = 86_400_000;
 
@@ -23,8 +25,8 @@ impl Net for Through {
     fn look_up(&self, _: &str) -> std::io::Result<Vec<IpAddr>> {
         Ok(vec!["93.184.215.14".parse().unwrap()])
     }
-    fn connect(&self, _: SocketAddr) -> std::io::Result<TcpStream> {
-        TcpStream::connect(SERVER)
+    fn connect(&self, to: SocketAddr) -> std::io::Result<TcpStream> {
+        TcpStream::connect(if to.port() == 443 { service::AT } else { SERVER })
     }
 }
 /// The stand-in, the hand and the gate, once.
@@ -51,7 +53,7 @@ fn world() {
     let hand = Arc::new(Hand::new(c, Box::new(nuah_wall::Light)).unwrap());
     let l = UnixListener::bind("/tmp/hand.sock").unwrap();
     std::thread::spawn(move || hand.serve(l));
-    let gate = Arc::new(Gate::new(nuah_egress::Config::default(), Box::new(Through)));
+    let gate = Arc::new(Gate::new(nuah_egress::Config { roots: Some(service::open()), ..Default::default() }, Box::new(Through)));
     let l = UnixListener::bind("/tmp/gate.sock").unwrap();
     std::thread::spawn(move || gate.serve(l));
     until("the stand-in", || TcpStream::connect(SERVER).is_ok());
@@ -93,6 +95,7 @@ fn life(wait_days: u32) -> Rig {
         Arc::new(AdapterSqlite), Arc::new(PolicyRoles), Arc::new(AuthLocal), Arc::new(clock.clone()), Arc::new(StdIds), Arc::new(Egress), Arc::new(nuah_walls::Walls), Arc::new(WallLight),
         Arc::new(nuah_runtimes::Runtimes), Arc::new(nuah_runtime_python::RuntimePython), Arc::new(nuah_runtime_node::RuntimeNode), Arc::new(nuah_package_store::PackageStore::default()),
         Arc::new(nuah_run_limits::RunLimits::default()), Arc::new(nuah_code_runs::CodeRuns::default()), Arc::new(nuah_lambdas::Lambdas),
+        Arc::new(SecretsFile), Arc::new(nuah_service_secrets::ServiceSecrets),
     ];
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     let mut p = Profile { name: "test".into(), enabled: manifests.iter().map(|m| m.id.clone()).collect(), ..Default::default() };
@@ -100,7 +103,7 @@ fn life(wait_days: u32) -> Rig {
         p.grants.insert(m.id.clone(), nuah_kernel::asks(m, manifests.iter()).into_iter().map(|a| a.grant).collect());
     }
     for (id, s) in [
-        ("db-sqlite", json!({"path": "/tmp/lambdas.db"})), ("egress", json!({"socket": "/tmp/gate.sock"})), ("wall-light", json!({"socket": "/tmp/hand.sock"})), ("package-store", json!({"wait_days": wait_days})),
+        ("db-sqlite", json!({"path": "/tmp/lambdas.db"})), ("egress", json!({"socket": "/tmp/gate.sock"})), ("service-secrets", json!({"socket": "/tmp/gate.sock"})), ("secrets-file", json!({"key_file": "/tmp/secrets.key"})), ("wall-light", json!({"socket": "/tmp/hand.sock"})), ("package-store", json!({"wait_days": wait_days})),
         ("runtime-python", json!({"index": "http://pypi.test/simple", "files_host": "files.test"})), ("runtime-node", json!({"registry": "http://npm.test/"})),
     ] {
         p.settings.insert(format!("@nuah/{id}"), s);
@@ -118,8 +121,12 @@ fn answers(what: &str) -> Value {
 }
 const OUT: &str = "import urllib.request\ndef main(input): return urllib.request.urlopen('http://pypi.test/simple/greet/').status";
 impl Rig {
+    /// `ada` is signed in on the page, `ada+key` is an AI with a key of hers.
     fn by(&self, who: &str, op: &str, i: Value) -> Result<Value> {
-        self.core.call_as(&Identity::new(who, who, &["member"]), op, i, None).map(|r| r.output)
+        let name = who.split('+').next().unwrap();
+        let mut id = Identity::new(name, name, &["member"]);
+        id.via = who.contains('+').then(|| "key-1".into());
+        self.core.call_as(&id, op, i, None).map(|r| r.output)
     }
     fn ada(&self, op: &str, i: Value) -> Value {
         self.by("ada", op, i).unwrap_or_else(|e| panic!("{op}: {e:?}"))
@@ -427,4 +434,171 @@ fn a_restart_in_the_middle_of_a_real_try_repeats_nothing() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!((requests(), rooms()), (before, vec![]));
     assert!(r.get("ask")["used"].is_null());
+}
+
+/// Uses the key as the service explains it, in the address and in a header.
+const SHOP: &str = "import os, json, urllib.request
+def main(i):
+    key = os.environ['SHOP_KEY']
+    ask = urllib.request.Request('https://api.shop.test/now?appid=' + key, headers={'Authorization': 'Bearer ' + key})
+    return urllib.request.urlopen(ask).read().decode()";
+impl Rig {
+    fn secret(&self, only_read: bool) {
+        self.ada("service_secrets.add", json!({"name": "shop", "value": KEY, "address": "api.shop.test", "only_read": only_read}));
+    }
+}
+fn shop(code: &str) -> Value {
+    json!({"code": code, "secrets": ["shop"], "example": {}})
+}
+
+/// Everything code can look into: its environment, its files, the programs beside it and its own memory. The key is told only turned over,
+/// so that the search does not find itself.
+const HUNT: &str = "import os
+def main(i):
+    turned = bytes(255 - b for b in range(256))
+    want = bytes(i['turned'])
+    found, seen = [], 0
+    def look(where, data):
+        nonlocal seen
+        seen += len(data)
+        if want in data.translate(turned): found.append(where)
+    said = []
+    os.chdir('/')
+    exec(i['use'], {'said': said})
+    print(said)
+    for root in [os.environ['HOME'], '/proc/self', '/etc']:
+        for folder, _, names in os.walk(root):
+            for n in names:
+                try: look(folder + '/' + n, open(folder + '/' + n, 'rb').read(1 << 22)) if n != 'mem' else None
+                except OSError: pass
+    for p in range(1, 2000):
+        for n in ['environ', 'cmdline']:
+            try: look(n, open(f'/proc/{p}/{n}', 'rb').read())
+            except OSError: pass
+    # the wall closes /proc/self/mem and maps, so it looks at all that Python itself holds
+    import gc
+    memory = 0
+    for thing in gc.get_objects():
+        for t in gc.get_referents(thing):
+            if isinstance(t, str): t = t.encode('utf-8', 'replace')
+            if isinstance(t, (bytes, bytearray)):
+                memory += 1
+                look('memory', bytes(t))
+    os.chdir(os.environ['HOME'])
+    return {'found': found, 'seen': seen, 'memory': memory, 'said': said, 'env': os.environ['SHOP_KEY']}";
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn code_that_hunts_for_the_key_finds_only_the_stand_in() {
+    let r = rig();
+    r.secret(true);
+    let a = r.save("hunt", json!({"code": HUNT, "secrets": ["shop"]}));
+    assert_eq!((&a["state"], &a["how"], service::got().len()), (&json!("done"), &json!("load"), 0), "{a}");
+    let turned: Vec<u8> = KEY.bytes().map(|b| 255 - b).collect();
+    let used = "import os, urllib.request, urllib.error\nkey = os.environ['SHOP_KEY']\nfor path in ['/now', '/bad']:\n    ask = urllib.request.Request('https://api.shop.test' + path + '?appid=' + key, headers={'X-Key': key})\n    try: said.append(urllib.request.urlopen(ask).read().decode())\n    except urllib.error.HTTPError as e: said.append(e.read().decode())";
+    let a = r.call("hunt", json!({"input": {"turned": turned, "use": used}}));
+    assert_eq!((&a["state"], &a["answer"]["found"]), (&json!("done"), &json!([])), "{a}");
+    assert!(a["answer"]["memory"].as_u64().unwrap() > 5_000 && a["answer"]["env"].as_str().unwrap().starts_with("nuah"), "{a}");
+    // the service had it both times, and said it back both times
+    let got = service::got();
+    assert!(got.len() == 2 && got.iter().all(|g| g.contains(&format!("?appid={KEY}")) && g.contains(&format!("X-Key: {KEY}"))), "{got:?}");
+    assert!(a["answer"]["said"][1].as_str().unwrap().contains("***"), "{a}");
+    assert_eq!(a["secrets"], json!([{"name": "shop", "address": "api.shop.test", "times": 2}]));
+    // the hunt does find what is there
+    let there: Vec<u8> = "Python-urllib".bytes().map(|b| 255 - b).collect();
+    let b = r.call("hunt", json!({"input": {"turned": there, "use": used}}));
+    assert_ne!(b["answer"]["found"], json!([]), "{b}");
+    // nor is it in a list, a log or the records
+    for (op, i) in [("code_runs.look", json!({"run": a["run"]})), ("code_runs.list", json!({})), ("lambdas.get", json!({"name": "hunt"})), ("service_secrets.list", json!({}))] {
+        assert!(!r.ada(op, i).to_string().contains(KEY), "{op}");
+    }
+    for f in std::fs::read_dir("/tmp").unwrap().flatten().filter(|f| f.file_type().unwrap().is_file()) {
+        assert!(!std::fs::read(f.path()).unwrap().windows(KEY.len()).any(|w| w == KEY.as_bytes()), "{:?}", f.path());
+    }
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn new_code_meets_a_secret_only_with_its_owner() {
+    let r = rig();
+    r.secret(true);
+    let by_ai = |op: &str, i: Value| r.by("ada+key", op, i).map_err(|e| e.reason.unwrap());
+    let mut first = shop(SHOP);
+    first.as_object_mut().unwrap().extend(json!({"name": "now", "runtime": "python", "try": true}).as_object().unwrap().clone());
+    let s = by_ai("lambdas.save", first).unwrap();
+    // it asked for the real try, and it is only loaded all the same
+    assert_eq!(r.end(&s["run"])["how"], "load");
+    until("its state", || r.get("now")["state"] == "not_tried");
+    assert_eq!((by_ai("lambdas.call", json!({"name": "now", "input": {}})), service::got().len()), (Err("lambdas.owner_first".into()), 0));
+    let v = r.get("now");
+    assert_eq!((&v["reach"], &v["secrets"]), (&json!(["api.shop.test"]), &json!([{"name": "shop", "address": "api.shop.test", "env": "SHOP_KEY"}])));
+    let a = r.call("now", json!({"input": {}}));
+    assert_eq!((&a["state"], &a["first"]), (&json!("done"), &json!(true)), "{a}");
+    // now anybody who may call it may
+    let c = by_ai("lambdas.call", json!({"name": "now", "input": {}})).unwrap();
+    assert_eq!((r.end(&c["run"])["state"].clone(), service::got().len()), (json!("done"), 2));
+    // a better one waits, and the old one goes on
+    let mut better = shop(&SHOP.replace("/now", "/better"));
+    better["runtime"] = json!("python");
+    better["name"] = json!("now");
+    r.end(&by_ai("lambdas.save", better).unwrap()["run"]);
+    until("its state", || r.states("now")[0] == is(2, "not_tried"));
+    assert_eq!(r.get("now")["newer"], json!({"version": 2, "state": "not_tried", "secrets": ["shop"]}));
+    assert_eq!(by_ai("lambdas.call", json!({"name": "now", "version": 2, "input": {}})), Err("lambdas.owner_first".into()));
+    assert_eq!(by_ai("lambdas.lock", json!({"name": "now", "version": 2})), Err("lambdas.never_worked".into()));
+    let c = by_ai("lambdas.call", json!({"name": "now", "input": {}})).unwrap();
+    assert_eq!((&c["version"], r.end(&c["run"])["state"].clone()), (&json!(1), json!("done")));
+    assert!(service::got().iter().all(|g| !g.contains("/better")));
+    assert_eq!(r.call("now", json!({"version": 2, "input": {}}))["state"], "done");
+    assert_eq!(by_ai("lambdas.call", json!({"name": "now", "input": {}})).unwrap()["version"], 2);
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn a_secret_that_is_not_there_or_moved_is_said() {
+    let r = rig();
+    let save = |who: &str| {
+        let e = r.by(who, "lambdas.save", json!({"name": "s", "runtime": "python", "code": SHOP, "secrets": ["shop"]})).unwrap_err();
+        (e.reason.unwrap(), e.message)
+    };
+    let nothing = save("bob");
+    assert_eq!(nothing.0, "lambdas.no_secret");
+    r.secret(true);
+    assert_eq!(save("bob"), nothing);
+    r.save("s", shop(SHOP));
+    assert_eq!(r.call("s", json!({"input": {}}))["state"], "done");
+    let (got, runs) = (service::got().len(), r.ada("code_runs.list", json!({}))["runs"].as_array().unwrap().len());
+    r.ada("service_secrets.remove", json!({"name": "shop"}));
+    assert_eq!(r.refused("lambdas.call", json!({"name": "s", "input": {}})), "lambdas.no_secret");
+    // of the same name, and for somebody else's address
+    r.ada("service_secrets.add", json!({"name": "shop", "value": KEY, "address": "other.shop.test", "only_read": true}));
+    let e = r.by("ada", "lambdas.call", json!({"name": "s", "input": {}})).unwrap_err();
+    assert!(e.reason.as_deref() == Some("lambdas.no_secret") && e.message.contains("other.shop.test"), "{e:?}");
+    // the gate started again in between: it ends before its code starts
+    let lambdas = Identity::new("plugin:@nuah/lambdas", "", &["plugin:@nuah/lambdas"]);
+    let order = json!({"who": "ada", "how": "call", "of": {"id": "x", "name": "x", "version": 1}, "runtime": "python", "code": SHOP, "ticket": "not-known", "env": [["SHOP_KEY", "x"]]});
+    let run = r.core.call_as(&lambdas, "code_runs.begin", order, None).unwrap().output["run"].clone();
+    let a = r.end(&run);
+    assert_eq!((&a["state"], &a["reason"], a.get("log").and_then(Value::as_str).unwrap_or("")), (&json!("failed"), &json!("egress.ticket"), ""), "{a}");
+    assert_eq!((service::got().len(), r.ada("code_runs.list", json!({}))["runs"].as_array().unwrap().len()), (got, runs + 1));
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
+fn node_uses_it_too_and_only_read_changes_nothing() {
+    let r = rig();
+    r.secret(true);
+    let code = "export default async (i: {method: string}) => { const a = await fetch('https://api.shop.test/orders', {method: i.method, headers: {'x-key': process.env.SHOP_KEY!}}); return [a.status, await a.text()] }";
+    let mut more = shop(code);
+    (more["runtime"], more["example"]) = (json!("node"), json!({"method": "GET"}));
+    r.save("order", more);
+    let a = r.call("order", json!({"input": {"method": "GET"}}));
+    assert_eq!((&a["answer"][0], service::got().len()), (&json!(200), 1), "{a}");
+    assert!(service::got()[0].contains(KEY) && !a.to_string().contains(KEY));
+    let a = r.call("order", json!({"input": {"method": "POST"}}));
+    assert_eq!((&a["answer"][0], service::got().len()), (&json!(403), 1), "{a}");
+    assert!(a["answer"][1].as_str().unwrap().contains("may only read"), "{a}");
+    assert_eq!(a["secrets"], json!([{"name": "shop", "address": "api.shop.test", "times": 1, "refused": "only_read"}]));
+    r.ada("service_secrets.change", json!({"name": "shop", "only_read": false}));
+    assert_eq!(r.call("order", json!({"input": {"method": "POST"}}))["answer"][0], 200);
 }

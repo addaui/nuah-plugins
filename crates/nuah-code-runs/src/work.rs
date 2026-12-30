@@ -38,6 +38,8 @@ pub(crate) struct Marks {
     up: Option<i64>,
     shut: Option<i64>,
     code: Option<(i64, i64)>,
+    /// It had secrets.
+    lent: bool,
 }
 impl Marks {
     /// Where the time went: in the line, until the code began (packages, the room, the language), in the code, and until its room was gone and what it left was kept.
@@ -55,9 +57,33 @@ impl Marks {
     }
 }
 
+/// The certificates a room takes when it has secrets.
+const TRUST: &str = "certificates.pem";
+
 /// The longest a place in the line is held: fetching packages, the run itself and some time around it.
 pub(crate) fn longest(limits: &Value) -> i64 {
     limits["ms"].as_i64().unwrap_or(0) + 3_600_000 + 120_000
+}
+
+/// Which secrets it used, where, and how often it was refused there. Null when nobody may say it.
+fn used(cx: &Outbound, room: &str) -> Value {
+    let Ok(seen) = cx.import("went", "egress.seen", json!({"for": room})) else { return Value::Null };
+    let mut all: BTreeMap<(String, String, String), u64> = BTreeMap::new();
+    for c in seen["connections"].as_array().into_iter().flatten() {
+        for s in c["secrets"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            let host = text(c, "address").split(':').next().unwrap_or("").to_string();
+            *all.entry((s.to_string(), host, text(c, "refused").to_string())).or_default() += 1;
+        }
+    }
+    let one = |((name, address, refused), times): (_, _)| {
+        let refused: String = refused;
+        let mut o = json!({"name": name, "address": address, "times": times});
+        if !refused.is_empty() {
+            o["refused"] = json!(refused);
+        }
+        o
+    };
+    all.into_iter().map(one).collect()
 }
 
 /// Leave nothing of a room.
@@ -75,7 +101,10 @@ pub(crate) fn work(cx: &Outbound, one: &One, run: &str) {
     let room = format!("{ROOM}{run}");
     let (mut started, mut way) = (false, false);
     let mut marks = Marks { asked: cx.now(), ..Default::default() };
-    let done = go(cx, one, run, &room, &mut started, &mut way, &mut marks);
+    let mut done = go(cx, one, run, &room, &mut started, &mut way, &mut marks);
+    if marks.lent {
+        done = done.with("secrets", used(cx, &room));
+    }
     clear(cx, &room, started, way);
     end(cx, one, run, done, &marks);
     if let Err(e) = cx.call_as_self("limits.give_back", json!({"for": run})) {
@@ -211,10 +240,25 @@ fn in_room(cx: &Outbound, one: &One, job: &Value, room: &str, set: Option<Value>
     if let Some(s) = set {
         order["packages"] = s;
     }
-    if job["reach"].as_array().is_some_and(|r| !r.is_empty()) {
+    let ticket = &job["ticket"];
+    if job["reach"].as_array().is_some_and(|r| !r.is_empty()) || ticket.is_string() {
         let until = cx.now() + limits["ms"].as_i64().unwrap_or(0) + 60_000;
-        match cx.call_as_self("egress.open", json!({"for": room, "reach": job["reach"], "until": until})) {
-            Ok(w) => (order["way_out"], *way) = (w, true),
+        let mut ask = json!({"for": room, "reach": job["reach"], "until": until});
+        if ticket.is_string() {
+            ask["ticket"] = ticket.clone();
+        }
+        match cx.call_as_self("egress.open", ask) {
+            Ok(w) => {
+                (order["way_out"], *way) = (json!({"host": w["host"], "port": w["port"]}), true);
+                // at the address of a secret the room meets the gate, so it takes the gate's certificate beside those of the web
+                if let (Some(t), Some(files)) = (w["trust"].as_str(), order["files"].as_array_mut()) {
+                    marks.lent = true;
+                    files.push(json!({"name": TRUST, "data": STANDARD.encode(t)}));
+                    let at = json!(format!("~/{TRUST}"));
+                    let names = ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"];
+                    order["env"].as_array_mut().into_iter().for_each(|e| e.extend(names.map(|n| json!([n, at]))));
+                }
+            }
             Err(e) => return End::refused(e),
         }
     }

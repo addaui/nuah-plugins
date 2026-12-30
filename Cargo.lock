@@ -2189,9 +2189,12 @@ dependencies = [
  "nuah-runtime-node",
  "nuah-runtime-python",
  "nuah-runtimes",
+ "nuah-service-secrets",
  "nuah-wall",
  "nuah-wall-light",
  "nuah-walls",
+ "rcgen",
+ "rustls",
  "serde_json",
 ]
 
@@ -3161,6 +3164,7 @@ dependencies = [
  "nuah-runtime-python",
  "nuah-runtimes",
  "nuah-schedule",
+ "nuah-service-secrets",
  "nuah-sharing",
  "nuah-speech",
  "nuah-tasks",

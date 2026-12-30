@@ -32,7 +32,8 @@ pub(crate) fn manifest() -> Manifest {
     let stamps = json!({"type": "array", "items": {"type": "array", "items": int}, "description": "When the lines in `log` were printed: pairs of the line, counted from 0 over the whole log, and milliseconds since 1970. A line without one came with the line before it, at most a tenth of a second later"});
     let shown = json!({"run": id, "state": state, "runtime": text, "started": int, "until": int, "through": text, "code_hash": text, "limits": any, "reach": {"type": "array", "items": text},
         "versions": versions, "limit": text, "reason": {"type": "string", "description": ENDS}, "why": text, "code": int, "answer": json_value("What the code answered"), "none": yes, "log": text, "stamps": stamps, "since": {"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64, "description": "When its turn came, in milliseconds since 1970"}, "cut": yes,
-        "files": {"type": "array", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "ms": int, "times": times, "memory_mb": int, "place": int, "next": int, "of": of, "how": how, "list": list, "owner": text});
+        "files": {"type": "array", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "ms": int, "times": times, "memory_mb": int, "place": int, "next": int, "of": of, "how": how, "list": list, "owner": text,
+        "secrets": {"type": "array", "description": "Which secrets it used, where and how often; `refused` says why the gate did not let that through", "items": obj(json!({"name": text, "address": text, "times": int, "refused": text}), &["name", "address", "times"])}});
     let kind = json!({"type": "string", "enum": ["run", "kept"]});
     let mut count = json!({"hour": int, "kind": kind});
     for k in ["done", "failed", "stopped", "measured", "load", "run", "reply", "memory_mb"] {
@@ -90,12 +91,13 @@ pub(crate) fn manifest() -> Manifest {
     tidy["permission"] = json!("code_runs.clear");
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.5.0", "name": "Code runs", "namespaces": ["code_runs"],
+        "manifest": 2, "id": "@nuah/code-runs", "publisher": "nuah", "version": "0.6.0", "name": "Code runs", "namespaces": ["code_runs"],
         "description": "Runs code once behind a wall: code in, answer, files and log out. The code is deleted, the rest is kept for some days",
         "requires": {"capabilities": ["call:runtimes.runtime", "serve", "emit"], "optional": ["emit"], "extension_points": ["runtimes.runtime@^1"]},
         "imports": {
             "walls": {"plugin": "@nuah/walls", "version": ">=0.1.0, <1.0.0", "operations": ["walls.start", "walls.follow", "walls.stop", "walls.collect", "walls.remove", "walls.rooms"]},
             "egress": {"plugin": "@nuah/egress", "version": ">=0.1.0, <1.0.0", "operations": ["egress.open", "egress.close"]},
+            "went": {"plugin": "@nuah/egress", "version": ">=0.2.0, <1.0.0", "operations": ["egress.seen"], "optional": true},
             "packages": {"plugin": "@nuah/package-store", "version": ">=0.2.0, <1.0.0", "operations": ["packages.ready"]},
             "line": {"plugin": "@nuah/run-limits", "version": ">=0.1.0, <1.0.0", "operations": ["limits.take", "limits.give_back"]},
             "files": {"plugin": "@nuah/files", "version": ">=0.1.0, <1.0.0", "operations": ["files.read"], "optional": true}},
@@ -114,9 +116,10 @@ pub(crate) fn manifest() -> Manifest {
                     "packages": texts(50, 200), "input": json_value("Handed to the code as it is"), "reach": texts(100, 260), "limits": obj(limits_shape.clone(), &[]),
                     "files": {"type": "array", "maxItems": 50, "description": "Put beside the code. `file` is the id of a file of yours, `data` its content in base64", "items": obj(json!({"name": {"type": "string", "minLength": 1, "maxLength": 200}, "file": id, "data": text}), &["name"])}}), &["runtime", "code"]),
                 "output": of_run, "effects": {"changes": "Begins a run", "external": "Fetches packages and starts the code, which may call the addresses named", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes"}, "reasons": why},
-            "code_runs.begin": {"kind": "outbound", "permission": "code_runs.begin", "description": "Run code that a plugin keeps, for the person `who` whose code it is. `load` only looks whether it can be loaded and has something to call, with the way out closed; `call` calls it. `list` brings exactly the packages of an earlier run. Its end is told as `code_runs.ended`",
+            "code_runs.begin": {"kind": "outbound", "permission": "code_runs.begin", "description": "Run code that a plugin keeps, for the person `who` whose code it is. `load` only looks whether it can be loaded and has something to call, with the way out closed; `call` calls it. `list` brings exactly the packages of an earlier run. `env` is there for the code, and `ticket` is that of secrets lent to the gate for it. Its end is told as `code_runs.ended`",
                 "input": obj(json!({"who": id, "through": text, "of": obj(json!({"id": id, "name": id, "version": version}), &["id", "name", "version"]), "how": how, "runtime": {"type": "string", "minLength": 1, "maxLength": 20}, "code": {"type": "string", "minLength": 1, "maxLength": nuah_runtimes::ANSWER},
-                    "packages": texts(50, 200), "list": list, "input": json_value("Handed to the code as it is"), "reach": texts(100, 260), "limits": obj(limits_shape.clone(), &[])}), &["who", "of", "how", "runtime", "code"]),
+                    "packages": texts(50, 200), "list": list, "input": json_value("Handed to the code as it is"), "reach": texts(100, 260), "limits": obj(limits_shape.clone(), &[]),
+                    "ticket": {"type": "string", "maxLength": 100}, "env": {"type": "array", "maxItems": 20, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": text}}}), &["who", "of", "how", "runtime", "code"]),
                 "output": of_run, "effects": {"changes": "Begins a run", "external": "Fetches packages and starts the code, which may call the addresses named", "recovery": "irreversible", "retry": "unsafe", "cancel": "finishes"}, "reasons": why},
             "code_runs.look": {"kind": "outbound", "permission": "code_runs.use", "description": "Where a run is: its state, what it printed after `from` and when, and at the end its answer and files. Waits for news at most `wait_ms`. Shortly after the end `why` tells more than is kept",
                 "input": obj(json!({"run": id, "from": int, "wait_ms": {"type": "integer", "minimum": 0, "maximum": 50000}}), &["run"]), "output": obj(shown.clone(), &["run", "state", "log", "next", "cut"]), "effects": effects("Nothing", "Nothing", "safe")},

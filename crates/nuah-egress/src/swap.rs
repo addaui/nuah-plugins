@@ -186,8 +186,7 @@ impl Swap {
     fn exchange<R: Read>(&self, host: &str, inside: &mut StreamOwned<ServerConnection, Both<R>>, room: &TcpStream, server: &TcpStream, note: &Note) -> std::result::Result<(), No> {
         let head = Head::read(inside).ok_or(NOT_UNDERSTOOD)?;
         let _ = room.set_read_timeout(None);
-        let (text, body, mut cover, used) = self.request(host, &head)?;
-        let _ = note.secrets.set(used);
+        let (text, body, mut cover) = self.request(host, &head, note)?;
 
         let name = ServerName::try_from(host.to_string()).map_err(|_| NOT_UNDERSTOOD)?;
         let mut out = ClientConnection::new(self.trust.client.clone(), name).map_err(|_| NO_ANSWER)?;
@@ -272,8 +271,8 @@ impl Swap {
         Ok(())
     }
 
-    /// The request as the service gets it, how long its body is, what must not come back, and the names of the secrets in it.
-    fn request(&self, host: &str, head: &Head) -> std::result::Result<(String, Body, Cover, Vec<String>), No> {
+    /// The request as the service gets it, how long its body is, and what must not come back.
+    fn request(&self, host: &str, head: &Head, note: &Note) -> std::result::Result<(String, Body, Cover), No> {
         let [verb, target, "HTTP/1.1"] = head.first.split(' ').collect::<Vec<_>>()[..] else { return Err(NOT_UNDERSTOOD) };
         // only a path: a whole address in here could lead a shared front door to somebody else
         if !verb.bytes().all(|b| b.is_ascii_uppercase()) || verb.is_empty() || !target.starts_with('/') || head.all("upgrade").next().is_some() {
@@ -327,10 +326,12 @@ impl Swap {
         }
         text += "\r\n";
         let reads = matches!(verb, "GET" | "HEAD") && matches!(body, Body::Open | Body::Length(0)) && !overrides;
-        if !reads && (here.iter().all(|s| s.only_read) || here.iter().any(|s| s.only_read && used.contains(&s.name))) {
+        let may = !here.iter().all(|s| s.only_read) && !here.iter().any(|s| s.only_read && used.contains(&s.name));
+        let _ = note.secrets.set(used);
+        if !reads && !may {
             return Err(ONLY_READ);
         }
-        Ok((text, body, cover, used))
+        Ok((text, body, cover))
     }
 
     /// A line of an answer. A stand-in takes the place of a secret there, so that an address to go on with still works.
