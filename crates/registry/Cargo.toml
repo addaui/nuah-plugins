@@ -74,4 +74,5 @@ nuah-code-runs = { path = "../nuah-code-runs" }
 nuah-service-secrets = { path = "../nuah-service-secrets" }
 nuah-lambdas = { path = "../nuah-lambdas" }
 nuah-remote-code = { path = "../nuah-remote-code" }
+nuah-remote-lambdas = { path = "../nuah-remote-lambdas" }
 serde_json = { workspace = true }

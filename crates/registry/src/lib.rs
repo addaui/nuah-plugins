@@ -88,6 +88,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-service-secrets", Arc::new(nuah_service_secrets::ServiceSecrets)),
         ("nuah-lambdas", Arc::new(nuah_lambdas::Lambdas)),
         ("nuah-remote-code", Arc::new(nuah_remote_code::RemoteCode)),
+        ("nuah-remote-lambdas", Arc::new(nuah_remote_lambdas::RemoteLambdas)),
     ];
     for k in nuah_channels::kind_plugins() {
         v.push(("nuah-channels", k));

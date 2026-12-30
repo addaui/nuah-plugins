@@ -50,6 +50,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-code-editor` | `code_editor` | The place for an editor for code in a page (`code_editor.editor`); a page finds it with `packages/code-editor` |
 | `nuah-monaco` | `monaco` | Monaco, the editor of VS Code, for that place: write code, and compare two texts |
 | `nuah-remote-code` | `remote_code` | A Runner for the code of pages: it runs at another Nuah instance, with each person's own key. Switch on this or `nuah-python`, one for each language |
+| `nuah-remote-lambdas` | `remote_lambdas` | Calls the lambdas a person keeps at another Nuah instance, with their own key: listed, called, and offered to schedules and rules. A yes to one is for what it reached then |
 | `registry` | | generates `registry.json`, the index of the above |
 
 ```toml

@@ -2362,6 +2362,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-remote-lambdas"
+version = "0.36.0"
+dependencies = [
+ "nuah-actions",
+ "nuah-adapters",
+ "nuah-connections",
+ "nuah-kernel",
+ "nuah-triggers",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "nuah-richtext"
 version = "0.36.0"
 dependencies = [
@@ -3179,6 +3192,7 @@ dependencies = [
  "nuah-previews",
  "nuah-python",
  "nuah-remote-code",
+ "nuah-remote-lambdas",
  "nuah-run-limits",
  "nuah-runs",
  "nuah-runtime-node",
