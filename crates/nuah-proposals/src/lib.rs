@@ -394,7 +394,7 @@ impl Plugin for Proposals {
                 "proposals.list": {"kind": "query", "permission": "proposals.read", "description": "The proposals of a project without their texts, the newest change first", "input": of(json!({"state": {"enum": ["draft", "waiting", "accepted", "later", "no"]}}), &[]), "reasons": why(&["off"])},
                 "proposals.get": {"kind": "query", "permission": "proposals.read", "description": "One proposal whole: what waits, else what was answered, else its draft; or a version, or its draft", "input": one(json!({"version": ver, "draft": {"type": "boolean"}}), &[]), "reasons": why(&["off", "none", "no_version"])},
                 "proposals.answers": {"kind": "query", "permission": "proposals.read", "description": "Every answer a proposal was given, newest first", "input": one(json!({}), &[]), "reasons": why(&["off", "none"])},
-                "proposals.search": {"kind": "query", "permission": "proposals.read", "description": "The proposals of a project that hold every one of some words: a word in a title first", "input": of(json!({"words": {"type": "string", "minLength": 1, "maxLength": 200}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &["words"]), "reasons": why(&["off"])},
+                "proposals.search": {"kind": "query", "permission": "proposals.read", "description": "The proposals of a project that hold every one of some words: a word in a title first. draft: the words stand only in a draft that changes it, which nobody answered", "input": of(json!({"words": {"type": "string", "minLength": 1, "maxLength": 200}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &["words"]), "reasons": why(&["off"])},
                 "proposals.write": {"kind": "command", "permission": "proposals.write", "description": "Write a new proposal, or change one read at `base`. It is a draft and asks for nothing. `author` names who wrote it when that was not the person's own hand",
                     "input": one(json!({"title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}, "choices": choices, "recommends": {"type": ["string", "null"], "maxLength": 20}, "author": {"type": "string", "maxLength": 100}, "base": rev}), &[]),
                     "reasons": why(&["off", "none", "stale", "too_many", "bad_choices"])},
@@ -407,7 +407,7 @@ impl Plugin for Proposals {
                 "proposals.link": {"kind": "command", "permission": "proposals.write", "description": "Connect a proposal with other items (`type` and `id`), or part them. It does not change what the proposal says", "input": one(json!({"add": link, "remove": link}), &[]), "reasons": why(&["off", "none", "many_links"])},
                 "proposals.remove": {"kind": "command", "permission": "proposals.write", "description": "Delete a proposal with every version and answer", "input": one(json!({}), &[]), "reasons": why(&["off", "none", "only_person"])},
                 "proposals.project_gone": {"kind": "command", "permission": "proposals.write", "description": "For a product that deleted a project: removes its proposals (refused while the project is still there)", "input": of(json!({}), &[]), "reasons": why(&["project_exists"])},
-                "proposals.export": {"kind": "query", "permission": "proposals.read", "description": "The proposals of a project with what they say and their answers, to be taken out of the product: also while they are switched off. Go on with `next` as `after`", "input": of(json!({"after": {"type": "integer", "minimum": 0}}), &[])}
+                "proposals.export": {"kind": "query", "permission": "proposals.read", "description": "The proposals of a project with what they say, which version that is and their answers, to be taken out of the product: also while they are switched off. Go on with `next` as `after`", "input": of(json!({"after": {"type": "integer", "minimum": 0}}), &[])}
             }
         }))
         .expect("the proposals manifest")
@@ -483,8 +483,9 @@ impl Plugin for Proposals {
             let mut found = vec![];
             for d in all(tx, s(&i, "project"))? {
                 let now = standing(tx, &d)?.1;
-                if let Some((first, piece)) = hit(&now, &words).or_else(|| hit(&d.body["draft"], &words)) {
-                    found.push((!first, json!({"id": d.id, "number": d.body["number"], "title": now["title"], "state": d.body["state"], "excerpt": piece})));
+                // words that stand only in a draft were not answered, whatever the proposal's state says
+                if let Some((draft, (first, piece))) = hit(&now, &words).map(|h| (false, h)).or_else(|| hit(&d.body["draft"], &words).map(|h| (true, h))) {
+                    found.push((!first, json!({"id": d.id, "number": d.body["number"], "title": now["title"], "state": d.body["state"], "draft": draft, "excerpt": piece})));
                 }
             }
             found.sort_by_key(|(later, _)| *later);
@@ -544,7 +545,14 @@ impl Plugin for Proposals {
             let mut said = vec![];
             for d in &page {
                 let mut out = row(d);
-                let now = standing(tx, d)?.1;
+                let (shown, now) = standing(tx, d)?;
+                // the version these words are: an answer to another one was not given to them
+                out["version"] = match shown {
+                    "waiting" => d.body["waiting"].clone(),
+                    "answered" => d.body["answered"]["version"].clone(),
+                    _ if !d.body["last"].is_null() && same(&now, &version(tx, d, &d.body["last"])?) => d.body["last"].clone(),
+                    _ => Value::Null,
+                };
                 for k in SAYS {
                     out[k] = now[k].clone();
                 }

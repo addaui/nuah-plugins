@@ -410,6 +410,16 @@ fn a_search_finds_by_every_word_and_says_the_state() {
     assert!(find("purple").is_empty());
 }
 #[test]
+fn a_search_tells_words_of_a_draft_from_what_was_answered() {
+    let w = World::new();
+    let sam = who("sam");
+    let d = w.answer(&w.handed(&sam, "New login", json!({"text": "One field."})), "accept", json!({}));
+    w.call(&sam, "proposals.write", of(&d, json!({"base": d["rev"], "title": "New login", "text": "Also delete the old user table."})));
+    let find = |q: &str| w.call(&sam, "proposals.search", json!({"project": "shop", "words": q}))["found"][0].clone();
+    assert_eq!((&find("user table")["state"], &find("user table")["draft"]), (&json!("accepted"), &json!(true)));
+    assert_eq!(find("one field")["draft"], false);
+}
+#[test]
 fn links_are_kept_once_and_do_not_undo_what_is_being_read() {
     let w = World::new();
     let sam = who("sam");
@@ -465,6 +475,22 @@ fn everything_can_be_taken_out_also_while_off() {
     let all: Vec<&Value> = [&one, &two].iter().flat_map(|p| p["proposals"].as_array().unwrap()).collect();
     assert_eq!((all.len(), &two["next"]), (25, &Value::Null));
     assert_eq!((&all[0]["text"], &all[0]["choices"][1]["id"], &all[0]["answers"][0]["choice_name"]), (&json!("Because it is good."), &json!("b"), &json!("All pages")));
+}
+#[test]
+fn what_is_taken_out_says_which_version_it_shows() {
+    let w = World::new();
+    let sam = who("sam");
+    let d = w.answer(&w.handed(&sam, "Dark mode", json!({})), "accept", json!({}));
+    let out = |n: usize| w.call(&sam, "proposals.export", json!({"project": "shop"}))["proposals"][n].clone();
+    assert_eq!((&out(0)["version"], &out(0)["answers"][0]["version"]), (&json!(1), &json!(1)));
+    let d = w.call(&sam, "proposals.write", of(&d, json!({"base": d["rev"], "title": "Dark mode", "text": "Another way."})));
+    w.call(&sam, "proposals.hand_in", of(&d, json!({"rev": d["rev"]})));
+    assert_eq!((&out(0)["version"], &out(0)["answers"][0]["version"]), (&json!(2), &json!(1)));
+    // changes were asked for: its draft is still those words, until it is rewritten
+    let d = w.answer(&w.handed(&sam, "Import", json!({})), "changes", json!({"said": "Shorter"}));
+    assert_eq!(out(1)["version"], 1);
+    w.call(&sam, "proposals.write", of(&d, json!({"base": d["rev"], "title": "Import", "text": "Short."})));
+    assert_eq!(out(1)["version"], Value::Null);
 }
 #[test]
 fn events_name_the_proposal_and_never_say_what_is_in_it() {
