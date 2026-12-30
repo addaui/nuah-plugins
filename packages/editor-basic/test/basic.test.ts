@@ -125,6 +125,17 @@ describe("Format items (ADR 0097)", () => {
   });
 });
 
+describe("the divider's shortcut", () => {
+  it("leaves the words where no divider may stand", async () => {
+    const m = await opened();
+    type(m.engine.view, "- ");
+    type(m.engine.view, "---");
+    expect([first(m).type.name, first(m).textContent]).toEqual(["bulletList", "---"]);
+    m.engine.view.state.doc.check();
+    m.handle.destroy();
+  });
+});
+
 describe("what Markdown can say and a page could not", () => {
   const at = async (content: unknown[], hooks = {}) => { return openPage([{ plugin: "@nuah/editor-basic", module: mod, kinds: KINDS }], { lang: "en", hooks: { live: undefined, content: { type: "doc", content }, ...hooks } } as never); };
   it("headings go to the sixth level", async () => {

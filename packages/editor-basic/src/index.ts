@@ -195,6 +195,8 @@ function prosemirror(pm: Pm, lang: () => string) {
       n.codeBlock && ir.textblockTypeInputRule(/^```([a-z0-9+#-]*)\s$/, n.codeBlock, (mt: string[]) => ({ language: mt[1] || null })),
       n.horizontalRule && new ir.InputRule(/^(?:---|—-|___\s|\*\*\*\s)$/, (state: any, _m: unknown, start: number) => {
         const $s = state.doc.resolve(start), from = $s.before(), to = $s.after();
+        // a cell, or an item that must begin with a line, holds no divider: what was typed stays
+        if (!$s.node(-1).canReplaceWith($s.index(-1), $s.indexAfter(-1), n.horizontalRule)) return null;
         const tr = state.tr.replaceWith(from, to, [n.horizontalRule.create(), n.paragraph.create()]);
         return tr.setSelection(st.TextSelection.create(tr.doc, from + 2));
       }),

@@ -1,0 +1,22 @@
+{
+ "kinds": [
+  {
+   "kind": "@nuah/editor-table/table",
+   "version": 1,
+   "shape": "content",
+   "placement": "block",
+   "label": {
+    "en": "Table"
+   },
+   "group": "layout",
+   "icon": "table",
+   "keywords": "grid rows columns",
+   "nodes": [
+    "table",
+    "tableRow",
+    "tableHeader",
+    "tableCell"
+   ]
+  }
+ ]
+}

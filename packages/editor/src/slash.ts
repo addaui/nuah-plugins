@@ -18,6 +18,8 @@ const TRIGGER = /(?:^|\s)\/([\p{L}\p{N}_-]*)$/u;
 function find(state: EditorState): Open | null {
   const sel = state.selection;
   if (!sel.empty || !sel.$from.parent.isTextblock) return null;
+  // new elements go between blocks: what is typed in a table's cell is words
+  if (sel.$from.parent.type.spec.isolating) return null;
   const $f = sel.$from, before = $f.parent.textBetween(0, $f.parentOffset, "\0", "\0");
   const m = TRIGGER.exec(before);
   if (!m) return null;

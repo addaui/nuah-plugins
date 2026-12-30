@@ -57,6 +57,7 @@ nuah-mcp = { path = "../nuah-mcp" }
 nuah-previews = { path = "../nuah-previews" }
 nuah-editor = { path = "../nuah-editor" }
 nuah-editor-basic = { path = "../nuah-editor-basic" }
+nuah-editor-table = { path = "../nuah-editor-table" }
 nuah-mermaid = { path = "../nuah-mermaid" }
 nuah-excalidraw = { path = "../nuah-excalidraw" }
 nuah-notebook = { path = "../nuah-notebook" }
