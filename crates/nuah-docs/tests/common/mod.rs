@@ -35,7 +35,7 @@ impl Plugin for Product {
                 return Err(Error::not_found("project"));
             }
             let mut out = json!({"type": "product.project", "id": p, "name": p, "audience": {"type": "subject", "subject": me}, "off": now.off.load(SeqCst),
-                "kinds": [{"id": "decision", "title": "Decision", "binding": true}, {"id": "note", "title": "Note", "binding": false}]});
+                "kinds": [{"id": "decision", "title": "Decision", "binding": true}, {"id": "note", "title": "Note", "binding": false}, {"id": "prd", "title": "PRD", "binding": true, "start": "## Problem\n\n## Users"}]});
             if now.anyone.load(SeqCst) {
                 out["approval"] = json!("anyone");
             }
@@ -114,6 +114,11 @@ impl World {
     }
     pub fn decision(&self, w: &Identity, title: &str, text: &str) -> Value {
         self.call(w, "docs.write", json!({"project": "shop", "kind": "decision", "title": title, "text": text, "why": "because"}))
+    }
+    /// The yes to a draft as it stands, said as if it had been read at `rev`.
+    pub fn yes(&self, n: &Value, rev: impl Into<Value>) -> Value {
+        let got = self.ask(&who("sam"), "docs.get", doc(n, json!({"draft": true, "blocks": true})));
+        doc(n, json!({"rev": rev.into(), "digest": got.map_or(json!(""), |g| g["digest"].clone())}))
     }
     pub fn note(&self, w: &Identity, title: &str, text: &str) -> Value {
         self.call(w, "docs.write", json!({"project": "shop", "kind": "note", "title": title, "text": text}))

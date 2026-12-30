@@ -13,7 +13,7 @@ fn a_binding_kind_waits_for_a_yes_and_another_counts_at_once() {
     let (w, sam) = (World::new(), who("sam"));
     let d = w.decision(&sam, "Host the files", "On our own server.");
     assert_eq!((&d["number"], &d["current"], &d["draft"], &d["rev"]), (&json!(1), &Value::Null, &json!(true), &json!(1)));
-    let d = w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    let d = w.call(&sam, "docs.approve", w.yes(&d, 1));
     assert_eq!((&d["current"], &d["draft"], &d["rev"]), (&json!(1), &json!(false), &json!(2)));
     let got = w.call(&sam, "docs.get", doc(&d, json!({})));
     assert_eq!((&got["shown"], &got["text"], &got["approved_by"], &got["title"]), (&json!("current"), &json!("On our own server."), &json!("sam"), &json!("Host the files")));
@@ -30,10 +30,10 @@ fn an_approval_is_for_exactly_the_draft_that_was_shown() {
     let d = w.decision(&sam, "Comments", "Allowed.");
     let later = w.call(&agent, "docs.write", doc(&d, json!({"text": "Not allowed.", "base": 1})));
     assert_eq!((&later["rev"], &later["draft_by_agent"]), (&json!(2), &json!(true)));
-    assert_eq!(w.why(&sam, "docs.approve", doc(&d, json!({"rev": 1}))), "docs.stale");
+    assert_eq!(w.why(&sam, "docs.approve", w.yes(&d, 1)), "docs.stale");
     assert_eq!(w.call(&sam, "docs.get", doc(&d, json!({})))["current"], Value::Null);
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 2})));
-    assert_eq!(w.why(&sam, "docs.approve", doc(&d, json!({"rev": 2}))), "docs.no_draft");
+    w.call(&sam, "docs.approve", w.yes(&d, 2));
+    assert_eq!(w.why(&sam, "docs.approve", w.yes(&d, 2)), "docs.no_draft");
     // the title and the reason were left out of the change, so they are those of the draft before
     let got = w.call(&sam, "docs.get", doc(&d, json!({})));
     assert_eq!((&got["text"], &got["title"], &got["why"]), (&json!("Not allowed."), &json!("Comments"), &json!("because")));
@@ -54,13 +54,13 @@ fn only_the_person_approves() {
     let (w, sam) = (World::new(), who("sam"));
     for not_sam in others() {
         let d = w.decision(&not_sam, "Mine", "Text.");
-        assert_eq!(w.why(&not_sam, "docs.approve", doc(&d, json!({"rev": 1}))), "docs.only_person");
+        assert_eq!(w.why(&not_sam, "docs.approve", w.yes(&d, 1)), "docs.only_person");
         // a draft that never counted is its writer's to throw away
         let other = w.decision(&not_sam, "Not kept", "Text.");
         assert_eq!(w.call(&not_sam, "docs.draft.drop", doc(&other, json!({"rev": 1})))["gone"], true);
         assert_eq!(w.why(&sam, "docs.get", doc(&other, json!({}))), "docs.none");
         // one beside a text that counts is not
-        w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+        w.call(&sam, "docs.approve", w.yes(&d, 1));
         w.call(&not_sam, "docs.write", doc(&d, json!({"text": "Other.", "base": 2})));
         assert_eq!(w.why(&not_sam, "docs.draft.drop", doc(&d, json!({"rev": 3}))), "docs.only_person");
         assert_eq!(w.call(&sam, "docs.draft.drop", doc(&d, json!({"rev": 3})))["gone"], false);
@@ -73,11 +73,11 @@ fn only_the_person_approves() {
 fn versions_are_never_rewritten() {
     let (w, sam) = (World::new(), who("sam"));
     let d = w.decision(&sam, "First name", "First words.");
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&d, 1));
     w.call(&sam, "docs.write", doc(&d, json!({"title": "Second name", "text": "Second words.", "why": "changed", "base": 2})));
     let row = &w.list(&sam)["docs"][0];
     assert_eq!((&row["title"], &row["draft"]), (&json!("First name"), &json!(true)), "what counts gives the title, not the draft");
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 3})));
+    w.call(&sam, "docs.approve", w.yes(&d, 3));
     let first = w.call(&sam, "docs.get", doc(&d, json!({"version": 1})));
     assert_eq!((&first["text"], &first["title"], &first["why"], &first["approved_by"], &first["shown"]), (&json!("First words."), &json!("First name"), &json!("because"), &json!("sam"), &json!("version")));
     let all = w.call(&sam, "docs.versions", doc(&d, json!({})));
@@ -91,7 +91,7 @@ fn a_document_of_a_project_one_cannot_see_is_not_there() {
     let (w, sam, kim) = (World::new(), who("sam"), who("kim"));
     let secret = w.call(&kim, "docs.write", json!({"project": "film", "kind": "note", "title": "Ending", "text": "He wakes up."}));
     let told = |i: Value, op: &str| w.ask(&sam, op, i).map_err(|e| (e.category, e.reason, e.message)).expect_err(op);
-    for (op, more) in [("docs.list", json!({})), ("docs.get", json!({"number": 1})), ("docs.versions", json!({"number": 1})), ("docs.write", json!({"kind": "note", "title": "a", "text": "b"})), ("docs.approve", json!({"number": 1, "rev": 1}))] {
+    for (op, more) in [("docs.list", json!({})), ("docs.get", json!({"number": 1})), ("docs.versions", json!({"number": 1})), ("docs.write", json!({"kind": "note", "title": "a", "text": "b"})), ("docs.approve", json!({"number": 1, "rev": 1, "digest": "x"}))] {
         let of = |p: &str| {
             let mut i = more.clone();
             i["project"] = json!(p);
@@ -107,7 +107,7 @@ fn a_product_may_let_anyone_approve() {
     let (w, [agent, ..]) = (World::new(), others());
     w.1.anyone.store(true, SeqCst);
     let d = w.decision(&agent, "Fast", "Text.");
-    assert_eq!(w.call(&agent, "docs.approve", doc(&d, json!({"rev": 1})))["current"], 1);
+    assert_eq!(w.call(&agent, "docs.approve", w.yes(&d, 1))["current"], 1);
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn off_refuses_reads_and_writes_and_loses_nothing() {
     let before = w.list(&sam);
     w.1.off.store(true, SeqCst);
     for (op, i) in [
-        ("docs.write", json!({"project": "shop", "kind": "note", "title": "a", "text": "b"})), ("docs.approve", doc(&d, json!({"rev": 1}))), ("docs.draft.drop", doc(&d, json!({"rev": 1}))),
+        ("docs.write", json!({"project": "shop", "kind": "note", "title": "a", "text": "b"})), ("docs.approve", w.yes(&d, 1)), ("docs.draft.drop", doc(&d, json!({"rev": 1}))),
         ("docs.get", doc(&d, json!({}))), ("docs.versions", doc(&d, json!({}))), ("docs.list", json!({"project": "shop"})),
     ] {
         assert_eq!(w.why(&sam, op, i), "docs.off", "{op}");
@@ -159,7 +159,7 @@ fn links_are_kept_once_and_do_not_undo_what_is_being_read() {
     let task = |n: &str| json!({"type": "tasks.task", "id": n});
     let linked = w.call(&sam, "docs.link", doc(&d, json!({"add": [task("a"), task("b"), task("a")]})));
     assert_eq!((&linked["links"], &linked["rev"]), (&json!([task("a"), task("b")]), &json!(1)));
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&d, 1));
     let left = w.call(&sam, "docs.link", doc(&d, json!({"add": [task("b"), task("c")], "remove": [task("a")]})));
     assert_eq!(left["links"], json!([task("b"), task("c")]));
     let many: Vec<Value> = (0..150).map(|n| task(&n.to_string())).collect();
@@ -241,7 +241,7 @@ fn nobody_clears_away_the_documents_of_a_project_that_is_not_theirs() {
 fn events_name_the_document_and_never_say_what_is_in_it() {
     let (w, sam) = (World::new(), who("sam"));
     let d = w.decision(&sam, "SECRET title", "SECRET text");
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&d, 1));
     w.call(&sam, "docs.archive", doc(&d, json!({})));
     w.call(&sam, "docs.restore", doc(&d, json!({})));
     let n = w.note(&sam, "SECRET note", "SECRET text");
@@ -260,7 +260,7 @@ fn a_document_thrown_away_before_it_ever_counted_is_told_as_removed() {
     assert_eq!(w.told().iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), ["docs.drafted", "docs.removed"]);
     // one that counted is still there: only its draft went
     let d = w.decision(&sam, "Place", "Here.");
-    let d = w.call(&sam, "docs.approve", doc(&d, json!({"rev": d["rev"]})));
+    let d = w.call(&sam, "docs.approve", w.yes(&d, d["rev"].clone()));
     let d = w.call(&sam, "docs.write", doc(&d, json!({"text": "There.", "base": d["rev"]})));
     assert_eq!(w.call(&sam, "docs.draft.drop", doc(&d, json!({"rev": d["rev"]})))["gone"], false);
     assert_eq!(w.told().iter().filter(|(k, _)| k == "docs.removed").count(), 1);
@@ -273,7 +273,7 @@ fn everything_can_be_taken_out_also_while_docs_are_off() {
         w.note(&sam, &format!("Note {n}"), "Text.");
     }
     let d = w.decision(&sam, "Both", "First.");
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&d, 1));
     w.call(&sam, "docs.write", doc(&d, json!({"text": "Second.", "base": 2})));
     w.1.off.store(true, SeqCst);
     let first = w.call(&sam, "docs.export", json!({"project": "shop"}));
