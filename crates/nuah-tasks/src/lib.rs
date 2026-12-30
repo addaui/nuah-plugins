@@ -9,6 +9,7 @@
 
 mod schemas;
 mod util;
+mod waits;
 
 pub use nuah_richtext::{self as richtext, from_text, text_of};
 use util::*;
@@ -104,6 +105,25 @@ fn compact(d: &Doc) -> Value {
 
 fn shown(i: &Value, d: &Doc) -> Value {
     if i["compact"] == true { compact(d) } else { view(d) }
+}
+
+/// Tasks of one project as an operation answers them: with what they wait for.
+fn answer(tx: &Tx, project: &str, i: &Value, docs: &[Doc]) -> Result<Vec<Value>> {
+    let waits = waits::open(tx, project)?;
+    Ok(docs.iter().map(|d| {
+        let (mut out, blocks) = (shown(i, d), waits.blocks(d));
+        if i["compact"] != true {
+            out["waits_for"] = waits.list(d);
+            out["open_waits"] = json!(blocks);
+        } else if !blocks.is_empty() {
+            out["waits_for"] = json!(blocks);
+        }
+        out
+    }).collect())
+}
+
+fn answer_one(tx: &Tx, i: &Value, d: &Doc) -> Result<Value> {
+    Ok(answer(tx, text(&d.body, "project"), i, std::slice::from_ref(d))?.remove(0))
 }
 
 /// A task by its id, or by its number in the project.
@@ -283,12 +303,12 @@ impl Plugin for Tasks {
             },
             "operations": {
                 "tasks.create": {"kind": "command", "description": "Add a task to a project, optionally as a subtask", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.unknown_label": "That label is not in this project",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.bad_wait": "A task cannot wait for that one", "tasks.many_waits": "A task waits for at most 20 others", "tasks.unknown_label": "That label is not in this project",
                                 "tasks.bad_status": "That column does not exist", "tasks.bad_parent": "A subtask needs a top-level task of the same project as its parent"},
                     "input": {"type":"object","required":["project","title"],"properties":{
                         "project":proj,"title":{"type":"string","minLength":1,"maxLength":200},
                         "status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"due":date,
-                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"parent":{"type":["string","null"]},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
+                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"waits_for":{"type":"array","maxItems":100,"items":{"type":["string","integer"]}},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"parent":{"type":["string","null"]},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.get": {"kind": "query", "description": "One task", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"compact":{"type":"boolean"}},"additionalProperties":false},
@@ -300,11 +320,11 @@ impl Plugin for Tasks {
                     "output": {"type":"object","required":["tasks"]}},
                 "tasks.update": {"kind": "command", "description": "Change a task's fields; pass expected_rev to refuse overwriting someone else's edit", "permission": "tasks.write",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
-                                "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
+                                "tasks.assignee_not_member": "Only members can be assigned", "tasks.no_worker": "That worker is not available in this project", "tasks.bad_wait": "A task cannot wait for that one", "tasks.many_waits": "A task waits for at most 20 others", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
                     "input": {"type":"object","required":["project"],"properties":{
                         "project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"expected_rev":{"type":"integer","minimum":1},"title":{"type":"string","minLength":1,"maxLength":200},
                         "status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"due":date,
-                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
+                        "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"waits_for":{"type":"array","maxItems":100,"items":{"type":["string","integer"]}},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it", "permission": "tasks.write",
                     "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
@@ -409,17 +429,21 @@ impl Plugin for Tasks {
                 "custom": custom, "description": description, "repeat": i.get("repeat").cloned().unwrap_or(Value::Null),
                 "worker": worker, "done_when": i.get("done_when").cloned().unwrap_or(Value::Null), "check": i["check"] == true,
             }))?;
+            if let Some(on) = i["waits_for"].as_array() {
+                waits::set(tx, &project, &d, on)?;
+            }
             let aud = audience(tx, &p);
             tx.emit("tasks.created", aud.clone(), json!({"project": project, "task": view(&d), "entity": entity(&d), "refs": richtext::refs_for("tasks.task", &d.id, text(&d.body, "title"), &d.body["description"])}))?;
             notify_assigned(tx, aud, &d)?;
             tx.metrics().inc("nuah_tasks_created_total", &[], 1.0);
-            Ok(shown(&i, &d))
+            answer_one(tx, &i, &d)
         });
 
         b.op("tasks.get", |tx, i| {
             let project = text(&i, "project").to_string();
             project_of(tx, &project, false)?;
-            Ok(shown(&i, &find(tx, &project, &i)?))
+            let d = find(tx, &project, &i)?;
+            answer_one(tx, &i, &d)
         });
 
         b.op("tasks.list", |tx, i| {
@@ -444,7 +468,7 @@ impl Plugin for Tasks {
             }
             let q = q.asc("position").limit(i.get("limit").and_then(|l| l.as_u64()).unwrap_or(200) as usize).offset(i.get("after").and_then(|l| l.as_u64()).unwrap_or(0) as usize);
             let page = tx.query(TASKS, &q)?;
-            Ok(json!({"tasks": page.items.iter().map(|d| shown(&i, d)).collect::<Vec<_>>(), "next": page.next}))
+            Ok(json!({"tasks": answer(tx, project, &i, &page.items)?, "next": page.next}))
         });
 
         b.op("tasks.update", |tx, i| {
@@ -509,8 +533,13 @@ impl Plugin for Tasks {
                     body["description"] = dsc;
                 }
             }
+            if let Some(on) = i["waits_for"].as_array() {
+                if let Some((before, after)) = waits::set(tx, &project, &old, on)? {
+                    changes.insert("waits_for".into(), json!([before, after]));
+                }
+            }
             if changes.is_empty() {
-                return Ok(view(&old));
+                return answer_one(tx, &json!({}), &old);
             }
             let last = last_status(&p);
             let was_done = text(&old.body, "status") == last;
@@ -535,7 +564,7 @@ impl Plugin for Tasks {
                 tx.emit("tasks.completed", aud, json!({"project": project, "task": d.id, "title": d.body["title"], "created_by": d.body["created_by"], "assignee": d.body["assignee"], "by": by}))?;
                 spawn_next(tx, &p, d)?
             } else { d };
-            Ok(shown(&i, &d))
+            answer_one(tx, &i, &d)
         });
 
         b.op("tasks.move", |tx, i| {
@@ -604,7 +633,7 @@ impl Plugin for Tasks {
                 tx.emit("tasks.completed", aud, json!({"project": project, "task": t.id, "title": t.body["title"], "created_by": t.body["created_by"], "assignee": t.body["assignee"], "by": by}))?;
                 moved = spawn_next(tx, &p, moved)?;
             }
-            Ok(shown(&i, &moved))
+            answer_one(tx, &i, &moved)
         });
 
         b.op("tasks.remove", |tx, i| {
@@ -665,7 +694,8 @@ impl Plugin for Tasks {
             }
             let (limit, after) = (i.get("limit").and_then(|l| l.as_u64()).unwrap_or(200) as usize, i.get("after").and_then(|l| l.as_u64()).unwrap_or(0) as usize);
             let total = rows.len();
-            let page: Vec<Value> = rows.iter().skip(after).take(limit).map(|d| shown(&i, d)).collect();
+            let page: Vec<Doc> = rows.into_iter().skip(after).take(limit).collect();
+            let page = answer(tx, &project, &i, &page)?;
             Ok(json!({"tasks": page, "total": total, "next": if after + limit < total { json!(after + limit) } else { Value::Null }}))
         });
 
@@ -714,9 +744,9 @@ impl Plugin for Tasks {
                 let pid = text(&p, "id").to_string();
                 let last = last_status(&p);
                 let page = tx.query(TASKS, &Query::new().eq("project", pid.as_str()).eq("assignee", me.as_str()).eq("archived", false).limit(1000))?;
-                for d in page.items.iter().filter(|d| text(&d.body, "status") != last) {
+                let open: Vec<Doc> = page.items.into_iter().filter(|d| text(&d.body, "status") != last).collect();
+                for (d, mut v) in open.iter().zip(answer(tx, &pid, &i, &open)?) {
                     let score = urgency(d.body["priority"].as_i64().unwrap_or(0), d.body["due"].as_str(), &today);
-                    let mut v = view(d);
                     v["project_name"] = p["name"].clone();
                     v["score"] = json!(score);
                     scored.push((score, v));
@@ -736,7 +766,8 @@ impl Plugin for Tasks {
                 let pid = text(&p, "id").to_string();
                 let last = last_status(&p);
                 let page = tx.query(TASKS, &Query::new().eq("project", pid.as_str()).eq("assignee", me.as_str()).eq("archived", false).limit(500))?;
-                for d in page.items.iter().filter(|d| text(&d.body, "status") != last) {
+                let open: Vec<Doc> = page.items.into_iter().filter(|d| text(&d.body, "status") != last).collect();
+                for (d, mut v) in open.iter().zip(answer(tx, &pid, &i, &open)?) {
                     let due = d.body["due"].as_str();
                     let bucket = match due {
                         None => "undated",
@@ -744,7 +775,6 @@ impl Plugin for Tasks {
                         Some(x) if x == today => "today",
                         _ => "upcoming",
                     };
-                    let mut v = view(d);
                     v["bucket"] = json!(bucket);
                     v["project_name"] = p["name"].clone();
                     out.push(v);

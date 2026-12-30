@@ -183,6 +183,29 @@
         "by",
         "at"
       ]
+    },
+    "tasks.waits": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "index": true
+        },
+        "task": {
+          "type": "string",
+          "index": true
+        },
+        "on": {
+          "type": "string",
+          "index": true,
+          "description": "The task that must be done first"
+        }
+      },
+      "required": [
+        "project",
+        "task",
+        "on"
+      ]
     }
   }
 }
