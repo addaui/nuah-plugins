@@ -23,6 +23,8 @@ pub(crate) fn manifest() -> Manifest {
     let listed = obj(listed, &[&must[..], &["id", "connection"]].concat());
     let known = obj(json!({"lambdas": {"type": "array", "items": listed}}), &["lambdas"]);
     let at = obj(json!({"connection": id, "run": id}), &["connection", "run"]);
+    let wait = json!({"type": "integer", "minimum": 0, "maximum": 40_000, "description": "How long to wait for the end, in milliseconds"});
+    let look = obj(json!({"connection": id, "run": id, "wait_ms": wait}), &["connection", "run"]);
     let run = obj(json!({"connection": id, "run": string, "name": string, "version": int, "first": yes, "state": {"type": "string", "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]},
         "answer": any, "cut": {"type": "boolean", "description": "The answer was too long; its beginning is here, as text"}, "log": {"type": "string", "description": "The end of what it printed"}, "files": words(1000, 300), "place": string, "why": string, "ms": int}), &["connection", "state"]);
     let whys = json!({
@@ -67,8 +69,8 @@ pub(crate) fn manifest() -> Manifest {
             "remote_lambdas.refresh": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Ask your places again for their lambdas. One that does not answer is named in `away`, and its list stays", "reasons": whys,
                 "output": obj(json!({"away": {"type": "array", "items": obj(json!({"connection": id, "message": string}), &["connection", "message"])}}), &["away"]), "effects": asks("The list of your lambdas here", "Asks the places for your lambdas", "safe")},
             "remote_lambdas.call": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Call a lambda and wait for its end, at most 40 seconds; while it is `working`, ask `remote_lambdas.look`. When it reaches more than its `id` stands for it is not called. `unknown`: nobody knows whether it ran, and it is not called again", "reasons": whys,
-                "input": obj(json!({"lambda": id, "input": any}), &["lambda"]), "output": run, "effects": asks("Nothing here", "Runs your code there, which may call its addresses", "unsafe")},
-            "remote_lambdas.look": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Wait for the end of a run you began, at most 40 seconds", "reasons": whys, "input": at, "output": run, "effects": asks("Nothing here", "Asks the place how the run is", "safe")},
+                "input": obj(json!({"lambda": id, "input": any, "wait_ms": wait}), &["lambda"]), "output": run, "effects": asks("Nothing here", "Runs your code there, which may call its addresses", "unsafe")},
+            "remote_lambdas.look": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Wait for the end of a run you began, at most 40 seconds", "reasons": whys, "input": look, "output": run, "effects": asks("Nothing here", "Asks the place how the run is", "safe")},
             "remote_lambdas.stop": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Stop a run you began", "reasons": whys, "input": at, "output": none, "effects": asks("Nothing here", "Stops the run there", "safe")},
             "remote_lambdas.do": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Call a lambda, wait until it is over and announce what came of it. It is an error when it did not end well (what a schedule or a rule does)", "reasons": with(json!({"remote_lambdas.not_json": "The input is not JSON", "remote_lambdas.failed": "It did not end well"})),
                 "input": obj(json!({"lambda": id, "json": {"type": "string", "maxLength": 1 << 20}}), &["lambda"]), "output": none, "effects": asks("Announces the answer to your rules", "Runs your code there, which may call its addresses", "unsafe")},

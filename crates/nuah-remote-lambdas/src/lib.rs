@@ -67,6 +67,10 @@ fn written(a: &Value) -> String {
         other => other.to_string(),
     }
 }
+/// How long the caller wants to wait for the end.
+fn wait(i: &Value) -> u64 {
+    i["wait_ms"].as_u64().unwrap_or(WAIT).min(WAIT)
+}
 fn over(state: &str) -> bool {
     !["waiting", "working"].contains(&state)
 }
@@ -213,7 +217,7 @@ fn more<'a>(now: &'a Value, then: &Value) -> Vec<&'a str> {
 }
 
 /// Begin the lambda that `id` stands for, and wait a while for its end.
-fn call(cx: &Outbound, id: &str, input: Option<&Value>) -> Result<Value> {
+fn call(cx: &Outbound, id: &str, input: Option<&Value>, wait: u64) -> Result<Value> {
     let yes = cx.call("remote_lambdas.get", json!({"id": id}))?;
     let (at, name) = (text(&yes, "connection"), text(&yes, "name"));
     let there = place(cx, at)?;
@@ -258,7 +262,7 @@ fn call(cx: &Outbound, id: &str, input: Option<&Value>) -> Result<Value> {
     (out["run"], out["first"]) = (json!(run), json!(begun["first"] == true));
     let _ = cx.import("connections", "connections.touch", json!({"id": at}));
     // it has begun: from here on nothing may look as if it had not
-    match look(cx, &there, run) {
+    match look(cx, &there, run, wait) {
         Ok(l) => l.as_object().into_iter().flatten().for_each(|(k, v)| out[k] = v.clone()),
         Err(_) => out["state"] = json!("working"),
     }
@@ -266,9 +270,9 @@ fn call(cx: &Outbound, id: &str, input: Option<&Value>) -> Result<Value> {
 }
 
 /// Where a run is, with its answer when it ended.
-fn look(cx: &Outbound, there: &Place, run: &str) -> Result<Value> {
+fn look(cx: &Outbound, there: &Place, run: &str, wait: u64) -> Result<Value> {
     let state = |a: &Value| a["state"].as_str().map(String::from).ok_or_else(not_a_place);
-    let now = state(&there.ask(cx, "code_runs.look", json!({"run": run, "from": END, "wait_ms": WAIT}), WAIT)?)?;
+    let now = state(&there.ask(cx, "code_runs.look", json!({"run": run, "from": END, "wait_ms": wait}), wait)?)?;
     if !over(&now) {
         return Ok(json!({"state": if now == "waiting" { "waiting" } else { "working" }}));
     }
@@ -296,7 +300,7 @@ fn look(cx: &Outbound, there: &Place, run: &str) -> Result<Value> {
 /// Call it and stay until it is over. Only the looking is ever done again.
 fn to_the_end(cx: &Outbound, id: &str, input: Option<&Value>) -> Result<Value> {
     let begun = Instant::now();
-    let mut a = call(cx, id, input)?;
+    let mut a = call(cx, id, input, WAIT)?;
     let (at, run) = (text(&a, "connection").to_string(), text(&a, "run").to_string());
     let mut heard = Instant::now();
     let left = |why: &str| refusal(Category::Unsupported, "failed", &format!("{why}. How it ended is shown there: run {run}"));
@@ -307,7 +311,7 @@ fn to_the_end(cx: &Outbound, id: &str, input: Option<&Value>) -> Result<Value> {
         if begun.elapsed() > LONGEST {
             return Err(left("It takes too long to wait for"));
         }
-        match place(cx, &at).and_then(|p| look(cx, &p, &run)) {
+        match place(cx, &at).and_then(|p| look(cx, &p, &run, WAIT)) {
             Ok(l) => (a, heard) = (l, Instant::now()),
             Err(e) if heard.elapsed() > SILENT => return Err(left(&e.message)),
             Err(_) => std::thread::sleep(Duration::from_secs(2)),
@@ -421,10 +425,10 @@ impl Plugin for RemoteLambdas {
             }
             Ok(json!({"away": away}))
         });
-        b.outbound("remote_lambdas.call", |cx, i| call(cx, text(&i, "lambda"), i.get("input")));
+        b.outbound("remote_lambdas.call", |cx, i| call(cx, text(&i, "lambda"), i.get("input"), wait(&i)));
         b.outbound("remote_lambdas.look", |cx, i| {
             let (id, run) = (text(&i, "connection"), text(&i, "run"));
-            let mut a = look(cx, &place(cx, id)?, run).map_err(|e| tell(cx, id, e))?;
+            let mut a = look(cx, &place(cx, id)?, run, wait(&i)).map_err(|e| tell(cx, id, e))?;
             (a["connection"], a["run"]) = (json!(id), json!(run));
             Ok(a)
         });
