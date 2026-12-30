@@ -7,6 +7,7 @@
 //! caller may not see or change. An agent writes little: a plain `text` for a description, a task found by its number,
 //! `compact` lists, and updates appended as notes rather than edits.
 
+mod claims;
 mod schemas;
 mod util;
 mod waits;
@@ -107,16 +108,25 @@ fn shown(i: &Value, d: &Doc) -> Value {
     if i["compact"] == true { compact(d) } else { view(d) }
 }
 
-/// Tasks of one project as an operation answers them: with what they wait for.
+/// Tasks of one project as an operation answers them: with what they wait for and who is on them now.
 fn answer(tx: &Tx, project: &str, i: &Value, docs: &[Doc]) -> Result<Vec<Value>> {
-    let waits = waits::open(tx, project)?;
+    let state = claims::state(tx, project)?;
     Ok(docs.iter().map(|d| {
-        let (mut out, blocks) = (shown(i, d), waits.blocks(d));
+        let (mut out, blocks, now) = (shown(i, d), state.waits.blocks(d), state.now(d));
         if i["compact"] != true {
-            out["waits_for"] = waits.list(d);
+            out["waits_for"] = state.waits.list(d);
             out["open_waits"] = json!(blocks);
-        } else if !blocks.is_empty() {
+            out["now"] = now;
+            return out;
+        }
+        if !blocks.is_empty() {
             out["waits_for"] = json!(blocks);
+        }
+        if let Some((word, by)) = claims::word(&now) {
+            out["now"] = json!(word);
+            if by.is_string() {
+                out["by"] = by.clone();
+            }
         }
         out
     }).collect())
@@ -286,6 +296,8 @@ impl Plugin for Tasks {
     fn manifest(&self) -> Manifest {
         let date = json!({"type":["string","null"]});
         let proj = json!({"type":"string"});
+        let minutes = json!({"type":"integer","minimum":1,"maximum":240});
+        let link = json!({"type":"object","required":["type","id"],"additionalProperties":false,"properties":{"type":{"type":"string","maxLength":100},"id":{"type":"string","maxLength":500}}});
         serde_json::from_value(json!({
             "id": "@nuah/tasks", "version": "0.6.0", "name": "Tasks", "namespaces": ["tasks"],
             "provides": [{"extension_point": "prefs.item", "optional": true}],
@@ -299,7 +311,7 @@ impl Plugin for Tasks {
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/tasks.json")).expect("the tasks schema")},
             "events": {
                 "tasks.created": {}, "tasks.recurred": {}, "tasks.updated": {}, "tasks.moved": {}, "tasks.removed": {},
-                "tasks.assigned": {}, "tasks.completed": {}, "tasks.label_created": {}, "tasks.label_removed": {}, "tasks.noted": {}
+                "tasks.assigned": {}, "tasks.completed": {}, "tasks.label_created": {}, "tasks.label_removed": {}, "tasks.noted": {}, "tasks.claimed": {}, "tasks.claim_ended": {}
             },
             "operations": {
                 "tasks.create": {"kind": "command", "description": "Add a task to a project, optionally as a subtask", "permission": "tasks.write",
@@ -336,9 +348,27 @@ impl Plugin for Tasks {
                 "tasks.query": {"kind": "query", "description": "Find tasks in a project: filter, sort (also by custom attributes), page", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"status":{"type":"string"},"assignee":{"type":["string","null"]},"worker":{"type":["string","null"]},"label":{"type":"string"},
                         "priority_min":{"type":"integer","minimum":0,"maximum":10},"due_before":date,"due_after":date,"done":{"type":"boolean"},"archived":{"type":"boolean"},
-                        "q":{"type":"string","maxLength":100},"custom":{"type":"object"},"sort":{"type":"string","maxLength":40},"desc":{"type":"boolean"},
+                        "q":{"type":"string","maxLength":100},"now":{"enum":["waiting","taken","to_check"]},"custom":{"type":"object"},"sort":{"type":"string","maxLength":40},"desc":{"type":"boolean"},
                         "compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":500},"after":{"type":"integer","minimum":0}},"additionalProperties":false},
                     "output": {"type":"object","required":["tasks"]}},
+                "tasks.ready": {"kind": "query", "description": "The tasks that can be started now, best first: open, given to nobody or to a worker who is there, waiting for nothing and with nobody on them", "permission": "tasks.read",
+                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"worker":{"type":"string","maxLength":100},"compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":100}},"additionalProperties":false},
+                    "output": {"type":"object","required":["tasks"]}},
+                "tasks.claim": {"kind": "command", "description": "Take a task for a worker, for 30 minutes unless said: until then nobody else gets it. Renew it while the work goes on", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.taken": "Somebody works on this task now", "tasks.waiting": "This task waits for others", "tasks.not_ready": "This task cannot be started now", "tasks.no_worker": "That worker is not available in this project"},
+                    "input": {"type":"object","required":["project","worker"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"worker":{"type":"string","maxLength":100},"minutes":minutes,"ref":link},"additionalProperties":false},
+                    "output": {"type":"object","required":["claim","try","until","task"]}},
+                "tasks.claim.renew": {"kind": "command", "description": "Keep a task: its claim now ends this many minutes from now", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.claim_over": "This claim is over"},
+                    "input": {"type":"object","required":["project","claim"],"properties":{"project":proj,"claim":{"type":"string"},"minutes":minutes},"additionalProperties":false},
+                    "output": {"type":"object","required":["until"]}},
+                "tasks.claim.release": {"kind": "command", "description": "Give a task back unfinished: it can be started again", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.claim_over": "This claim is over"},
+                    "input": {"type":"object","required":["project","claim"],"properties":{"project":proj,"claim":{"type":"string"},"why":{"type":"string","maxLength":2000}},"additionalProperties":false},
+                    "output": {"type":"object","required":["task"]}},
+                "tasks.claims": {"kind": "query", "description": "Who took a task, when, and how each try ended, newest first", "permission": "tasks.read",
+                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1}},"additionalProperties":false},
+                    "output": {"type":"object","required":["claims"]}},
                 "tasks.stats": {"kind": "query", "description": "Numbers for a project's overview: per column, per priority band, overdue, and completions per day", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"days":{"type":"integer","minimum":1,"maximum":120}},"additionalProperties":false},
                     "output": schemas::stats()},
@@ -380,6 +410,7 @@ impl Plugin for Tasks {
     }
 
     fn bind(&self, b: &mut Bindings) {
+        claims::bind(b);
         b.provide("prefs.item", |_tx, _i| {
             Ok(json!({"items": [
                 json!({"key": "tasks.default_priority", "group": "behaviour", "type": "integer", "default": 0, "min": 0, "max": 10, "label": {"en": "Default task priority", "ar": "أولوية المهمة الافتراضية"}}),
@@ -549,6 +580,9 @@ impl Plugin for Tasks {
             } else if !is_done && was_done {
                 body["completed_at"] = Value::Null;
             }
+            if changes.contains_key("status") {
+                body["by_claim"] = json!(false);
+            }
             if changes.contains_key("status") && body["parent"].is_null() {
                 body["position"] = json!(end_of(tx, &project, text(&body, "status"))?);
             }
@@ -595,6 +629,9 @@ impl Plugin for Tasks {
             let was_done = text(&t.body, "status") == last_status(&p);
             let is_done = status == last_status(&p);
             let mut body = t.body.clone();
+            if text(&body, "status") != status {
+                body["by_claim"] = json!(false);
+            }
             body["status"] = json!(status);
             body["position"] = json!(pos);
             if is_done && !was_done {
@@ -691,6 +728,10 @@ impl Plugin for Tasks {
             let mut rows: Vec<Doc> = tx.query(TASKS, &q)?.items;
             if !needle.is_empty() {
                 rows.retain(|d| text(&d.body, "title").to_lowercase().contains(&needle) || richtext::text_of(d.body.get("description").unwrap_or(&Value::Null)).to_lowercase().contains(&needle));
+            }
+            if let Some(now) = i["now"].as_str() {
+                let state = claims::state(tx, &project)?;
+                rows.retain(|d| claims::word(&state.now(d)).is_some_and(|(w, _)| w == now));
             }
             let (limit, after) = (i.get("limit").and_then(|l| l.as_u64()).unwrap_or(200) as usize, i.get("after").and_then(|l| l.as_u64()).unwrap_or(0) as usize);
             let total = rows.len();
