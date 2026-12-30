@@ -114,6 +114,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/github", Platform),
         ("@nuah/github-app", Platform),
         ("@nuah/connections", Feature),
+        ("@nuah/remote-lambdas", Platform),
         ("@nuah/connection-web-address", Platform),
         ("@nuah/usage", Feature),
         ("@nuah/budgets", Platform),

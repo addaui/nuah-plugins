@@ -47,6 +47,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-github", Arc::new(nuah_github::Github)),
         ("nuah-github-app", Arc::new(nuah_github_app::GithubApp)),
         ("nuah-connections", Arc::new(nuah_connections::Connections)),
+        ("nuah-remote-lambdas", Arc::new(nuah_remote_lambdas::RemoteLambdas)),
         ("nuah-connection-web-address", Arc::new(nuah_connection_web_address::WebAddress)),
         ("nuah-telegram", Arc::new(nuah_telegram::Telegram)),
         ("nuah-usage", Arc::new(nuah_usage::Usage)),

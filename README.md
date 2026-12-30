@@ -22,6 +22,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-sharing` | `sharing` | Share any item by a link: anyone, a PIN, people with an account, or named people (`sharing.item`) |
 | `nuah-export` | `exports` | Any item as one document, each plugin handing over its own part (`exports.part`) |
 | `nuah-connections` | `connections` | The services a person connected, in one list; each kind keeps its own key (`connections.kind`) |
+| `nuah-remote-lambdas` | `remote_lambdas` | Calls the lambdas a person keeps at another Nuah instance, with their own key: listed, called, and offered to schedules and rules. A yes to one is for what it reached then |
 | `nuah-connection-web-address` | `connection-web-address` | A web address with an optional key, as a connection |
 | `nuah-github` | `github` | Read your repositories, files, issues and pull requests at GitHub, with a token of your own |
 | `nuah-github-app` | `githubapp` | Sign in to GitHub with a button, and give the plugin that sends a pass for one repository |

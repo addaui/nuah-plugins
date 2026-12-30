@@ -41,6 +41,7 @@ nuah-export = { path = "../nuah-export" }
 nuah-github = { path = "../nuah-github" }
 nuah-github-app = { path = "../nuah-github-app" }
 nuah-connections = { path = "../nuah-connections" }
+nuah-remote-lambdas = { path = "../nuah-remote-lambdas" }
 nuah-connection-web-address = { path = "../nuah-connection-web-address" }
 nuah-telegram = { path = "../nuah-telegram" }
 nuah-websearch = { path = "../nuah-websearch" }

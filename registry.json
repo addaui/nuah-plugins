@@ -4362,6 +4362,189 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-remote-lambdas",
+      "defines": [],
+      "description": "Calls code that you keep by name at another Nuah instance, with a key of each person's own",
+      "fills": null,
+      "id": "@nuah/remote-lambdas",
+      "kind": "plugin",
+      "name": "Lambdas at another place",
+      "operations": [
+        "remote_lambdas.call",
+        "remote_lambdas.check",
+        "remote_lambdas.connect",
+        "remote_lambdas.disconnect",
+        "remote_lambdas.do",
+        "remote_lambdas.get",
+        "remote_lambdas.keep",
+        "remote_lambdas.list",
+        "remote_lambdas.look",
+        "remote_lambdas.note",
+        "remote_lambdas.places",
+        "remote_lambdas.refresh",
+        "remote_lambdas.stop",
+        "remote_lambdas.tell"
+      ],
+      "provides": [
+        {
+          "data": {
+            "abilities": [
+              "lambdas"
+            ],
+            "check_op": "remote_lambdas.check",
+            "connect_op": "remote_lambdas.connect",
+            "description": {
+              "ar": "مكان يحفظ شيفرتك لتُستدعى باسمها",
+              "en": "A place that keeps code of yours, to be called by name"
+            },
+            "disconnect_op": "remote_lambdas.disconnect",
+            "fields": [
+              {
+                "hint": {
+                  "ar": "مثل lambdas.example.com",
+                  "en": "Such as lambdas.example.com"
+                },
+                "key": "address",
+                "kind": "text",
+                "required": true,
+                "title": {
+                  "ar": "العنوان",
+                  "en": "Address"
+                }
+              },
+              {
+                "hint": {
+                  "ar": "أنشئ مفتاحًا خاصًا بك هناك. يُرسل إلى هذا العنوان فقط",
+                  "en": "Make a key of your own there. It is sent only to this address"
+                },
+                "key": "key",
+                "kind": "secret",
+                "required": true,
+                "title": {
+                  "ar": "المفتاح",
+                  "en": "Key"
+                }
+              }
+            ],
+            "icon": "square-function",
+            "id": "lambdas",
+            "order": 51,
+            "title": {
+              "ar": "دوال",
+              "en": "Lambdas"
+            }
+          },
+          "extension_point": "connections.kind",
+          "operations": [
+            "remote_lambdas.connect",
+            "remote_lambdas.check",
+            "remote_lambdas.disconnect"
+          ],
+          "optional": false,
+          "priority": 0
+        },
+        {
+          "data": {
+            "actions": [
+              {
+                "description": "Runs code you keep at another place, and waits for its end. No AI is asked. It may call the addresses it reaches now; when it wants more, it stops and you are asked again.",
+                "fields": [
+                  {
+                    "choices": {
+                      "at": "lambdas",
+                      "operation": "remote_lambdas.list",
+                      "title": "name",
+                      "value": "id"
+                    },
+                    "name": "lambda",
+                    "required": true,
+                    "title": "Which one",
+                    "type": "choice"
+                  },
+                  {
+                    "name": "json",
+                    "title": "Its input, as JSON",
+                    "type": "long"
+                  }
+                ],
+                "icon": "square-function",
+                "id": "remote_lambdas.do",
+                "operation": "remote_lambdas.do",
+                "title": "Call a lambda"
+              }
+            ]
+          },
+          "extension_point": "actions.action",
+          "operations": [
+            "remote_lambdas.do"
+          ],
+          "optional": true,
+          "priority": 0
+        },
+        {
+          "data": {
+            "events": [
+              {
+                "fields": [
+                  {
+                    "name": "name",
+                    "path": "name",
+                    "title": "Its name"
+                  },
+                  {
+                    "name": "answer",
+                    "path": "answer",
+                    "title": "The answer"
+                  }
+                ],
+                "icon": "square-function",
+                "id": "remote_lambdas.answered",
+                "kind": "remote_lambdas.answered",
+                "title": "A lambda answered",
+                "to": "to"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "name",
+                    "path": "name",
+                    "title": "Its name"
+                  },
+                  {
+                    "name": "why",
+                    "path": "why",
+                    "title": "Why"
+                  }
+                ],
+                "icon": "circle-alert",
+                "id": "remote_lambdas.failed",
+                "kind": "remote_lambdas.failed",
+                "title": "A lambda failed",
+                "to": "to"
+              }
+            ]
+          },
+          "extension_point": "triggers.event",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "net",
+          "secrets",
+          "emit"
+        ],
+        "extension_points": [
+          "connections.kind@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-runs",
       "defines": [],
       "description": "Long work that has an id, steps you can follow, a stop button and survives a restart: a product names the operation that does the work",

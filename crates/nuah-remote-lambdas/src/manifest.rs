@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the plugin says of itself.
+use super::{KIND, KNOWN, PLACES};
+use nuah_kernel::Manifest;
+use serde_json::{json, Value};
+
+pub(crate) fn manifest() -> Manifest {
+    let obj = |p: Value, r: &[&str]| json!({"type": "object", "additionalProperties": false, "properties": p, "required": r});
+    let (string, yes) = (json!({"type": "string"}), json!({"type": "boolean"}));
+    let int = json!({"type": "integer", "minimum": 0, "maximum": 9_007_199_254_740_991u64});
+    let any = json!({"type": ["object", "array", "string", "number", "boolean", "null"], "additionalProperties": true});
+    let id = json!({"type": "string", "minLength": 1, "maxLength": 200});
+    let words = |n: u32, long: u32| json!({"type": "array", "maxItems": n, "items": {"type": "string", "maxLength": long}});
+    let address = json!({"type": "string", "minLength": 1, "maxLength": 2000});
+    let key = json!({"type": "string", "minLength": 1, "maxLength": 2000, "x-secret": true});
+    let (by_id, none) = (obj(json!({"id": id}), &["id"]), obj(json!({}), &[]));
+    let answer = obj(json!({"account": string, "status": {"type": "string", "enum": ["active", "needs_key", "error"]}, "message": string}), &["account", "status"]);
+    let one = json!({"name": {"type": "string", "minLength": 1, "maxLength": 200}, "about": {"type": "string", "maxLength": 2000}, "shape": {"type": "object", "additionalProperties": true}, "example": any,
+        "reach": words(200, 300), "secrets": words(100, 100), "version": int, "changed": int, "waits": yes});
+    let must = ["name", "reach", "secrets", "version", "changed", "waits"];
+    let mut listed = one.clone();
+    (listed["id"], listed["connection"]) = (id.clone(), id.clone());
+    let listed = obj(listed, &[&must[..], &["id", "connection"]].concat());
+    let known = obj(json!({"lambdas": {"type": "array", "items": listed}}), &["lambdas"]);
+    let at = obj(json!({"connection": id, "run": id}), &["connection", "run"]);
+    let run = obj(json!({"connection": id, "run": string, "name": string, "version": int, "first": yes, "state": {"type": "string", "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]},
+        "answer": any, "cut": {"type": "boolean", "description": "The answer was too long; its beginning is here, as text"}, "log": {"type": "string", "description": "The end of what it printed"}, "files": words(1000, 300), "place": string, "why": string, "ms": int}), &["connection", "state"]);
+    let whys = json!({
+        "remote_lambdas.none": "There is no such lambda", "remote_lambdas.gone": "It is no longer at its place", "remote_lambdas.wants_more": "It reaches an address or uses a secret that it did not when it was allowed",
+        "remote_lambdas.owner_first": "It uses a secret and never worked: its owner tries it first, at its place", "remote_lambdas.not_connected": "You have not connected this place", "remote_lambdas.needs_key": "The place no longer accepts your key",
+        "remote_lambdas.away": "The place cannot be reached", "remote_lambdas.not_a_place": "What is at this address keeps no lambdas", "remote_lambdas.refused": "The place refused, and says why"});
+    let with = |more: Value| -> Value { whys.as_object().into_iter().chain(more.as_object()).flatten().map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into() };
+    let on_connect = with(json!({"remote_lambdas.bad_address": "It is not an address a key may go to", "remote_lambdas.bad_key": "The place does not accept this key"}));
+    let asks = |changes: &str, external: &str, retry: &str| json!({"changes": changes, "external": external, "recovery": "irreversible", "retry": retry, "cancel": "finishes"});
+    let told = json!({"to": string, "name": string, "answer": string, "why": string});
+    let event = |about: &str| json!({"description": about, "data": obj(told.clone(), &["to", "name"])});
+    let field = |n: &str, t: &str| json!({"name": n, "title": t, "path": n});
+
+    serde_json::from_value(json!({
+        "manifest": 2, "id": "@nuah/remote-lambdas", "publisher": "nuah", "version": "0.1.0", "name": "Lambdas at another place", "namespaces": ["remote_lambdas"],
+        "description": "Calls code that you keep by name at another Nuah instance, with a key of each person's own",
+        "requires": {"capabilities": ["net", "secrets", "emit"], "extension_points": ["connections.kind@^1"]},
+        "imports": {"connections": {"plugin": "@nuah/connections", "version": ">=0.1, <1", "operations": ["connections.touch", "connections.check"]}},
+        "provides": [
+            {"extension_point": "connections.kind", "operations": ["remote_lambdas.connect", "remote_lambdas.check", "remote_lambdas.disconnect"], "data": {
+                "id": KIND, "title": {"en": "Lambdas", "ar": "دوال"}, "description": {"en": "A place that keeps code of yours, to be called by name", "ar": "مكان يحفظ شيفرتك لتُستدعى باسمها"}, "icon": "square-function", "abilities": ["lambdas"], "order": 51,
+                "fields": [
+                    {"key": "address", "title": {"en": "Address", "ar": "العنوان"}, "kind": "text", "required": true, "hint": {"en": "Such as lambdas.example.com", "ar": "مثل lambdas.example.com"}},
+                    {"key": "key", "title": {"en": "Key", "ar": "المفتاح"}, "kind": "secret", "required": true, "hint": {"en": "Make a key of your own there. It is sent only to this address", "ar": "أنشئ مفتاحًا خاصًا بك هناك. يُرسل إلى هذا العنوان فقط"}}],
+                "connect_op": "remote_lambdas.connect", "check_op": "remote_lambdas.check", "disconnect_op": "remote_lambdas.disconnect"}},
+            {"extension_point": "actions.action", "optional": true, "operations": ["remote_lambdas.do"], "data": {"actions": [
+                {"id": "remote_lambdas.do", "operation": "remote_lambdas.do", "title": "Call a lambda", "description": "Runs code you keep at another place, and waits for its end. No AI is asked. It may call the addresses it reaches now; when it wants more, it stops and you are asked again.", "icon": "square-function", "fields": [
+                    {"name": "lambda", "title": "Which one", "type": "choice", "required": true, "choices": {"operation": "remote_lambdas.list", "at": "lambdas", "value": "id", "title": "name"}},
+                    {"name": "json", "title": "Its input, as JSON", "type": "long"}]}]}},
+            {"extension_point": "triggers.event", "optional": true, "data": {"events": [
+                {"id": "remote_lambdas.answered", "kind": "remote_lambdas.answered", "title": "A lambda answered", "icon": "square-function", "to": "to", "fields": [field("name", "Its name"), field("answer", "The answer")]},
+                {"id": "remote_lambdas.failed", "kind": "remote_lambdas.failed", "title": "A lambda failed", "icon": "circle-alert", "to": "to", "fields": [field("name", "Its name"), field("why", "Why")]}]}}],
+        "events": {"remote_lambdas.answered": event("A lambda that a schedule or a rule called has answered"), "remote_lambdas.failed": event("A lambda that a schedule or a rule called did not end well, or was not called")},
+        "permissions": {"remote_lambdas.use": {"description": "Connect a place that keeps your lambdas, and call them", "default": ["admin", "member"]}},
+        "data": {"schema": {"version": 1, "collections": {
+            PLACES: {"type": "object", "x-refs": "complete", "per_subject": true, "required": ["address"], "properties": {"address": string}},
+            KNOWN: {"type": "object", "x-refs": "complete", "per_subject": true, "required": ["connection", "name", "reach", "secrets", "now"], "properties": {
+                "connection": {"type": "string", "index": true}, "name": {"type": "string", "index": true}, "about": string, "shape": {"type": "object"}, "example": {}, "reach": {"type": "array", "items": string}, "secrets": {"type": "array", "items": string},
+                "version": {"type": "integer"}, "changed": {"type": "integer"}, "waits": yes, "now": yes, "at": {"type": "integer"}}}}}},
+        "operations": {
+            "remote_lambdas.list": {"kind": "query", "permission": "remote_lambdas.use", "description": "Your lambdas at the places you connected, as they were when last asked. The `id` of one stands for the lambda with the addresses and secrets shown: when it wants more, it gets another", "output": known},
+            "remote_lambdas.refresh": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Ask your places again for their lambdas. One that does not answer is named in `away`, and its list stays", "reasons": whys,
+                "output": obj(json!({"away": {"type": "array", "items": obj(json!({"connection": id, "message": string}), &["connection", "message"])}}), &["away"]), "effects": asks("The list of your lambdas here", "Asks the places for your lambdas", "safe")},
+            "remote_lambdas.call": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Call a lambda and wait for its end, at most 40 seconds; while it is `working`, ask `remote_lambdas.look`. When it reaches more than its `id` stands for it is not called. `unknown`: nobody knows whether it ran, and it is not called again", "reasons": whys,
+                "input": obj(json!({"lambda": id, "input": any}), &["lambda"]), "output": run, "effects": asks("Nothing here", "Runs your code there, which may call its addresses", "unsafe")},
+            "remote_lambdas.look": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Wait for the end of a run you began, at most 40 seconds", "reasons": whys, "input": at, "output": run, "effects": asks("Nothing here", "Asks the place how the run is", "safe")},
+            "remote_lambdas.stop": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Stop a run you began", "reasons": whys, "input": at, "output": none, "effects": asks("Nothing here", "Stops the run there", "safe")},
+            "remote_lambdas.do": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Call a lambda, wait until it is over and announce what came of it. It is an error when it did not end well (what a schedule or a rule does)", "reasons": with(json!({"remote_lambdas.not_json": "The input is not JSON", "remote_lambdas.failed": "It did not end well"})),
+                "input": obj(json!({"lambda": id, "json": {"type": "string", "maxLength": 1 << 20}}), &["lambda"]), "output": none, "effects": asks("Announces the answer to your rules", "Runs your code there, which may call its addresses", "unsafe")},
+            "remote_lambdas.connect": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Ask a place for its lambdas with this key, and keep both under this id when it answers", "reasons": on_connect,
+                "input": obj(json!({"id": id, "fields": obj(json!({"address": address, "key": key}), &["address", "key"])}), &["id", "fields"]), "output": answer,
+                "effects": {"changes": "Keeps the address, the list, and the key as your secret", "external": "Asks the place for your lambdas", "recovery": "reversible", "undo": "remote_lambdas.disconnect", "retry": "safe", "cancel": "finishes"}},
+            "remote_lambdas.check": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Ask a kept place again, also for its list", "reasons": whys, "input": by_id, "output": answer, "effects": asks("The list of your lambdas here", "Asks the place for your lambdas", "safe")},
+            "remote_lambdas.places": {"kind": "query", "permission": "remote_lambdas.use", "description": "The addresses of the places you connected", "output": obj(json!({"places": {"type": "array", "items": obj(json!({"id": id, "address": string}), &["id", "address"])}}), &["places"])},
+            "remote_lambdas.get": {"kind": "query", "permission": "remote_lambdas.use", "description": "What one `id` stands for", "input": by_id, "output": listed, "reasons": {"remote_lambdas.none": "There is no such lambda"}},
+            "remote_lambdas.keep": {"kind": "command", "permission": "remote_lambdas.use", "description": "Keep an address and its key under a new id (remote_lambdas.connect calls this once it has asked)", "reasons": on_connect,
+                "input": obj(json!({"id": id, "address": address, "key": key}), &["id", "address", "key"]), "output": none,
+                "effects": {"changes": "Keeps the address, and the key as your secret", "recovery": "reversible", "undo": "remote_lambdas.disconnect"}},
+            "remote_lambdas.note": {"kind": "command", "permission": "remote_lambdas.use", "description": "Write down which lambdas a place has now (used by refresh, connect, check and call)",
+                "input": obj(json!({"connection": id, "lambdas": {"type": "array", "maxItems": 1000, "items": obj(one, &must)}, "gone": {"type": "string", "maxLength": 200}, "all": yes}), &["connection", "lambdas"]), "output": none,
+                "effects": {"changes": "The list of your lambdas here", "recovery": "irreversible", "retry": "safe"}},
+            "remote_lambdas.tell": {"kind": "command", "permission": "remote_lambdas.use", "description": "Announce to your own rules what came of a lambda (used by remote_lambdas.do)",
+                "input": obj(json!({"name": string, "ok": yes, "words": string}), &["name", "ok", "words"]), "output": none, "effects": {"changes": "Announces it", "recovery": "irreversible"}},
+            "remote_lambdas.disconnect": {"kind": "command", "permission": "remote_lambdas.use", "description": "Forget an address, its key and its lambdas here. The key still works there until it is revoked", "input": by_id, "output": none,
+                "effects": {"changes": "Deletes your address, key and list here", "recovery": "irreversible"}}
+        }
+    }))
+    .expect("a valid manifest")
+}
