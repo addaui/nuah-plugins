@@ -204,7 +204,8 @@ export class Card implements NodeView {
   private setData(patch: Record<string, unknown>) {
     const pos = this.getPos();
     if (pos === undefined || !this.host.editable()) return;
-    const data = { ...(this.node.attrs.data ?? {}), ...patch };
+    // a setting given as nothing is taken back
+    const data = Object.fromEntries(Object.entries({ ...(this.node.attrs.data ?? {}), ...patch }).filter(([, v]) => v !== undefined));
     if (same(data, this.node.attrs.data)) return;
     this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, data }));
   }

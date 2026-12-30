@@ -26,6 +26,7 @@ import { missingKinds } from "./missing";
 import { slashPlugin } from "./slash";
 import { fileRouter, waysPlugin } from "./ways";
 import { clipboardPlugin } from "./clipboard";
+import { pendingPlugin } from "./pending";
 import { contextPlugin, gutterFor, marginPlugin, openerFor, setOption, turnInto } from "./surfaces";
 import { blockAt, floatingOf, floatingPlugin, lineTop, setFloating, wrapsLayer, type FloatingHooks } from "./floating";
 
@@ -161,7 +162,7 @@ export async function open(place: HTMLElement, hooks: FaceHooks): Promise<Mounte
   const engine = createEngine({
     place, registry: elements.registry(version), live: hooks.live, content: hooks.content, editable, extras, placeholder: hooks.placeholder, onChange: hooks.onChange,
     nodeViews: { ...(Object.assign({}, ...extra.map((x) => x.nodeViews ?? {})) as Record<string, NodeViewConstructor>), element: card, elementInline: card },
-    plugins: (schema) => [floatingPlugin(place, hooks.floating, hooks.live?.doc, () => hooks.content), wraps.plugin, slashPlugin(host), ways.plugin, movePlugin(), clipboardPlugin(host), contextPlugin(host), formatPlugin(host), marginPlugin(host, chosen), ...(extra.flatMap((x) => (typeof x.plugins === "function" ? x.plugins(schema) : x.plugins ?? [])) as pmState.Plugin[])],
+    plugins: (schema) => [floatingPlugin(place, hooks.floating, hooks.live?.doc, () => hooks.content), wraps.plugin, slashPlugin(host), ways.plugin, movePlugin(), clipboardPlugin(host), pendingPlugin(), contextPlugin(host), formatPlugin(host), marginPlugin(host, chosen), ...(extra.flatMap((x) => (typeof x.plugins === "function" ? x.plugins(schema) : x.plugins ?? [])) as pmState.Plugin[])],
   });
   engineRef = engine;
   host.files = files;

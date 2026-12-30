@@ -101,6 +101,9 @@ function spying(mod: { default: unknown }, seen: ElementCtx[]) {
   return { default: (api: { element(d: ElementDef): void }) => (mod.default as (a: unknown) => void)({ ...api, element: (d: ElementDef) => api.element({ ...d, views: d.views?.card ? { ...d.views, card: (p, c) => { seen.push(c); const v = d.views!.card!(p, c); return { update: (x) => { seen.push(x); v.update(x); }, destroy: () => v.destroy() }; } } : d.views }) }) };
 }
 
+/** What a value holds, whatever the order of its keys: a Loro map promises none. */
+const ordered = (v: unknown) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+
 export function runElementCompliance(p: PluginUnderTest, { describe, it, expect }: Harness) {
   const others = p.with ?? (p.plugin === BASIC.plugin ? [] : [BASIC]);
   const all = (mod = p.module) => [...others, { plugin: p.plugin, module: mod, kinds: p.kinds }];
@@ -121,15 +124,15 @@ export function runElementCompliance(p: PluginUnderTest, { describe, it, expect 
         const a = await openPage(all());
         const id = insertSample(a, decl, p.plugin, s);
         await tick(1100);
-        const before = JSON.stringify(childrenOf(a.doc).find((c) => JSON.stringify(c).includes(id)));
-        const stateBefore = JSON.stringify(stateJson(a.doc, id));
+        const before = ordered(childrenOf(a.doc).find((c) => JSON.stringify(c).includes(id)));
+        const stateBefore = ordered(stateJson(a.doc, id));
         const off = await openPage(others, { doc: copyOf(a.doc), declared: others });
         const v = off.engine.view;
         v.dispatch(v.state.tr.insertText("typed elsewhere ", 1));
         await tick(1100);
         off.doc.commit();
-        expect(JSON.stringify(childrenOf(off.doc).find((c) => JSON.stringify(c).includes(id)))).toBe(before);
-        expect(JSON.stringify(stateJson(off.doc, id))).toBe(stateBefore);
+        expect(ordered(childrenOf(off.doc).find((c) => JSON.stringify(c).includes(id)))).toBe(before);
+        expect(ordered(stateJson(off.doc, id))).toBe(stateBefore);
         a.handle.destroy(); off.handle.destroy();
       });
       if (decl.shape === "card") {

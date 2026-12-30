@@ -1,0 +1,15 @@
+{
+  "name": "@nuah/editor-image",
+  "version": "0.1.0",
+  "description": "Pictures as an element plugin (ADR 0094): a file of the product, its alternative text, a caption and a width.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "private": true,
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc --noEmit", "build": "node --experimental-strip-types build.ts" },
+  "dependencies": {
+    "@nuah/editor-api": "workspace:*",
+    "@nuah/editor-core": "workspace:*"
+  },
+  "devDependencies": { "@nuah/editor": "workspace:*", "@nuah/browser-kit": "workspace:*", "typescript": "^5.9", "vitest": "^3", "jsdom": "26.1.0", "loro-crdt": "1.18.0", "@types/node": "^22" }
+}
