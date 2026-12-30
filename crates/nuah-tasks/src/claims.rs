@@ -35,7 +35,11 @@ impl State {
     pub fn now(&self, d: &Doc) -> Value {
         let c = &d.body["to_check"];
         if c.is_object() {
-            return json!({"to_check": {"worker": c["worker"], "try": c["try"]}});
+            let mut out = json!({"worker": c["worker"], "try": c["try"]});
+            if c["changed"] == true {
+                out["changed"] = json!(true);
+            }
+            return json!({"to_check": out});
         }
         if let Some(c) = self.on_it.get(&d.id) {
             return json!({"taken": {"worker": c.body["worker"], "until": c.body["until"], "try": c.body["try"]}});
@@ -347,6 +351,10 @@ pub fn bind(b: &mut Bindings) {
         let waits = &t.body["to_check"];
         if !waits.is_object() || waits["try"] != i["try"] {
             return Err(Error::reason(Category::Conflict, "tasks.no_check", "This try does not wait for a check"));
+        }
+        // a key could name any worker, also one it never was: it would check its own work
+        if tx.who().via.as_deref().is_some_and(|v| v.starts_with("key:")) {
+            return Err(Error::denied("A key does not check a task"));
         }
         match i["worker"].as_str() {
             Some(w) if waits["worker"] == w => return Err(Error::reason(Category::Denied, "tasks.own_work", "Somebody else has to check this work")),
