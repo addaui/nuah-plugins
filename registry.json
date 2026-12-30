@@ -1682,6 +1682,56 @@
       "version": "0.1.0"
     },
     {
+      "crate": "nuah-docs",
+      "defines": [
+        "docs.project"
+      ],
+      "description": "Documents of a project, with drafts and versions. What binds counts only once a person approved exactly that draft",
+      "fills": null,
+      "id": "@nuah/docs",
+      "kind": "plugin",
+      "name": "Documents",
+      "operations": [
+        "docs.approve",
+        "docs.archive",
+        "docs.draft.drop",
+        "docs.export",
+        "docs.get",
+        "docs.link",
+        "docs.list",
+        "docs.project_gone",
+        "docs.remove",
+        "docs.restore",
+        "docs.search",
+        "docs.versions",
+        "docs.write"
+      ],
+      "provides": [
+        {
+          "data": {
+            "types": [
+              "docs.doc"
+            ]
+          },
+          "extension_point": "access.item",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [
+          "docs.project@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-editor",
       "defines": [
         "editor.element",
@@ -3249,7 +3299,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-link-analyzer",
@@ -4736,7 +4786,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.4.0"
+      "version": "0.5.0"
     },
     {
       "crate": "nuah-templates",

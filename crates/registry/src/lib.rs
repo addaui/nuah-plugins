@@ -23,6 +23,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-metric-prometheus", Arc::new(nuah_metric_prometheus::MetricPrometheus)),
         ("nuah-files", Arc::new(nuah_files::Files)),
         ("nuah-files", Arc::new(nuah_files::FilesDb)),
+        ("nuah-docs", Arc::new(nuah_docs::Docs)),
         ("nuah-tasks", Arc::new(nuah_tasks::Tasks)),
         ("nuah-templates", Arc::new(nuah_templates::Templates)),
         ("nuah-templates-html", Arc::new(nuah_templates_html::TemplatesHtml)),
