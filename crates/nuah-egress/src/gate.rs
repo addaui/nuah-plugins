@@ -2,7 +2,9 @@
 //! The only way out: a web proxy with one port for each room. A room reaches the names it was opened for, on 80 and 443, and nothing that
 //! is not public. A name is looked up once and then called by its number, so it cannot change between the check and the call.
 use crate::allow::{public, Name};
+use crate::http::{Body, Head};
 use crate::orders::*;
+use crate::swap::{lend, Swap, Trust, Waiting};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -10,12 +12,15 @@ use std::ops::RangeInclusive;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const HEAD: u64 = 64 * 1024;
-const PATIENCE: Duration = Duration::from_secs(15);
+/// The longest order.
+const ORDER: u64 = 256 * 1024;
+pub(crate) const PATIENCE: Duration = Duration::from_secs(15);
 const REACH: usize = 100;
+/// Loans whose room did not come yet.
+const LOANS: usize = 1000;
 
 /// The outside, so that a test can bring its own.
 pub trait Net: Send + Sync {
@@ -44,22 +49,27 @@ pub struct Config {
     pub at_once: usize,
     /// Connections of one room that are written down.
     pub kept: usize,
+    /// The certificates of the web, as PEM. Without them no secret can be lent.
+    pub roots: Option<String>,
 }
 impl Default for Config {
     fn default() -> Config {
-        Config { listen: Ipv4Addr::LOCALHOST.into(), ports: 20000..=59999, refuse: vec![], rest: Duration::from_secs(60), at_once: 64, kept: 1000 }
+        Config { listen: Ipv4Addr::LOCALHOST.into(), ports: 20000..=59999, refuse: vec![], rest: Duration::from_secs(60), at_once: 64, kept: 1000, roots: None }
     }
 }
 
 struct Outside {
     config: Config,
     net: Box<dyn Net>,
+    trust: Option<Arc<Trust>>,
 }
 struct Door {
     port: u16,
     reach: Vec<Name>,
     until: u64,
     listener: TcpListener,
+    /// Gone when it closes.
+    swap: Mutex<Option<Arc<Swap>>>,
     state: Mutex<State>,
 }
 #[derive(Default)]
@@ -74,13 +84,22 @@ struct State {
 struct Line {
     address: String,
     at: u64,
-    bytes: Arc<[AtomicU64; 2]>,
-    refused: Option<&'static str>,
+    note: Arc<Note>,
+}
+/// What becomes of a connection while it goes on.
+#[derive(Default)]
+pub(crate) struct Note {
+    pub sent: AtomicU64,
+    pub received: AtomicU64,
+    pub refused: OnceLock<&'static str>,
+    pub secrets: OnceLock<Vec<String>>,
 }
 #[derive(Default)]
 struct Doors {
     by_room: BTreeMap<String, Arc<Door>>,
     last: Option<u16>,
+    /// By ticket.
+    lent: HashMap<String, Waiting>,
 }
 pub struct Gate {
     outside: Arc<Outside>,
@@ -97,10 +116,25 @@ fn now() -> u64 {
 
 impl Gate {
     pub fn new(config: Config, net: Box<dyn Net>) -> Gate {
-        let gate = Gate { outside: Arc::new(Outside { config, net }), doors: Default::default() };
+        let trust = config.roots.as_deref().and_then(|r| Trust::new(r).map_err(|e| eprintln!("nuah-gate: no secrets here: {e}")).ok()).map(Arc::new);
+        let gate = Gate { outside: Arc::new(Outside { config, net, trust }), doors: Default::default() };
         let (doors, rest) = (Arc::downgrade(&gate.doors), gate.outside.config.rest);
         std::thread::spawn(move || tidy(doors, rest));
         gate
+    }
+
+    /// Keep secrets for one room. What comes back is no secret.
+    pub fn lend(&self, l: Lend) -> Result<Lent, Problem> {
+        if self.outside.trust.is_none() {
+            return Err(problem("gate.no_trust", "This gate has no certificates of the web, so it cannot use secrets"));
+        }
+        let (ticket, waiting, lent) = lend(l)?;
+        let mut doors = hold(&self.doors);
+        if doors.lent.len() >= LOANS {
+            return Err(problem("gate.full", "Too many secrets wait for a room"));
+        }
+        doors.lent.insert(ticket, waiting);
+        Ok(lent)
     }
 
     pub fn open(&self, o: Open) -> Result<WayOut, Problem> {
@@ -111,13 +145,22 @@ impl Gate {
             return Err(problem("gate.address", format!("At most {REACH} addresses can be named")));
         }
         let name = |r: &String| Name::parse(r).ok_or_else(|| problem("gate.address", format!("“{r}” is not an address like api.example.com or *.example.org")));
-        let reach = o.reach.iter().map(name).collect::<Result<Vec<_>, _>>()?;
+        let mut reach = o.reach.iter().map(name).collect::<Result<Vec<_>, _>>()?;
         let c = &self.outside.config;
         let mut doors = hold(&self.doors);
         doors.forget(c.rest);
         if doors.by_room.contains_key(&o.room) {
             return Err(problem("gate.exists", "This room had its way out already"));
         }
+        let mut swap = None;
+        if let Some(t) = &o.ticket {
+            let lent = doors.lent.remove(t).filter(|w| w.until > now());
+            let (lent, trust) = lent.zip(self.outside.trust.clone()).ok_or_else(|| problem("gate.ticket", "The secrets for this room are not here any more"))?;
+            let s = Swap::new(trust, lent.secrets)?;
+            reach.extend(s.hosts().filter_map(|h| Name::parse(h)));
+            swap = Some(Arc::new(s));
+        }
+        let trust = swap.as_ref().and(self.outside.trust.as_ref()).map(|t| t.bundle.clone());
         let (from, to) = (*c.ports.start() as u32, *c.ports.end() as u32);
         let count = to - from + 1;
         let start = doors.last.map_or(0, |l| l as u32 - from + 1);
@@ -128,11 +171,11 @@ impl Gate {
         });
         let (port, listener) = free.ok_or_else(|| problem("gate.full", "No port is free"))?;
         doors.last = Some(port);
-        let door = Arc::new(Door { port, reach, until: o.until, listener, state: Default::default() });
+        let door = Arc::new(Door { port, reach, until: o.until, listener, swap: Mutex::new(swap), state: Default::default() });
         doors.by_room.insert(o.room, door.clone());
         let outside = self.outside.clone();
         std::thread::spawn(move || door.attend(&outside));
-        Ok(WayOut { host: c.listen, port })
+        Ok(WayOut { host: c.listen, port, trust })
     }
 
     pub fn close(&self, room: &str) {
@@ -148,9 +191,10 @@ impl Gate {
         let show = |l: &Line| Connection {
             address: l.address.clone(),
             at: l.at,
-            sent: l.bytes[0].load(Relaxed),
-            received: l.bytes[1].load(Relaxed),
-            refused: l.refused.map(String::from),
+            sent: l.note.sent.load(Relaxed),
+            received: l.note.received.load(Relaxed),
+            secrets: l.note.secrets.get().cloned().unwrap_or_default(),
+            refused: l.note.refused.get().map(|r| r.to_string()),
         };
         Ok(Seen { connections: s.lines.iter().map(show).collect(), more: s.more })
     }
@@ -162,12 +206,13 @@ impl Gate {
             std::thread::spawn(move || {
                 let _ = s.set_read_timeout(Some(PATIENCE));
                 let mut line = String::new();
-                if BufReader::new((&s).take(HEAD)).read_line(&mut line).is_err() {
+                if BufReader::new((&s).take(ORDER)).read_line(&mut line).is_err() {
                     return;
                 }
                 let said = match serde_json::from_str(&line) {
                     Ok(o) => me.obey(o),
-                    Err(e) => Answer::Problem(problem("gate.order", e.to_string())),
+                    // never the words of the order: a secret may be in it
+                    Err(e) => Answer::Problem(problem("gate.order", format!("The order is not understood at letter {}", e.column()))),
                 };
                 let mut text = serde_json::to_vec(&said).expect("an answer is JSON");
                 text.push(b'\n');
@@ -178,6 +223,7 @@ impl Gate {
     fn obey(&self, o: Order) -> Answer<serde_json::Value> {
         let json = |v| serde_json::to_value(v).expect("an answer is JSON");
         let done = match o {
+            Order::Lend(l) => self.lend(l).map(|l| serde_json::to_value(l).expect("an answer is JSON")),
             Order::Open(o) => self.open(o).map(|w| serde_json::to_value(w).expect("an answer is JSON")),
             Order::Close { room } => {
                 self.close(&room);
@@ -209,6 +255,7 @@ fn tidy(doors: Weak<Mutex<Doors>>, rest: Duration) {
         let mut d = hold(&d);
         let now = now();
         d.by_room.values().filter(|d| d.until <= now).for_each(|d| d.close());
+        d.lent.retain(|_, w| w.until > now);
         d.forget(rest);
         drop(d);
         std::thread::sleep(Duration::from_millis(500));
@@ -225,6 +272,7 @@ struct Asked {
 
 impl Door {
     fn close(&self) {
+        *hold(&self.swap) = None;
         let mut s = hold(&self.state);
         if s.closed.is_none() {
             s.closed = Some(Instant::now());
@@ -270,15 +318,15 @@ impl Door {
         s.live.insert(id, vec![copy]);
         Some(id)
     }
-    fn write(&self, outside: &Outside, address: String, refused: Option<&'static str>) -> Arc<[AtomicU64; 2]> {
-        let bytes: Arc<[AtomicU64; 2]> = Default::default();
+    fn write(&self, outside: &Outside, address: String, refused: Option<&'static str>) -> Arc<Note> {
+        let note = Arc::new(Note { refused: refused.map(OnceLock::from).unwrap_or_default(), ..Default::default() });
         let mut s = hold(&self.state);
         if s.lines.len() < outside.config.kept {
-            s.lines.push(Line { address, at: now(), bytes: bytes.clone(), refused });
+            s.lines.push(Line { address, at: now(), note: note.clone() });
         } else {
             s.more += 1;
         }
-        bytes
+        note
     }
 
     fn through(&self, id: u64, client: TcpStream, outside: &Outside) {
@@ -289,7 +337,9 @@ impl Door {
             return refuse(&client);
         };
         let address = format!("{}:{}", asked.host, asked.port);
-        let server = self.allowed(&asked, outside).and_then(|to| outside.net.connect(to).map_err(|_| "no_answer"));
+        let swap = hold(&self.swap).clone().filter(|s| s.covers(&asked.host));
+        let port = if swap.is_some() && (asked.port != 443 || asked.plain.is_some()) { Err("port") } else { Ok(()) };
+        let server = port.and_then(|_| self.allowed(&asked, outside)).and_then(|to| outside.net.connect(to).map_err(|_| "no_answer"));
         let server = match server {
             Ok(s) => s,
             Err(why) => {
@@ -297,15 +347,25 @@ impl Door {
                 return refuse(&client);
             }
         };
-        let bytes = self.write(outside, address, None);
+        let note = self.write(outside, address, None);
         let Ok(copy) = server.try_clone() else { return };
         match hold(&self.state).live.get_mut(&id) {
             Some(both) => both.push(copy),
             // closed in the meantime
             None => return,
         }
+        if let Some(swap) = swap {
+            if (&client).write_all(b"HTTP/1.1 200 OK\r\n\r\n").is_ok() {
+                if let Err(why) = swap.through(&asked.host, &mut from, &client, &server, &note) {
+                    let _ = note.refused.set(why);
+                }
+            }
+            let _ = client.shutdown(Shutdown::Both);
+            let _ = server.shutdown(Shutdown::Both);
+            return;
+        }
         let _ = client.set_read_timeout(None);
-        let (sent, received) = (&bytes[0], &bytes[1]);
+        let (sent, received) = (&note.sent, &note.received);
         let length = match &asked.plain {
             None => {
                 if (&client).write_all(b"HTTP/1.1 200 OK\r\n\r\n").is_err() {
@@ -374,27 +434,11 @@ fn pass(from: &mut dyn Read, mut to: &TcpStream, count: &AtomicU64) {
     }
 }
 
-/// Strict on purpose: what two programs could read in two ways is how a second request is hidden.
 fn read(from: &mut impl BufRead) -> Option<Asked> {
-    let mut from = from.take(HEAD);
-    let mut line = || -> Option<String> {
-        let mut l = vec![];
-        from.read_until(b'\n', &mut l).ok()?;
-        let l = String::from_utf8(l).ok()?;
-        let l = l.strip_suffix("\r\n")?;
-        l.bytes().all(|b| b == b'\t' || (b >= b' ' && b != 127)).then(|| l.to_string())
-    };
-    let first = line()?;
-    let [verb, target, version] = first.split(' ').collect::<Vec<_>>()[..] else { return None };
+    let asked = Head::read(from)?;
+    let [verb, target, version] = asked.first.split(' ').collect::<Vec<_>>()[..] else { return None };
     if !verb.bytes().all(|b| b.is_ascii_uppercase()) || !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
         return None;
-    }
-    let mut lines = vec![];
-    loop {
-        match line()?.as_str() {
-            "" => break,
-            l => lines.push(l.to_string()),
-        }
     }
     if verb == "CONNECT" {
         let (host, port) = target.rsplit_once(':')?;
@@ -406,31 +450,22 @@ fn read(from: &mut impl BufRead) -> Option<Asked> {
     let (host, port) = place.split_once(':').unwrap_or((place, "80"));
     let slash = if path.starts_with('/') { "" } else { "/" };
     let mut head = format!("{verb} {slash}{path} HTTP/1.1\r\nHost: {place}\r\nConnection: close\r\n");
-    let mut length = None;
-    for l in lines {
-        let (name, value) = l.split_once(':')?;
-        let name = name.to_ascii_lowercase();
-        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b)) {
-            return None;
-        }
+    let length = match asked.body()? {
+        Body::Open => 0,
+        Body::Length(n) => n,
+        Body::Chunked => return None,
+    };
+    for (name, l) in &asked.lines {
         match name.as_str() {
-            "transfer-encoding" => return None,
-            "content-length" => {
-                let v = value.trim();
-                if length.is_some() || v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                length = Some(v.parse().ok()?);
-            }
             "connection" | "keep-alive" | "upgrade" | "te" | "trailer" | "host" | "forwarded" | "x-real-ip" => continue,
             n if n.starts_with("proxy-") || n.starts_with("x-forwarded") => continue,
             _ => {}
         }
-        head += &l;
+        head += l;
         head += "\r\n";
     }
     head += "\r\n";
-    Some(Asked { host: host_of(host)?, port: port_of(port), plain: Some((head.into_bytes(), length.unwrap_or(0))) })
+    Some(Asked { host: host_of(host)?, port: port_of(port), plain: Some((head.into_bytes(), length)) })
 }
 fn host_of(h: &str) -> Option<String> {
     ((1..=253).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')).then(|| h.to_ascii_lowercase())

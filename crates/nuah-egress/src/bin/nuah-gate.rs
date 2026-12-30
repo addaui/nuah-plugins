@@ -13,7 +13,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("NUAH_GATE_LISTEN must be the one address rooms reach".into());
     }
     let refuse = set("NUAH_GATE_REFUSE", "").split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect();
-    let gate = Gate::new(Config { listen, refuse, ..Config::default() }, Box::new(Internet));
+    // without them it works as ever, only no secret can be lent
+    let roots = std::fs::read_to_string(set("NUAH_GATE_ROOTS", "/etc/ssl/certs/ca-certificates.crt")).ok();
+    let gate = Gate::new(Config { listen, refuse, roots, ..Config::default() }, Box::new(Internet));
     // a socket of an earlier life would be in the way
     if socket.exists() {
         std::fs::remove_file(&socket)?;
