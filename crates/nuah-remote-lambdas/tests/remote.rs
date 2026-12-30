@@ -328,6 +328,16 @@ fn a_long_one_is_followed_and_can_be_stopped() {
 }
 
 #[test]
+fn who_wants_to_look_up_in_between_waits_less() {
+    let r = Rig::connected();
+    r.place(|p| p.busy = 2);
+    let got = r.call("ada", "remote_lambdas.call", json!({"lambda": r.id("weather-now"), "wait_ms": 1500})).unwrap();
+    r.call("ada", "remote_lambdas.look", json!({"connection": got["connection"], "run": got["run"], "wait_ms": 700})).unwrap();
+    let waits: Vec<u64> = r.asked("code_runs.look").iter().map(|i| i["wait_ms"].as_u64().unwrap()).collect();
+    assert_eq!(waits, [1500, 700]);
+}
+
+#[test]
 fn what_is_refused_there_is_said_in_plain_words() {
     let r = Rig::connected();
     r.change(|l| l["state"] = json!("not_tried"));
