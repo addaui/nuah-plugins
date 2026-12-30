@@ -51,6 +51,7 @@ export class Card implements NodeView {
   private presenceSub: (() => void) | null = null;
   private fbTimer: ReturnType<typeof setTimeout> | undefined;
   private closeFull: (() => void) | null = null;
+  private fullView: View | null = null;
   private dead = false;
 
   constructor(private node: PmNode, private view: EditorView, private getPos: () => number | undefined, private host: CardHost) {
@@ -194,9 +195,9 @@ export class Card implements NodeView {
     if (!full || this.closeFull) return;
     let v: View | null = null;
     this.closeFull = this.host.hooks.ui.modal(String(this.decl?.label?.[this.lang as "en"] ?? this.decl?.label?.en ?? this.kind), (el, close) => {
-      v = full(el, this.ctx(def));
+      v = this.fullView = full(el, this.ctx(def));
       const stop = this.host.doc?.subscribe(() => v?.update(this.ctx(def)));
-      return () => { stop?.(); v?.destroy(); v = null; this.closeFull = null; void close; this.refresh(); };
+      return () => { stop?.(); v?.destroy(); v = this.fullView = null; this.closeFull = null; void close; this.refresh(); };
     });
   }
 
@@ -224,6 +225,7 @@ export class Card implements NodeView {
     const r = this.resolve();
     if (!("def" in r)) { this.render(); return; }
     if (this.mounted) this.mounted.update(this.ctx(r.def)); else this.render();
+    this.fullView?.update(this.ctx(r.def));
     this.scheduleFallback(r.def);
   }
 

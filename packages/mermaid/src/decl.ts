@@ -11,7 +11,7 @@ const NAMES: Record<(typeof THEMES)[number], { en: string; ar: string }> = {
 export const DECL: ElementKindDecl = {
   kind: KIND, version: 1, shape: "card", placement: "block", label: { en: "Diagram", ar: "مخطط" }, icon: "flow", group: "media",
   keywords: "mermaid flowchart sequence chart graph", state: "text", accepts: [".mmd", ".mermaid", "text/vnd.mermaid"],
-  schema: { type: "object", properties: { theme: { enum: [...THEMES] } } },
+  schema: { type: "object", properties: { theme: { enum: [...THEMES] }, source: { type: "string", maxLength: 100000, description: "The diagram, on a page that is not live" } } },
   input: { content: "source", fallback: "source", schema: { type: "object", required: ["source"], additionalProperties: false, properties: {
     source: { type: "string", maxLength: 100000, description: "The diagram in Mermaid's language (flowchart, sequenceDiagram, ...)" },
     theme: { enum: [...THEMES], description: "How it is drawn; page (the usual) follows the page, light or dark" } } } },

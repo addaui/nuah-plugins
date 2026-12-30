@@ -29,6 +29,11 @@
        "neutral",
        "forest"
       ]
+     },
+     "source": {
+      "type": "string",
+      "maxLength": 100000,
+      "description": "The diagram, on a page that is not live"
      }
     }
    },

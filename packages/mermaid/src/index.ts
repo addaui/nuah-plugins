@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * @nuah/mermaid (ADR 0094): a Mermaid diagram as a card element. The source is the element's own Loro text, so two people editing it
- * merge; the diagram is drawn as a picture (an SVG image), which keeps the page's security policy as it is. A client-only plugin: no
+ * merge (on a page that is not live it is the setting `source`); the diagram is drawn as a picture (an SVG image), which keeps the page's security policy as it is. A client-only plugin: no
  * server code, nothing leaves the instance. Mermaid itself loads only when a diagram is drawn.
  */
 import type { EditorApi, ElementCtx, View } from "@nuah/editor-api";
@@ -29,7 +29,17 @@ export function applyEdit(t: LoroText, before: string, after: string) {
 /** Mermaid's theme for the option: `page`, or nothing chosen, goes with the page. */
 export const drawnAs = (theme: unknown, dark: boolean): string => (theme && theme !== "page" ? String(theme) : dark ? "dark" : "default");
 
-const text = (ctx: ElementCtx) => (ctx.state as LoroText | null)?.toString() ?? "";
+/** The diagram's source: the element's own text on a live page, else its setting. */
+const text = (ctx: ElementCtx) => (ctx.state as LoroText | null)?.toString() ?? (typeof ctx.data.source === "string" ? ctx.data.source : "");
+/** Writes it where it is kept. */
+function setText(ctx: ElementCtx, now: string) {
+  const t = ctx.state as LoroText | null;
+  if (!t) { ctx.set({ source: now }); return; }
+  applyEdit(t, t.toString(), now);
+  ctx.commit();
+}
+/** A new diagram with this source, on either kind of page. */
+const made = (src: string) => ({ fill: (t: unknown) => (t as LoroText).insert(0, src), plain: { source: src } });
 let seq = 0;
 
 type Mermaid = { initialize(c: Record<string, unknown>): void; render(id: string, src: string): Promise<{ svg: string }> };
@@ -99,10 +109,7 @@ function editor(place: HTMLElement, ctx: ElementCtx, withPreview: boolean): View
   if (withPreview) { const p = document.createElement("div"); wrap.append(p); preview = card(p, ctx); }
   let cur = ctx;
   area.addEventListener("input", () => {
-    const t = cur.state as LoroText | null;
-    if (!t || !cur.editable) return;
-    applyEdit(t, t.toString(), area.value);
-    cur.commit();
+    if (cur.editable) setText(cur, area.value);
   });
   place.append(wrap);
   return {
@@ -122,9 +129,9 @@ export default function register(api: EditorApi) {
     options: DECL.options,
     views: { card, full: (p, c) => editor(p, c, true), raw: (p, c) => editor(p, c, false) },
     ways: {
-      slash: [{ label: DECL.label, init: () => ({ fill: (t) => (t as LoroText).insert(0, SAMPLE) }) }],
-      shortcuts: [{ match: "```mermaid", init: () => ({ fill: (t) => (t as LoroText).insert(0, SAMPLE) }) }],
-      files: [{ accept: DECL.accepts!, make: async (f) => { const src = await f.text(); return { fill: (t) => (t as LoroText).insert(0, src) }; } }],
+      slash: [{ label: DECL.label, init: () => made(SAMPLE) }],
+      shortcuts: [{ match: "```mermaid", init: () => made(SAMPLE) }],
+      files: [{ accept: DECL.accepts!, make: async (f) => made(await f.text()) }],
     },
     fallback: (ctx) => ({ text: firstLine(text(ctx)) }),
     markdown: { to: (ctx) => "```mermaid\n" + text(ctx) + "\n```" },
