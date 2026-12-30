@@ -91,7 +91,7 @@ fn soon() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000
 }
 fn open(g: &Gate, room: &str, reach: &[&str]) -> SocketAddr {
-    g.open(Open { room: room.into(), reach: reach.iter().map(|r| r.to_string()).collect(), until: soon() }).map(|w| SocketAddr::new(w.host, w.port)).unwrap()
+    g.open(Open { room: room.into(), reach: reach.iter().map(|r| r.to_string()).collect(), until: soon(), ticket: None }).map(|w| SocketAddr::new(w.host, w.port)).unwrap()
 }
 fn ask(at: SocketAddr, text: &str) -> String {
     let mut s = TcpStream::connect(at).unwrap();
@@ -262,7 +262,7 @@ fn a_closed_port_answers_nobody() {
     assert!(matches!(s.read(&mut b), Ok(0) | Err(_)) && from.elapsed() < Duration::from_secs(2));
     // and it closes by itself
     let u = soon() - 60_000 + 300;
-    let at = g.open(Open { room: "two".into(), reach: vec![], until: u }).unwrap();
+    let at = g.open(Open { room: "two".into(), reach: vec![], until: u, ticket: None }).unwrap();
     std::thread::sleep(Duration::from_millis(1600));
     assert!(TcpStream::connect((at.host, at.port)).is_err());
 }
@@ -274,10 +274,10 @@ fn a_port_is_not_given_again_within_a_minute() {
     let (a, b) = (open(&g, "a", &[]), open(&g, "b", &[]));
     assert_ne!(a, b);
     g.close("a");
-    let full = g.open(Open { room: "c".into(), reach: vec![], until: soon() }).unwrap_err();
+    let full = g.open(Open { room: "c".into(), reach: vec![], until: soon(), ticket: None }).unwrap_err();
     assert_eq!(full.code, "gate.full");
     // a name is not used twice either
-    assert_eq!(g.open(Open { room: "b".into(), reach: vec![], until: soon() }).unwrap_err().code, "gate.exists");
+    assert_eq!(g.open(Open { room: "b".into(), reach: vec![], until: soon(), ticket: None }).unwrap_err().code, "gate.exists");
     let g = gate_with(&w, |c| (c.ports, c.rest) = (59992..=59992, Duration::from_millis(200)));
     open(&g, "a", &[]);
     g.close("a");
@@ -322,12 +322,12 @@ fn reach_with_an_ip_address_or_a_path_is_invalid() {
         "1.2.3.4", "3232235777", "0x7f.1", "[::1]", "::1", "example.com/path", "https://example.com", "example.com:443", "localhost", "*", "*.", "*.com",
         "a.*.com", "*example.com", "", ".example.com", "example.com.", "exa mple.com", "-a.example.com", "bücher.example", "a..b.com", "user@example.com",
     ] {
-        let e = g.open(Open { room: "one".into(), reach: vec![bad.into()], until: soon() }).unwrap_err();
+        let e = g.open(Open { room: "one".into(), reach: vec![bad.into()], until: soon(), ticket: None }).unwrap_err();
         assert_eq!(e.code, "gate.address", "{bad}");
         assert!(bad.is_empty() || e.says.contains(bad), "{}", e.says);
     }
     let many: Vec<String> = (0..101).map(|n| format!("a{n}.example.com")).collect();
-    assert_eq!(g.open(Open { room: "one".into(), reach: many, until: soon() }).unwrap_err().code, "gate.address");
+    assert_eq!(g.open(Open { room: "one".into(), reach: many, until: soon(), ticket: None }).unwrap_err().code, "gate.address");
 }
 
 #[test]

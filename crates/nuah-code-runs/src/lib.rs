@@ -14,7 +14,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use nuah_kernel::*;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -188,9 +188,9 @@ fn start(going: &Arc<Going>, cx: &Outbound, i: Value) -> Result<Value> {
     let names: Vec<&Value> = given.iter().map(|f| &f["name"]).collect();
     let ours = [("input.json", i["input"].to_string()), ("files.json", json!(names).to_string())].map(|(n, t)| json!({"name": n, "data": STANDARD.encode(t)}));
     let files: Vec<Value> = own.into_iter().chain(ours).chain(given.iter().cloned()).collect();
-    let env: Vec<Value> = how["env"].as_array().cloned().unwrap_or_default();
+    let env: Vec<Value> = [&how["env"], &i["env"]].into_iter().filter_map(Value::as_array).flatten().cloned().collect();
     let run = cx.new_id();
-    let job = json!({"who": who, "how": i["how"], "list": i["list"], "files": files, "env": env, "command": how["command"], "packages": packages, "runtime": runtime["id"], "reach": reach, "limits": limits});
+    let job = json!({"who": who, "how": i["how"], "list": i["list"], "files": files, "env": env, "command": how["command"], "packages": packages, "runtime": runtime["id"], "reach": reach, "ticket": i["ticket"], "limits": limits});
     let line = cx.call_as_self("limits.take", json!({"for": run, "who": who, "ms": work::longest(&limits)})).map_err(|e| match e.reason.as_deref() {
         Some("limits.full") => refusal(Category::Unsupported, "full", "Too many runs wait already; try again later"),
         _ => e,

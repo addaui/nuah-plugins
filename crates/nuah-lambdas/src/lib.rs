@@ -5,6 +5,9 @@
 //! rule says which version a call gets: the locked one, or the newest that has worked. A version is looked at when it is saved, and nothing
 //! outside is touched only to look: one that names no address is called with its example, one that does is only loaded, until somebody calls
 //! it for real. What cannot work is not kept. Nothing is repeated.
+//!
+//! A version that uses a secret of its owner is called for the first time only by its owner on the page, never with an access key. Until it
+//! has worked once, the version before it goes on. This plugin knows the names of secrets and never a value.
 #![recursion_limit = "256"]
 mod manifest;
 pub mod shape;
@@ -21,6 +24,8 @@ const NAME: usize = 60;
 const CODE: usize = 1 << 20;
 const MOST: u64 = 1000;
 const LONG: usize = 100_000;
+/// How long lent secrets wait for the room of their run, which may stand in a line or fetch packages first.
+const LOAN: i64 = 3_600_000;
 /// How many calls the usual time and memory are taken from.
 const RECENT: usize = 20;
 
@@ -101,8 +106,19 @@ fn show(item: &Doc, all: &[Doc]) -> Option<Value> {
     }
     if let Some(n) = all.first().filter(|n| number(&n.body, "version") > number(now, "version")) {
         v["newer"] = some(&n.body, &["version", "state"]);
+        if let Some(s) = names(&n.body) {
+            v["newer"]["secrets"] = s;
+        }
+    }
+    if let Some(s) = names(now) {
+        v["secrets"] = s;
     }
     Some(v)
+}
+/// The names of the secrets a version uses. None when it uses none.
+fn names(v: &Value) -> Option<Value> {
+    let all: Vec<&Value> = v["secrets"].as_array()?.iter().map(|s| &s["name"]).collect();
+    (!all.is_empty()).then(|| json!(all))
 }
 /// The middle of the last calls that worked.
 fn usual(v: &Value) -> Option<Value> {
@@ -138,14 +154,36 @@ fn save(cx: &Outbound, i: Value) -> Result<Value> {
     if kept["shape"].to_string().len() + kept["example"].to_string().len() > LONG {
         return Err(refusal(Category::Invalid, "example", "The example and the shape are longer than 100 kB together"));
     }
+    let mut names = i["secrets"].as_array().cloned().unwrap_or_default();
+    names.sort_by_key(Value::to_string);
+    names.dedup();
+    let asked = !names.is_empty();
+    if asked {
+        let known = cx.import("secrets", "service_secrets.known", json!({"names": names})).map_err(|e| match e.reason.as_deref() {
+            Some("service_secrets.none") => refusal(Category::NotFound, "no_secret", &format!("{}. Its owner adds it on the page first", e.message)),
+            _ => refusal(Category::Unsupported, "no_secret", "There are no secrets here"),
+        })?;
+        // naming a secret names its address
+        let mut reach = i["reach"].as_array().cloned().unwrap_or_default();
+        let mut secrets = vec![];
+        for s in known["secrets"].as_array().into_iter().flatten() {
+            if !reach.contains(&s["address"]) {
+                reach.push(s["address"].clone());
+            }
+            secrets.push(some(s, &["name", "address", "env"]));
+        }
+        (kept["reach"], kept["secrets"]) = (json!(reach), json!(secrets));
+    }
+    let version = kept.clone();
     kept["who"] = json!(cx.who().subject);
     if let Some(via) = &cx.who().via {
         kept["through"] = json!(via);
     }
     let mut one = cx.call_as_self("lambdas.keep", kept)?;
-    let outside = i["reach"].as_array().is_some_and(|r| !r.is_empty());
-    let how = if outside && i["try"] != true { "load" } else { "call" };
-    let begun = begin(cx, how, &one["id"], name, &one["version"], &i, i.get("example"));
+    let outside = version["reach"].as_array().is_some_and(|r| !r.is_empty());
+    let tries = i["try"] == true && (!asked || cx.who().via.is_none());
+    let how = if outside && !tries { "load" } else { "call" };
+    let begun = begin(cx, how, &one["id"], name, &one["version"], &version, i.get("example"));
     match begun {
         Ok(run) => {
             one["run"] = run;
@@ -168,12 +206,26 @@ fn begin(cx: &Outbound, how: &str, id: &Value, name: &str, version: &Value, v: &
     if let Some(i) = input {
         order["input"] = i.clone();
     }
+    if let Some(secrets) = v["secrets"].as_array().filter(|s| !s.is_empty()) {
+        if how == "call" {
+            let ask: Vec<Value> = secrets.iter().map(|s| some(s, &["name", "address"])).collect();
+            let lent = cx.import("secrets", "service_secrets.lend", json!({"secrets": ask, "until": cx.now() + LOAN})).map_err(|e| refusal(e.category, "no_secret", &e.message))?;
+            (order["ticket"], order["env"]) = (lent["ticket"].clone(), lent["env"].clone());
+        } else {
+            // it is only looked whether it can be loaded: a word that stands in for nothing
+            order["env"] = secrets.iter().map(|s| json!([s["env"], "only-loaded"])).collect();
+        }
+    }
     Ok(cx.call_as_self("code_runs.begin", order)?["run"].clone())
 }
 fn call(cx: &Outbound, i: Value) -> Result<Value> {
     let v = cx.call("lambdas.get", some(&i, &["name", "version"]))?;
     if v["state"] == "checking" {
         return Err(refusal(Category::Conflict, "checking", "It is still looked at; try again in a moment"));
+    }
+    if let Some(names) = names(&v).filter(|_| v["state"] != "works" && cx.who().via.is_some()) {
+        let says = format!("Version {} uses a secret and has not worked yet. Its owner tries it on the page first; then it can be called from here", v["version"]);
+        return Err(refusal(Category::Denied, "owner_first", &says).with_params(json!({"version": v["version"], "secrets": names})));
     }
     if let Some(shape) = v.get("shape") {
         if let Some(wrong) = shape::wrong(shape, &i["input"]) {
@@ -198,7 +250,7 @@ fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
         item["about"] = about.clone();
     }
     tx.put(ITEMS, &id, item, Expect::Any)?;
-    let mut v = some(&i, &["runtime", "packages", "limits", "shape", "through"]);
+    let mut v = some(&i, &["runtime", "packages", "limits", "shape", "through", "secrets"]);
     // an example may be null
     if let Some(e) = i.get("example") {
         v["example"] = e.clone();
@@ -270,7 +322,7 @@ impl Plugin for Lambdas {
             };
             let one = one.ok_or_else(no_version)?;
             let mut out = show(&item, &all).ok_or_else(no_version)?;
-            for (k, v) in some(&one.body, &["version", "state", "runtime", "packages", "list", "reach", "limits", "shape", "run"]).as_object().into_iter().flatten() {
+            for (k, v) in some(&one.body, &["version", "state", "runtime", "packages", "list", "reach", "limits", "shape", "run", "secrets"]).as_object().into_iter().flatten() {
                 out[k] = v.clone();
             }
             if let Some(e) = one.body.get("example") {
@@ -278,7 +330,7 @@ impl Plugin for Lambdas {
             }
             out["code"] = tx.get(CODES, &one.id)?.ok_or_else(no_version)?.body["code"].clone();
             let short = |v: &Doc| {
-                let mut s = some(&v.body, &["version", "state", "runtime", "reach", "made", "through", "run"]);
+                let mut s = some(&v.body, &["version", "state", "runtime", "reach", "made", "through", "run", "secrets"]);
                 if let Some(u) = usual(&v.body) {
                     s["usual"] = u;
                 }

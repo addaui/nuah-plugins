@@ -158,6 +158,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ccd462b64c3c72f1be8305905a85d85403d768e8690c9b8bd3b9009a5761679"
 
 [[package]]
+name = "asn1-rs"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8"
+dependencies = [
+ "asn1-rs-derive",
+ "asn1-rs-impl",
+ "displaydoc",
+ "nom",
+ "num-traits",
+ "rusticata-macros",
+ "thiserror 2.0.21",
+ "time",
+]
+
+[[package]]
+name = "asn1-rs-derive"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "synstructure 0.13.2",
+]
+
+[[package]]
+name = "asn1-rs-impl"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "async-compression"
 version = "0.4.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -292,6 +331,15 @@ name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
+name = "bit-vec"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "bitflags"
@@ -640,6 +688,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "der-parser"
+version = "10.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6"
+dependencies = [
+ "asn1-rs",
+ "displaydoc",
+ "nom",
+ "num-bigint",
+ "num-traits",
+ "rusticata-macros",
+]
+
+[[package]]
 name = "der_derive"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -649,6 +711,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "deranged"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
 name = "derive_arbitrary"
@@ -1624,6 +1692,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minimal-lexical"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1645,6 +1719,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nom"
+version = "7.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
+dependencies = [
+ "memchr",
+ "minimal-lexical",
+]
+
+[[package]]
 name = "nonmax"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1661,7 +1745,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-access"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-comments",
@@ -1671,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-actions"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1680,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-activity"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1716,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-ai-accounts"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1730,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-appearance"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1753,7 +1837,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-orb"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1761,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-pixelbot"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1769,7 +1853,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-pixijs3d"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1777,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-scene"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1785,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-upload"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1793,7 +1877,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatars"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-avatar-orb",
@@ -1818,7 +1902,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-brands"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1829,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-channels"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -1842,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-code-editor"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1850,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-code-runs"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1871,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-comments"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1882,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-connection-web-address"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-connections",
@@ -1893,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-connections"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1902,7 +1986,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-docs"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1912,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1922,7 +2006,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor-basic"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1932,18 +2016,21 @@ dependencies = [
 
 [[package]]
 name = "nuah-egress"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
+ "base64 0.23.1",
  "libc",
  "nuah-adapters",
  "nuah-kernel",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "nuah-emoji"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1953,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-entities"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1963,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-excalidraw"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1973,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-export"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1985,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-features"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-emoji",
@@ -2000,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-files"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2011,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-fonts"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2022,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2031,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs-giphy"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-gifs",
@@ -2041,7 +2128,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-github"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2051,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-github-app"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2062,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-history"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -2101,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-lambdas"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-code-runs",
@@ -2112,15 +2199,18 @@ dependencies = [
  "nuah-runtime-node",
  "nuah-runtime-python",
  "nuah-runtimes",
+ "nuah-service-secrets",
  "nuah-wall",
  "nuah-wall-light",
  "nuah-walls",
+ "rcgen",
+ "rustls",
  "serde_json",
 ]
 
 [[package]]
 name = "nuah-link-analyzer"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2132,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-live"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "loro",
@@ -2144,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mcp"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "axum",
  "nuah-adapters",
@@ -2157,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mermaid"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2167,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-metric-prometheus"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2176,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-monaco"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-code-editor",
@@ -2186,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-notebook"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2196,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-package-store"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2214,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-pictures"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2229,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-prefs"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2238,7 +2328,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-previews"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2250,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-python"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2260,7 +2350,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-remote-code"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2273,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-richtext"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -2292,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-run-limits"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2301,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runs"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2312,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runtime-node"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2323,7 +2413,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runtime-python"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2334,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runtimes"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2343,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-schedule"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2352,8 +2442,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-service-secrets"
+version = "0.36.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-egress",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-sharing"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "argon2",
  "nuah-access",
@@ -2383,7 +2483,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-speech"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2398,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-spending"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2408,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-tasks"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2418,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-telegram"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "nuah-actions",
@@ -2434,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2443,7 +2543,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates-html"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2453,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates-json-render"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2463,7 +2563,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-triggers"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2473,7 +2573,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-usage"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2507,7 +2607,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-wall-light"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -2520,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-walls"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2529,7 +2629,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-websearch"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2586,6 +2686,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-conv"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
 name = "num-integer"
 version = "0.1.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2640,6 +2746,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396"
 dependencies = [
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "oid-registry"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
+dependencies = [
+ "asn1-rs",
 ]
 
 [[package]]
@@ -2714,6 +2829,16 @@ dependencies = [
  "base64ct",
  "rand_core 0.6.4",
  "subtle",
+]
+
+[[package]]
+name = "pem"
+version = "4.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
+dependencies = [
+ "base64 0.23.1",
+ "serde_core",
 ]
 
 [[package]]
@@ -2828,6 +2953,12 @@ checksum = "d83eb9bc6d8e5cf568e7a1101d60ee05e81ed50ea106026f3d18deeb046d7661"
 dependencies = [
  "zerovec",
 ]
+
+[[package]]
+name = "powerfmt"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 
 [[package]]
 name = "ppv-lite86"
@@ -2947,6 +3078,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rcgen"
+version = "0.14.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "583c44c2a24fa99b42f798a62fb22a13ec819d1d381d58a424453ebfda8e724e"
+dependencies = [
+ "pem",
+ "ring",
+ "rustls-pki-types",
+ "time",
+ "x509-parser",
+ "yasna",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2983,7 +3128,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registry"
-version = "0.35.0"
+version = "0.36.0"
 dependencies = [
  "nuah-access",
  "nuah-actions",
@@ -3040,6 +3185,7 @@ dependencies = [
  "nuah-runtime-python",
  "nuah-runtimes",
  "nuah-schedule",
+ "nuah-service-secrets",
  "nuah-sharing",
  "nuah-speech",
  "nuah-tasks",
@@ -3106,6 +3252,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
+]
+
+[[package]]
+name = "rusticata-macros"
+version = "4.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632"
+dependencies = [
+ "nom",
 ]
 
 [[package]]
@@ -3492,6 +3647,17 @@ checksum = "0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263"
 
 [[package]]
 name = "synstructure"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "synstructure"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
@@ -3548,6 +3714,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "time"
+version = "0.3.55"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
+dependencies = [
+ "deranged",
+ "num-conv",
+ "powerfmt",
+ "serde_core",
+ "time-core",
+ "time-macros",
+]
+
+[[package]]
+name = "time-core"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+[[package]]
+name = "time-macros"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+dependencies = [
+ "num-conv",
+ "time-core",
 ]
 
 [[package]]
@@ -4310,6 +4506,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "x509-parser"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202"
+dependencies = [
+ "asn1-rs",
+ "data-encoding",
+ "der-parser",
+ "lazy_static",
+ "nom",
+ "oid-registry",
+ "ring",
+ "rusticata-macros",
+ "thiserror 2.0.21",
+ "time",
+]
+
+[[package]]
 name = "xxhash-rust"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4320,6 +4534,16 @@ name = "yansi"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
+
+[[package]]
+name = "yasna"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
+dependencies = [
+ "bit-vec",
+ "time",
+]
 
 [[package]]
 name = "yoke"
@@ -4341,7 +4565,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "synstructure",
+ "synstructure 0.14.0",
 ]
 
 [[package]]
@@ -4382,7 +4606,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "synstructure",
+ "synstructure 0.14.0",
 ]
 
 [[package]]

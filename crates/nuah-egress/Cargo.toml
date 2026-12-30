@@ -7,8 +7,11 @@ publish.workspace = true
 description = "Says where foreign code may go. `nuah-gate` is its other half: the only way out, with one port for each room."
 
 [dependencies]
+base64 = "0.23.1"
 libc = "0.2"
 nuah-kernel = { workspace = true }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 

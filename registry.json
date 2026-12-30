@@ -1669,7 +1669,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.5.0"
+      "version": "0.6.0"
     },
     {
       "crate": "nuah-comments",
@@ -2841,7 +2841,7 @@
         "required": [],
         "type": "object"
       },
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-emoji",
@@ -3569,7 +3569,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-link-analyzer",
@@ -5268,6 +5268,48 @@
             "x-tier": "owner"
           }
         },
+        "type": "object"
+      },
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-service-secrets",
+      "defines": [],
+      "description": "Keeps a person's keys of other services, sealed, each for one address. Code that uses one never sees it: the gate puts it in on the way out",
+      "fills": null,
+      "id": "@nuah/service-secrets",
+      "kind": "plugin",
+      "name": "Secrets of services",
+      "operations": [
+        "service_secrets.add",
+        "service_secrets.change",
+        "service_secrets.known",
+        "service_secrets.lend",
+        "service_secrets.list",
+        "service_secrets.remove",
+        "service_secrets.used"
+      ],
+      "provides": [],
+      "requires": {
+        "capabilities": [
+          "secrets"
+        ],
+        "extension_points": [],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "socket": {
+            "default": "/run/gate/gate.sock",
+            "title": "Socket of the gate",
+            "type": "string",
+            "x-apply": "live",
+            "x-tier": "operator"
+          }
+        },
+        "required": [],
         "type": "object"
       },
       "version": "0.1.0"

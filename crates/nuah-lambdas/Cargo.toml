@@ -19,6 +19,9 @@ nuah-run-limits = { path = "../nuah-run-limits" }
 nuah-runtime-node = { path = "../nuah-runtime-node" }
 nuah-runtime-python = { path = "../nuah-runtime-python" }
 nuah-runtimes = { path = "../nuah-runtimes" }
+nuah-service-secrets = { path = "../nuah-service-secrets" }
 nuah-wall = { workspace = true }
 nuah-wall-light = { path = "../nuah-wall-light" }
 nuah-walls = { path = "../nuah-walls" }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

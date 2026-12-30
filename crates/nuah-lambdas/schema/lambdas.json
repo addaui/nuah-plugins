@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "collections": {
     "lambdas.items": {
       "type": "object",
@@ -30,6 +30,7 @@
         "packages": {"type": "array", "items": {"type": "string"}},
         "list": {"type": "string", "description": "The exact list of its packages"},
         "reach": {"type": "array", "items": {"type": "string"}},
+        "secrets": {"type": "array", "description": "The secrets of its owner that it uses, each for the address it had then", "items": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "address": {"type": "string"}, "env": {"type": "string"}}}},
         "limits": {"type": "object", "additionalProperties": {"type": "number"}},
         "shape": {"type": "object", "description": "A JSON Schema of its input"},
         "example": {},

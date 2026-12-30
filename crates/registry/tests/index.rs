@@ -157,6 +157,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/package-store", Platform),
         ("@nuah/run-limits", Feature),
         ("@nuah/code-runs", Platform),
+        ("@nuah/service-secrets", Platform),
         ("@nuah/lambdas", Platform),
         ("@nuah/remote-code", Platform),
     ];

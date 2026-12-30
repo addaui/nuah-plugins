@@ -1,0 +1,15 @@
+[package]
+name = "nuah-service-secrets"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Keeps a person's keys of other services, each for one address, and lends them to the gate. Nobody can read them back."
+
+[dependencies]
+nuah-egress = { path = "../nuah-egress" }
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }

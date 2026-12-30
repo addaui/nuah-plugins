@@ -85,6 +85,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-package-store", Arc::new(nuah_package_store::PackageStore::default())),
         ("nuah-run-limits", Arc::new(nuah_run_limits::RunLimits::default())),
         ("nuah-code-runs", Arc::new(nuah_code_runs::CodeRuns::default())),
+        ("nuah-service-secrets", Arc::new(nuah_service_secrets::ServiceSecrets)),
         ("nuah-lambdas", Arc::new(nuah_lambdas::Lambdas)),
         ("nuah-remote-code", Arc::new(nuah_remote_code::RemoteCode)),
     ];
