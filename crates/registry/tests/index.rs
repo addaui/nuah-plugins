@@ -108,6 +108,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/comments", Feature),
         ("@nuah/history", Feature),
         ("@nuah/docs", Feature),
+        ("@nuah/proposals", Feature),
         ("@nuah/activity", Feature),
         ("@nuah/sharing", Feature),
         ("@nuah/export", Feature),

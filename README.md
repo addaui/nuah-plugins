@@ -10,6 +10,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-metric-prometheus` | `metric-prometheus` | Prometheus scrape endpoint on its own port |
 | `nuah-files` | `files`, `files-db` | Each person's own files of any type, in pieces behind `files.store`; the first provider keeps them in the database |
 | `nuah-docs` | `docs` | Documents of a project the product keeps: drafts, versions and an approval that is for exactly the draft shown |
+| `nuah-proposals` | `proposals` | Ideas of a project the product keeps: drafts, what was handed in, and an answer that is for exactly that |
 | `nuah-tasks` | `tasks` | Tasks of a project the product keeps: columns, order, subtasks, labels and notes, with no screen of its own |
 | `nuah-templates` | `templates` | A person's templates: drafts, versions and a lock; each kind is filled in by a plugin of its own (`templates.kind`) |
 | `nuah-templates-html` | `templates-html` | Templates that are one HTML page: the data goes in, one file that opens without a network comes out |
