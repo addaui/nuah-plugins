@@ -6,7 +6,7 @@ use nuah_docs::Docs;
 use nuah_kernel::*;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// A product with two projects: `shop` (sam and kim) and `film` (kim alone). A decision binds, a note does not.
 #[derive(Default)]
@@ -44,14 +44,31 @@ impl Plugin for Product {
     }
 }
 
-struct World(Core, Arc<Now>, Arc<FixedClock>);
+/// Hears everything that is told.
+#[derive(Clone, Default)]
+struct Ear(Arc<Mutex<Vec<(String, Value)>>>);
+impl Plugin for Ear {
+    fn manifest(&self) -> Manifest {
+        serde_json::from_value(json!({"id": "@test/ear", "version": "1", "namespaces": ["ear"], "listeners": [{"id": "ear.hear", "on": ["*"], "handler": "ear.hear", "optional": true}]})).unwrap()
+    }
+    fn bind(&self, b: &mut Bindings) {
+        let heard = self.0.clone();
+        b.listener("ear.hear", move |_, d| {
+            heard.lock().unwrap().push((d.event.kind.clone(), d.event.data.clone()));
+            Ok(())
+        });
+    }
+}
+
+struct World(Core, Arc<Now>, Arc<FixedClock>, Ear);
 impl World {
     fn new() -> World {
-        let (now, clock) = (Arc::new(Now::default()), FixedClock::at(1_800_000_000_000));
-        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(Docs), Arc::new(Product(now.clone()))]);
+        let (now, clock, ear) = (Arc::new(Now::default()), FixedClock::at(1_800_000_000_000), Ear::default());
+        let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(AuthLocal), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(Docs), Arc::new(Product(now.clone())), Arc::new(ear.clone())]);
         let mut p = Profile { name: "t".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
         p.grants.insert("@nuah/docs".into(), vec!["emit".into()]);
-        World(Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}")), now, clock)
+        p.grants.insert("@test/ear".into(), ["drafted", "saved", "approved", "archived", "restored", "removed"].map(|e| format!("event:@nuah/docs:docs.{e}")).to_vec());
+        World(Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("start failed: {p:#?}")), now, clock, ear)
     }
     /// Each call is a second later than the one before.
     fn ask(&self, w: &Identity, op: &str, i: Value) -> Result<Value> {
@@ -208,4 +225,171 @@ fn off_refuses_reads_and_writes_and_loses_nothing() {
     }
     w.1.off.store(false, SeqCst);
     assert_eq!(w.list(&sam), before);
+}
+
+impl World {
+    /// What was told since the start, as kind and data.
+    fn told(&self) -> Vec<(String, Value)> {
+        while self.0.drain_listeners().unwrap() > 0 {}
+        self.3 .0.lock().unwrap().clone()
+    }
+    fn found(&self, words: &str, more: Value) -> Vec<String> {
+        let mut i = json!({"project": "shop", "words": words});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        self.call(&who("sam"), "docs.search", i)["found"].as_array().unwrap().iter().map(|d| d["title"].as_str().unwrap().to_string()).collect()
+    }
+}
+
+#[test]
+fn a_search_takes_letters_as_they_are() {
+    let (w, sam) = (World::new(), who("sam"));
+    w.note(&sam, "Kitchen", "The mugs are blue.");
+    w.note(&sam, "\u{645}\u{634}\u{631}\u{648}\u{639}", "x");
+    w.note(&sam, "Sure", "It is 100% sure.");
+    w.note(&sam, "Many", "It is 1000 of them.");
+    w.note(&sam, "Star", "Four * here.");
+    w.note(&sam, "About mugs", "Nothing.");
+    w.decision(&sam, "Waiting mugs", "Text.");
+    let old = w.note(&sam, "Old mugs", "Text.");
+    w.call(&sam, "docs.archive", doc(&old, json!({})));
+    assert_eq!(w.found("MUGS", json!({})), ["About mugs", "Kitchen"], "a title before a text");
+    assert_eq!(w.found("mugs", json!({"drafts": true})), ["Waiting mugs", "About mugs", "Kitchen"]);
+    assert_eq!(w.found("blue the", json!({})), ["Kitchen"], "every word, in any order");
+    assert_eq!(w.found("\u{645}\u{634}\u{631}\u{648}\u{639}", json!({})).len(), 1);
+    assert_eq!(w.found("100%", json!({})), ["Sure"]);
+    assert_eq!(w.found("*", json!({})), ["Star"]);
+    assert_eq!(w.ask(&sam, "docs.search", json!({"project": "shop", "words": "   "})).unwrap_err().category, Category::Invalid);
+    // a letter that grows when it is made small does not break the piece that is shown
+    w.note(&sam, "Turkish", &format!("{} needle {}", "\u{130}".repeat(300), "\u{645}".repeat(300)));
+    let got = w.call(&sam, "docs.search", json!({"project": "shop", "words": "needle"}));
+    let piece = got["found"][0]["excerpt"].as_str().unwrap();
+    assert!(piece.contains("needle") && piece.chars().count() <= 200, "{piece}");
+}
+
+#[test]
+fn links_are_kept_once_and_do_not_undo_what_is_being_read() {
+    let (w, sam) = (World::new(), who("sam"));
+    let d = w.decision(&sam, "Plan", "Steps.");
+    let task = |n: &str| json!({"type": "tasks.task", "id": n});
+    let linked = w.call(&sam, "docs.link", doc(&d, json!({"add": [task("a"), task("b"), task("a")]})));
+    assert_eq!((&linked["links"], &linked["rev"]), (&json!([task("a"), task("b")]), &json!(1)));
+    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    let left = w.call(&sam, "docs.link", doc(&d, json!({"add": [task("b"), task("c")], "remove": [task("a")]})));
+    assert_eq!(left["links"], json!([task("b"), task("c")]));
+    let many: Vec<Value> = (0..150).map(|n| task(&n.to_string())).collect();
+    w.call(&sam, "docs.link", doc(&d, json!({"add": many})));
+    let more: Vec<Value> = (150..300).map(|n| task(&n.to_string())).collect();
+    assert_eq!(w.why(&sam, "docs.link", doc(&d, json!({"add": more}))), "docs.many_links");
+}
+
+#[test]
+fn archive_restore_and_remove_are_the_persons_own() {
+    let (w, sam) = (World::new(), who("sam"));
+    let d = w.note(&sam, "Mine", "Text.");
+    for not_sam in others() {
+        for op in ["docs.archive", "docs.remove"] {
+            assert_eq!(w.why(&not_sam, op, doc(&d, json!({}))), "docs.only_person", "{op}");
+        }
+    }
+    w.call(&sam, "docs.archive", doc(&d, json!({})));
+    for not_sam in others() {
+        assert_eq!(w.why(&not_sam, "docs.restore", doc(&d, json!({}))), "docs.only_person");
+    }
+}
+
+#[test]
+fn an_archived_document_is_out_of_the_list_and_cannot_be_written() {
+    let (w, sam) = (World::new(), who("sam"));
+    let (d, new) = (w.note(&sam, "Old", "Text."), w.note(&sam, "New", "Text."));
+    let gone = w.call(&sam, "docs.archive", doc(&d, json!({"replaced_by": new["number"]})));
+    assert_eq!((&gone["archived"], &gone["replaced_by"]), (&json!(true), &new["number"]));
+    let titles = |i: Value| w.call(&sam, "docs.list", i)["docs"].as_array().unwrap().iter().map(|d| d["title"].clone()).collect::<Vec<_>>();
+    assert_eq!(titles(json!({"project": "shop"})), ["New"]);
+    assert_eq!(titles(json!({"project": "shop", "archived": true})), ["Old"]);
+    assert_eq!(w.why(&sam, "docs.write", doc(&d, json!({"text": "x", "base": 1}))), "docs.archived");
+    assert_eq!(w.call(&sam, "docs.get", doc(&d, json!({})))["text"], "Text.");
+    let back = w.call(&sam, "docs.restore", doc(&d, json!({})));
+    assert_eq!((&back["archived"], &back["replaced_by"]), (&json!(false), &Value::Null));
+    assert_eq!(titles(json!({"project": "shop"})).len(), 2);
+    assert_eq!(w.why(&sam, "docs.archive", doc(&d, json!({"replaced_by": 99}))), "docs.none");
+}
+
+#[test]
+fn removing_takes_every_version_and_the_draft_with_it() {
+    let (w, sam) = (World::new(), who("sam"));
+    let (d, other) = (w.note(&sam, "Gone", "One."), w.note(&sam, "Stays", "Text."));
+    w.call(&sam, "docs.write", doc(&d, json!({"text": "Two.", "base": 1})));
+    assert_eq!(w.call(&sam, "docs.remove", doc(&d, json!({}))), json!({"removed": true}));
+    assert_eq!(w.why(&sam, "docs.get", doc(&d, json!({}))), "docs.none");
+    w.1.gone.store(true, SeqCst);
+    // what a project that is gone still has: one document, one version
+    assert_eq!(w.call(&sam, "docs.project_gone", json!({"project": "shop"})), json!({"removed": 1, "versions": 1}));
+    let _ = other;
+}
+
+#[test]
+fn a_deleted_project_leaves_nothing_and_a_living_one_is_refused() {
+    let (w, sam) = (World::new(), who("sam"));
+    w.note(&sam, "One", "Text.");
+    w.decision(&sam, "Two", "Text.");
+    assert_eq!(w.why(&sam, "docs.project_gone", json!({"project": "shop"})), "docs.project_exists");
+    w.1.off.store(true, SeqCst);
+    assert_eq!(w.why(&sam, "docs.project_gone", json!({"project": "shop"})), "docs.project_exists");
+    w.1.gone.store(true, SeqCst);
+    assert_eq!(w.call(&sam, "docs.project_gone", json!({"project": "shop"}))["removed"], 2);
+    w.1.gone.store(false, SeqCst);
+    w.1.off.store(false, SeqCst);
+    assert_eq!(w.list(&sam)["docs"], json!([]));
+}
+
+#[test]
+fn nobody_clears_away_the_documents_of_a_project_that_is_not_theirs() {
+    // to sam, kim's project looks like one that is gone
+    let (w, sam, kim) = (World::new(), who("sam"), who("kim"));
+    w.call(&kim, "docs.write", json!({"project": "film", "kind": "note", "title": "Ending", "text": "Text."}));
+    assert_eq!(w.call(&sam, "docs.project_gone", json!({"project": "film"}))["removed"], 0);
+    assert_eq!(w.call(&kim, "docs.list", json!({"project": "film"}))["docs"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn events_name_the_document_and_never_say_what_is_in_it() {
+    let (w, sam) = (World::new(), who("sam"));
+    let d = w.decision(&sam, "SECRET title", "SECRET text");
+    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.archive", doc(&d, json!({})));
+    w.call(&sam, "docs.restore", doc(&d, json!({})));
+    let n = w.note(&sam, "SECRET note", "SECRET text");
+    w.call(&sam, "docs.remove", doc(&n, json!({})));
+    let told = w.told();
+    assert_eq!(told.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["docs.drafted", "docs.approved", "docs.archived", "docs.restored", "docs.saved", "docs.removed"]);
+    assert_eq!(told[1].1, json!({"project": "shop", "doc": d["id"], "kind": "decision", "version": 1}));
+    assert!(told.iter().all(|(_, v)| !v.to_string().contains("SECRET")), "{told:?}");
+}
+
+#[test]
+fn everything_can_be_taken_out_also_while_docs_are_off() {
+    let (w, sam) = (World::new(), who("sam"));
+    for n in 0..25 {
+        w.note(&sam, &format!("Note {n}"), "Text.");
+    }
+    let d = w.decision(&sam, "Both", "First.");
+    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.write", doc(&d, json!({"text": "Second.", "base": 2})));
+    w.1.off.store(true, SeqCst);
+    let first = w.call(&sam, "docs.export", json!({"project": "shop"}));
+    let second = w.call(&sam, "docs.export", json!({"project": "shop", "after": first["next"]}));
+    assert_eq!((first["docs"].as_array().unwrap().len(), second["docs"].as_array().unwrap().len(), &second["next"]), (20, 6, &Value::Null));
+    let last = &second["docs"][5];
+    assert_eq!((&last["number"], &last["draft"]["text"], &last["versions"][0]["text"], &last["versions"][0]["approved_by"]), (&json!(26), &json!("Second."), &json!("First."), &json!("sam")));
+    assert_eq!(w.ask(&sam, "docs.export", json!({"project": "film"})).unwrap_err().category, Category::NotFound);
+}
+
+#[test]
+fn who_may_see_a_document_is_asked_of_its_project() {
+    let (w, sam, kim) = (World::new(), who("sam"), who("kim"));
+    let mine = w.note(&sam, "Mine", "Text.");
+    let film = w.call(&kim, "docs.write", json!({"project": "film", "kind": "note", "title": "Ending", "text": "Text."}));
+    let item = |id: &Value| json!({"type": "docs.doc", "id": id});
+    let got = w.call(&sam, "access.may", json!({"items": [item(&mine["id"]), item(&film["id"]), item(&json!("made-up"))]}));
+    assert_eq!(got["items"], json!([{"can": ["see", "change", "manage"], "in": {"type": "product.project", "id": "shop"}}, null, null]));
 }
