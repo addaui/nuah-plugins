@@ -107,6 +107,20 @@
         "check": {
           "type": "boolean",
           "description": "Finished counts only after somebody else looked"
+        },
+        "claim": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Who was on it last: a record of tasks.claims"
+        },
+        "tries": {
+          "type": "integer"
+        },
+        "by_claim": {
+          "type": "boolean",
+          "description": "It stands in its column because a claim put it there"
         }
       },
       "required": [
@@ -205,6 +219,66 @@
         "project",
         "task",
         "on"
+      ]
+    },
+    "tasks.claims": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "index": true
+        },
+        "task": {
+          "type": "string",
+          "index": true
+        },
+        "worker": {
+          "type": "string"
+        },
+        "try": {
+          "type": "integer",
+          "index": true
+        },
+        "from": {
+          "type": "integer"
+        },
+        "until": {
+          "type": "integer"
+        },
+        "ref": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{type, id} of the work that does it"
+        },
+        "ended": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "how": {
+          "type": "string",
+          "description": "finished, given_back, ran_out or taken_back"
+        },
+        "said": {
+          "type": "string"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "task",
+        "worker",
+        "try",
+        "from",
+        "until"
       ]
     }
   }

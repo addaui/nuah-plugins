@@ -42,7 +42,7 @@ pub fn task() -> Value {
             "created_by": s(), "created_at": int(), "completed_at": nullable("integer"), "can": strings(),
             "repeat": {"type": ["object", "null"], "properties": {"every": int(), "unit": s()}},
             "description": {"type": ["object", "null"]}, "custom": {"type": "object"},
-            "worker": nullable(STR), "done_when": nullable(STR), "check": boolean(), "open_waits": list(int()),
+            "worker": nullable(STR), "done_when": nullable(STR), "check": boolean(), "open_waits": list(int()), "now": {"type": ["string", "object", "null"]},
             "waits_for": list(obj(&["id", "number", "title", "done", "archived"], json!({"id": s(), "number": int(), "title": s(), "done": boolean(), "archived": boolean()}))),
         }),
     )
