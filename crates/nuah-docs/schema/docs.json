@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "collections": {
+    "docs.items": {
+      "type": "object",
+      "required": ["project", "number", "kind", "rev", "created", "updated"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "number": {"type": "integer", "index": true},
+        "kind": {"type": "string"},
+        "title": {"type": "string", "description": "Of the version that counts, else of the draft"},
+        "rev": {"type": "integer", "description": "Raised by every change of what it says and by every approval"},
+        "current": {"type": ["integer", "null"], "description": "The version that counts"},
+        "draft": {"type": ["object", "null"], "description": "title, text, why, by, by_agent, at"},
+        "archived": {"type": "boolean"},
+        "replaced_by": {"type": ["integer", "null"]},
+        "links": {"type": "array", "items": {"type": "object"}},
+        "created": {"type": "integer"},
+        "updated": {"type": "integer", "index": true}
+      }
+    },
+    "docs.versions": {
+      "type": "object",
+      "required": ["project", "doc", "version", "title", "text", "at"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "doc": {"type": "string", "index": true},
+        "version": {"type": "integer", "index": true},
+        "title": {"type": "string"},
+        "text": {"type": "string"},
+        "why": {"type": "string"},
+        "by": {"type": "string"},
+        "by_agent": {"type": "boolean"},
+        "approved_by": {"type": ["string", "null"]},
+        "at": {"type": "integer"}
+      }
+    },
+    "docs.counters": {"type": "object", "properties": {"next": {"type": "integer"}}}
+  }
+}

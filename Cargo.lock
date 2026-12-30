@@ -1901,6 +1901,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-docs"
+version = "0.30.2"
+dependencies = [
+ "nuah-access",
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-editor"
 version = "0.35.0"
 dependencies = [
