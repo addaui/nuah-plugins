@@ -169,7 +169,7 @@ impl Place {
             let one = match same {
                 Some(k) => {
                     let mut k = k.clone();
-                    k.as_object_mut().map(|o| (o.remove("id"), o.remove("connection")));
+                    k.as_object_mut().map(|o| ["id", "connection", "title"].map(|f| o.remove(f)));
                     k
                 }
                 None => match self.lambda(cx, text(l, "name")) {
@@ -344,7 +344,15 @@ fn view(d: &Doc) -> Value {
             v[k] = x.clone();
         }
     }
+    v["title"] = json!(titled(&v));
     v
+}
+/// Its name with what a yes to it allows, for a list to pick from.
+fn titled(l: &Value) -> String {
+    let words = |k: &str| l[k].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+    let (reach, secrets) = (words("reach"), words("secrets"));
+    let uses = if secrets.is_empty() { String::new() } else { format!(", uses your secret {secrets}") };
+    format!("{}: calls {}{uses}", text(l, "name"), if reach.is_empty() { "no address" } else { &reach })
 }
 /// Everything known of the lambdas of a place, the latest first.
 fn of_place(tx: &Tx, connection: &str) -> Result<Vec<Doc>> {

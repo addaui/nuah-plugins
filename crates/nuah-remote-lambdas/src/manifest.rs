@@ -19,8 +19,8 @@ pub(crate) fn manifest() -> Manifest {
         "reach": words(200, 300), "secrets": words(100, 100), "version": int, "changed": int, "waits": yes});
     let must = ["name", "reach", "secrets", "version", "changed", "waits"];
     let mut listed = one.clone();
-    (listed["id"], listed["connection"]) = (id.clone(), id.clone());
-    let listed = obj(listed, &[&must[..], &["id", "connection"]].concat());
+    (listed["id"], listed["connection"], listed["title"]) = (id.clone(), id.clone(), string.clone());
+    let listed = obj(listed, &[&must[..], &["id", "connection", "title"]].concat());
     let known = obj(json!({"lambdas": {"type": "array", "items": listed}}), &["lambdas"]);
     let at = obj(json!({"connection": id, "run": id}), &["connection", "run"]);
     let wait = json!({"type": "integer", "minimum": 0, "maximum": 40_000, "description": "How long to wait for the end, in milliseconds"});
@@ -52,7 +52,7 @@ pub(crate) fn manifest() -> Manifest {
                 "connect_op": "remote_lambdas.connect", "check_op": "remote_lambdas.check", "disconnect_op": "remote_lambdas.disconnect"}},
             {"extension_point": "actions.action", "optional": true, "operations": ["remote_lambdas.do"], "data": {"actions": [
                 {"id": "remote_lambdas.do", "operation": "remote_lambdas.do", "title": "Call a lambda", "description": "Runs code you keep at another place, and waits for its end. No AI is asked. It may call the addresses it reaches now; when it wants more, it stops and you are asked again.", "icon": "square-function", "fields": [
-                    {"name": "lambda", "title": "Which one", "type": "choice", "required": true, "choices": {"operation": "remote_lambdas.list", "at": "lambdas", "value": "id", "title": "name"}},
+                    {"name": "lambda", "title": "Which one", "type": "choice", "required": true, "choices": {"operation": "remote_lambdas.list", "at": "lambdas", "value": "id", "title": "title"}},
                     {"name": "json", "title": "Its input, as JSON", "type": "long"}]}]}},
             {"extension_point": "triggers.event", "optional": true, "data": {"events": [
                 {"id": "remote_lambdas.answered", "kind": "remote_lambdas.answered", "title": "A lambda answered", "icon": "square-function", "to": "to", "fields": [field("name", "Its name"), field("answer", "The answer")]},

@@ -235,6 +235,9 @@ fn a_connected_place_shows_its_lambdas_and_one_is_called() {
     let w = all.iter().find(|l| l["name"] == "weather-now").unwrap();
     assert_eq!((&w["reach"], &w["secrets"], &w["shape"]["required"]), (&json!(["api.weather.example"]), &json!(["weather"]), &json!(["city"])));
     assert!(w.get("code").is_none(), "the code stays there");
+    // whoever picks one in a schedule or a rule says yes to this
+    assert_eq!(w["title"], "weather-now: calls api.weather.example, uses your secret weather");
+    assert_eq!(all.iter().find(|l| l["name"] == "sum").unwrap()["title"], "sum: calls no address");
     let got = r.weather().unwrap();
     assert_eq!((&got["state"], &got["answer"], &got["version"], &got["ms"]), (&json!("done"), &json!({"warm": 31}), &json!(2), &json!(230)));
     // exactly the version that was looked at, with the input as it is
