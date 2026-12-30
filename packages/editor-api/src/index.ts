@@ -65,6 +65,8 @@ export type ViewFactory = (place: HTMLElement, ctx: ElementCtx) => View;
 /** What makes a new element: its settings and, for its own state, a function that fills the new container. */
 export interface ElementInit {
   data?: Record<string, unknown>;
+  /** Settings it gets besides on a page that is not live, where there is no container to fill. */
+  plain?: Record<string, unknown>;
   fill?: (state: unknown) => void;
   /** For a content element: the node to put in (a picture, a card) instead of an element. */
   node?: unknown;

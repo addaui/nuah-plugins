@@ -29,7 +29,7 @@ export function insertElement(view: EditorView, host: CardHost, kind: string, in
   if (!decl) throw new Error(`no enabled plugin brings ${kind}`);
   const id = newBlockId();
   const type = decl.placement === "inline" ? "elementInline" : "element";
-  const node = view.state.schema.nodes[type]!.create({ blockId: id, kind, v: decl.version, plugin: decl.plugin, data: init.data ?? {}, fallback: null });
+  const node = view.state.schema.nodes[type]!.create({ blockId: id, kind, v: decl.version, plugin: decl.plugin, data: { ...(init.data ?? {}), ...(host.doc ? {} : init.plain ?? {}) }, fallback: null });
   if (type === "element") insertAt(view, node, pos);
   else view.dispatch(view.state.tr.replaceSelectionWith(node));
   if (init.fill && decl.state && host.doc) {
