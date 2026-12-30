@@ -4,14 +4,17 @@
 //!
 //! Which projects there are, who may see them, which kinds of document they have and whether they have documents at all is the product's to
 //! say, at the point `docs.project`. This plugin keeps the texts and knows nothing of what they are about.
+mod body;
+
 use nuah_kernel::*;
 use serde_json::{json, Value};
 
 const ITEMS: &str = "docs.items";
+/// What is being written, by the id of its document: the draft of what binds, and of anything else the document itself.
+const DRAFTS: &str = "docs.drafts";
 const VERSIONS: &str = "docs.versions";
 const COUNTERS: &str = "docs.counters";
 const POINT: &str = "docs.project";
-const MAX_TEXT: usize = 100_000;
 const MAX_DOCS: i64 = 2000;
 const MAX_LINKS: usize = 200;
 /// How much of a document a search shows, in characters.
@@ -77,7 +80,7 @@ fn binds(p: &Value, kind: &str) -> Option<bool> {
 
 fn row(d: &Doc) -> Value {
     let b = &d.body;
-    let mut out = json!({"id": d.id, "draft": b["draft"].is_object(), "draft_by_agent": b["draft"]["by_agent"] == true});
+    let mut out = json!({"id": d.id, "draft": b["draft"] == true, "draft_by_agent": b["draft_by_agent"] == true});
     for k in ["number", "kind", "title", "rev", "current", "archived", "replaced_by", "links", "created", "updated"] {
         out[k] = b[k].clone();
     }
@@ -89,17 +92,64 @@ fn version(tx: &Tx, d: &Doc, n: i64) -> Result<Value> {
     v.ok_or_else(|| Error::reason(Category::NotFound, "docs.no_version", "there is no such version"))
 }
 
-/// Makes `said` the version that counts.
-fn count(tx: &mut Tx, d: &mut Doc, said: &Value, approved_by: Value) -> Result<()> {
+/// A version as something to write on. One from before the blocks is read from its words, with ids that stay the same each time; nothing
+/// is kept of that until it is really changed. Every number is that of the version: whoever read an earlier draft has to read again.
+fn from_version(d: &Doc, v: &Value) -> Value {
+    let what = if v["body"].is_object() { v["body"].clone() } else { body::from_text(s(v, "text"), &format!("{}.{}", d.id, v["version"]), false) };
+    let rev = v["rev"].as_i64().unwrap_or(0);
+    let touched: serde_json::Map<String, Value> = body::blocks(&what).iter().map(|b| (body::id_of(b).to_string(), json!(rev))).collect();
+    let mut out = json!({"project": d.body["project"], "doc": d.id, "body": what, "structure": rev, "head": rev, "touched": touched});
+    for k in ["title", "why", "text", "by", "by_agent", "at"] {
+        out[k] = v[k].clone();
+    }
+    out
+}
+
+/// What the next writer goes on from: what is being written, else the version that counts.
+fn present(tx: &Tx, d: &Doc) -> Result<Value> {
+    match tx.get(DRAFTS, &d.id)? {
+        Some(r) => Ok(r.body),
+        None => Ok(from_version(d, &version(tx, d, d.body["current"].as_i64().unwrap_or(0))?)),
+    }
+}
+
+/// Gives `said` its numbers as `rev` of the document: what is as it was in `before` keeps those it had.
+fn number(said: &mut Value, before: Option<&Value>, rev: i64) {
+    let none = Value::Null;
+    let old = before.unwrap_or(&none);
+    let had: std::collections::HashMap<&str, &Value> = body::blocks(&old["body"]).iter().map(|b| (body::id_of(b), b)).collect();
+    let touched: serde_json::Map<String, Value> = body::blocks(&said["body"])
+        .iter()
+        .map(|b| {
+            let id = body::id_of(b);
+            let kept = had.get(id).filter(|o| body::same(o, b)).and_then(|_| old["touched"].get(id));
+            (id.to_string(), kept.cloned().unwrap_or(json!(rev)))
+        })
+        .collect();
+    let order = |b: &Value| body::blocks(b).iter().map(|b| body::id_of(b).to_string()).collect::<Vec<_>>();
+    said["structure"] = if before.is_some() && order(&old["body"]) == order(&said["body"]) { old["structure"].clone() } else { json!(rev) };
+    said["head"] = if before.is_some() && old["title"] == said["title"] && old["why"] == said["why"] { old["head"].clone() } else { json!(rev) };
+    said["touched"] = Value::Object(touched);
+}
+
+/// Makes `said`, which is the document at `rev`, the version that counts.
+fn count(tx: &mut Tx, d: &mut Doc, said: &Value, rev: i64, approved_by: Value) -> Result<()> {
     let n = d.body["current"].as_i64().unwrap_or(0) + 1;
-    let mut v = said.clone();
-    for (k, x) in [("project", d.body["project"].clone()), ("doc", json!(d.id)), ("version", json!(n)), ("approved_by", approved_by), ("at", json!(tx.now()))] {
-        v[k] = x;
+    let mut v = json!({"project": d.body["project"], "doc": d.id, "version": n, "approved_by": approved_by, "at": tx.now(), "rev": rev, "auto": false, "digest": body::digest(s(&d.body, "kind"), said)});
+    for k in ["title", "text", "why", "body", "by", "by_agent"] {
+        v[k] = said[k].clone();
     }
     tx.put(VERSIONS, &format!("{}.{n}", d.id), v, Expect::Absent)?;
     d.body["current"] = json!(n);
     d.body["title"] = said["title"].clone();
-    d.body["draft"] = Value::Null;
+    Ok(())
+}
+
+/// No draft any more: what it said has become a version, or goes.
+fn undraft(tx: &mut Tx, d: &mut Doc) -> Result<()> {
+    tx.delete(DRAFTS, &d.id)?;
+    d.body["draft"] = json!(false);
+    d.body["draft_by_agent"] = json!(false);
     Ok(())
 }
 
@@ -207,28 +257,42 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
         (None, k) => k.unwrap_or("").to_string(),
     };
     let binding = binds(&p, &kind).ok_or_else(|| Error::reason(Category::Invalid, "docs.bad_kind", "this project has no such kind of document").with_params(json!({"kinds": p["kinds"]})))?;
-    let mut said = match &old {
+    let before = match &old {
         Some(d) if d.body["archived"] == true => return Err(refuse("docs.archived", "it is in the archive: bring it back first")),
         Some(d) if i["base"] != d.body["rev"] => return Err(stale()),
-        Some(d) if d.body["draft"].is_object() => d.body["draft"].clone(),
-        Some(d) => {
-            let v = version(tx, d, d.body["current"].as_i64().unwrap_or(0))?;
-            json!({"title": v["title"], "text": v["text"], "why": v["why"]})
-        }
-        None => json!({"why": ""}),
+        Some(d) => Some(present(tx, d)?),
+        None => None,
     };
-    for k in ["title", "text", "why"] {
-        if let Some(x) = i[k].as_str() {
-            said[k] = json!(if k == "title" { x.trim() } else { x });
-        }
-        if k != "why" && s(&said, k).trim().is_empty() {
-            return Err(Error::invalid(k, "is missing"));
-        }
-    }
     let hand = by_hand(tx);
-    said["by"] = json!(tx.who().subject);
-    said["by_agent"] = json!(!hand);
-    said["at"] = json!(tx.now());
+    let mut said = json!({"project": i["project"], "by": tx.who().subject, "by_agent": !hand, "at": tx.now()});
+    for k in ["title", "why"] {
+        let x = i[k].as_str().or(before.as_ref().and_then(|b| b[k].as_str())).unwrap_or("");
+        said[k] = json!(if k == "title" { x.trim() } else { x });
+    }
+    if s(&said, "title").is_empty() {
+        return Err(Error::invalid("title", "is missing"));
+    }
+    let was = before.as_ref().map(|b| &b["body"]);
+    said["body"] = match (i["text"].as_str(), &i["body"], was) {
+        (Some(_), Value::Object(_), _) => return Err(Error::invalid("body", "goes in place of the text, not beside it")),
+        (Some(text), ..) if !text.trim().is_empty() => {
+            let mut b = body::from_text(text, &tx.new_id(), true);
+            was.into_iter().for_each(|w| body::keep_ids(&mut b, w));
+            body::measure(&b)?;
+            b
+        }
+        (None, b @ Value::Object(_), _) => body::accept(b, was, tx)?,
+        (None, _, Some(w)) => w.clone(),
+        _ => return Err(Error::invalid("text", "is missing")),
+    };
+    if !hand && body::says_nothing(&said["body"]) {
+        return Err(Error::invalid("body", "says nothing"));
+    }
+    // words nobody touched stay as they are, to the letter
+    said["text"] = match &before {
+        Some(b) if b["body"] == said["body"] => b["text"].clone(),
+        _ => json!(body::text_of(&said["body"])),
+    };
     let mut d = match old {
         Some(d) => d,
         None => {
@@ -236,17 +300,22 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
                 return Err(refuse("docs.too_many", "this project has the most documents allowed"));
             }
             let number = next_number(tx, s(i, "project"), &p)?;
-            tx.create(ITEMS, json!({"project": i["project"], "number": number, "kind": kind, "title": said["title"], "rev": 0, "current": null, "draft": null, "archived": false, "replaced_by": null, "links": [], "created": tx.now(), "updated": tx.now()}))?
+            tx.create(ITEMS, json!({"project": i["project"], "number": number, "kind": kind, "title": said["title"], "rev": 0, "current": null, "draft": false, "draft_by_agent": false, "archived": false, "replaced_by": null, "links": [], "created": tx.now(), "updated": tx.now()}))?
         }
     };
+    let rev = d.body["rev"].as_i64().unwrap_or(0) + 1;
+    said["doc"] = json!(d.id);
+    number(&mut said, before.as_ref(), rev);
     if binding {
         if d.body["current"].is_null() {
             d.body["title"] = said["title"].clone();
         }
-        d.body["draft"] = said;
+        d.body["draft"] = json!(true);
+        d.body["draft_by_agent"] = json!(!hand);
     } else {
-        count(tx, &mut d, &said, Value::Null)?;
+        count(tx, &mut d, &said, rev, Value::Null)?;
     }
+    tx.put(DRAFTS, &d.id, said, Expect::Any)?;
     change(tx, &mut d)?;
     tell(tx, &p, &d, if binding { "docs.drafted" } else { "docs.saved" })?;
     Ok(row(&d))
@@ -271,11 +340,12 @@ impl Plugin for Docs {
         let rev = json!({"type": "integer", "minimum": 0, "description": "`rev` of the document as it was read"});
         let known = json!({"docs.none": "There is no such document", "docs.off": "Documents are switched off in this project", "docs.stale": "The document was changed since it was read", "docs.no_draft": "It has no draft",
             "docs.no_version": "There is no such version", "docs.only_person": "Only the person can do this, signed in themselves", "docs.bad_kind": "This project has no such kind of document", "docs.kind_fixed": "The kind of a document does not change",
-            "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive", "docs.many_links": "It has the most links allowed", "docs.project_exists": "That project is still there"});
+            "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive", "docs.many_links": "It has the most links allowed", "docs.empty": "It says nothing yet",
+            "docs.too_big": "It is larger than a document may be", "docs.bad_body": "Its blocks are not in a form that is known here", "docs.project_exists": "That project is still there"});
         let link = json!({"type": "array", "maxItems": MAX_LINKS, "items": {"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 3, "maxLength": 80}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}}});
         let why = |names: &[&str]| -> Value { names.iter().map(|n| (format!("docs.{n}"), known[format!("docs.{n}")].clone())).collect::<serde_json::Map<_, _>>().into() };
         serde_json::from_value(json!({
-            "id": "@nuah/docs", "version": "0.1.1", "name": "Documents", "namespaces": ["docs"],
+            "id": "@nuah/docs", "version": "0.2.0", "name": "Documents", "namespaces": ["docs"],
             "description": "Documents of a project, with drafts and versions. What binds counts only once a person approved exactly that draft",
             "requires": {"extension_points": ["docs.project@^1"], "capabilities": ["emit"]},
             "defines": {"extension_points": {POINT: {"version": "1.0.0", "policy": "single",
@@ -289,13 +359,13 @@ impl Plugin for Docs {
             "operations": {
                 "docs.list": {"kind": "query", "permission": "docs.read", "description": "The documents of a project without their texts, the newest change first",
                     "input": of(json!({"kind": {"type": "string", "maxLength": 40}, "state": {"enum": ["draft", "approved"]}, "archived": {"type": "boolean"}}), &[]), "reasons": why(&["off"])},
-                "docs.get": {"kind": "query", "permission": "docs.read", "description": "One document whole: what counts now (its draft when nothing does yet), a version, or its draft",
-                    "input": one(json!({"version": {"type": "integer", "minimum": 1}, "draft": {"type": "boolean"}}), &[]), "reasons": why(&["off", "none", "no_version", "no_draft"])},
+                "docs.get": {"kind": "query", "permission": "docs.read", "description": "One document whole: what counts now (its draft when nothing does yet), a version, or its draft. With `blocks` also its blocks, their numbers and the digest an approval names",
+                    "input": one(json!({"version": {"type": "integer", "minimum": 1}, "draft": {"type": "boolean"}, "blocks": {"type": "boolean"}}), &[]), "reasons": why(&["off", "none", "no_version", "no_draft"])},
                 "docs.versions": {"kind": "query", "permission": "docs.read", "description": "The versions of a document, newest first", "input": one(json!({}), &[]), "reasons": why(&["off", "none"])},
-                "docs.write": {"kind": "command", "permission": "docs.write", "description": "Write a new document, or change one read at `base`. What binds is kept as a draft; anything else counts at once",
-                    "input": one(json!({"kind": {"type": "string", "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}, "why": {"type": "string", "maxLength": 2000}, "base": rev}), &[]),
-                    "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived"])},
-                "docs.approve": {"kind": "command", "permission": "docs.write", "description": "Make the draft that was read at `rev` what counts", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])},
+                "docs.write": {"kind": "command", "permission": "docs.write", "description": "Write a new document, or change one read at `base`, with its words as Markdown (`text`) or its blocks (`body`). What binds is kept as a draft; anything else counts at once",
+                    "input": one(json!({"kind": {"type": "string", "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": body::MAX_TEXT}, "body": {"type": "object"}, "why": {"type": "string", "maxLength": 2000}, "base": rev}), &[]),
+                    "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived", "too_big", "bad_body"])},
+                "docs.approve": {"kind": "command", "permission": "docs.write", "description": "Make the draft that was read at `rev` what counts", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived", "empty"])},
                 "docs.draft.drop": {"kind": "command", "permission": "docs.write", "description": "Throw a draft away; a document that never counted goes with it", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])},
                 "docs.search": {"kind": "query", "permission": "docs.read", "description": "The documents of a project that hold every one of some words, as they are written: a word in a title first. With `drafts` also those whose draft does",
                     "input": of(json!({"words": {"type": "string", "minLength": 1, "maxLength": 200}, "drafts": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &["words"]), "reasons": why(&["off"])},
@@ -312,26 +382,64 @@ impl Plugin for Docs {
         .expect("the docs manifest")
     }
 
+    /// Data version 2: a draft leaves its document's record, and what it says becomes blocks too. Its words stay to the letter.
+    fn upgrade(&self, to: u32, collection: &str, batch: &mut Vec<(String, Value)>, tx: &mut Tx) -> Result<()> {
+        if to != 2 || collection != ITEMS {
+            return Ok(());
+        }
+        for (id, item) in batch {
+            let draft = item["draft"].take();
+            item["draft"] = json!(draft.is_object());
+            item["draft_by_agent"] = json!(draft["by_agent"] == true);
+            if !draft.is_object() {
+                continue;
+            }
+            let mut said = json!({"project": item["project"], "doc": id, "body": body::from_text(s(&draft, "text"), &format!("{id}.draft.{}", item["rev"]), false)});
+            for k in ["title", "why", "text", "by", "by_agent", "at"] {
+                said[k] = draft[k].clone();
+            }
+            number(&mut said, None, item["rev"].as_i64().unwrap_or(0));
+            tx.put(DRAFTS, id, said, Expect::Any)?;
+        }
+        Ok(())
+    }
+
     fn bind(&self, b: &mut Bindings) {
         b.op("docs.write", |tx, i| write(tx, &i));
         b.op("docs.list", |tx, i| {
             let p = project(tx, &i, false)?;
             let wanted = |d: &Doc| (d.body["archived"] == true) == (i["archived"] == true) && (i["kind"].is_null() || i["kind"] == d.body["kind"])
-                && match i["state"].as_str() { Some("draft") => d.body["draft"].is_object(), Some(_) => !d.body["current"].is_null(), None => true };
+                && match i["state"].as_str() { Some("draft") => d.body["draft"] == true, Some(_) => !d.body["current"].is_null(), None => true };
             Ok(json!({"docs": all(tx, s(&i, "project"))?.iter().filter(|d| wanted(d)).map(row).collect::<Vec<_>>(), "kinds": p["kinds"]}))
         });
         b.op("docs.get", |tx, i| {
             project(tx, &i, false)?;
             let d = find(tx, &i)?;
-            let (said, shown) = match (i["version"].as_i64(), i["draft"] == true, d.body["current"].as_i64()) {
+            let written = tx.get(DRAFTS, &d.id)?.map(|r| r.body);
+            // what is written of a kind that binds is a draft; of any other it is the document
+            let is_draft = d.body["draft"] == true;
+            let (mut said, shown) = match (i["version"].as_i64(), i["draft"] == true, d.body["current"].as_i64(), written) {
                 (Some(n), ..) => (version(tx, &d, n)?, "version"),
-                (None, false, Some(n)) => (version(tx, &d, n)?, "current"),
-                _ if d.body["draft"].is_object() => (d.body["draft"].clone(), "draft"),
+                (None, false, Some(n), Some(mut r)) if !is_draft => {
+                    r["version"] = json!(n);
+                    (r, "current")
+                }
+                (None, false, Some(n), _) => (version(tx, &d, n)?, "current"),
+                (None, _, _, Some(r)) if is_draft => (r, "draft"),
                 _ => return Err(refuse("docs.no_draft", "it has no draft")),
             };
             let mut out = row(&d);
             for k in ["title", "text", "why", "by", "by_agent", "approved_by", "at", "version"] {
                 out[k] = said[k].clone();
+            }
+            if i["blocks"] == true {
+                if !said["touched"].is_object() {
+                    said = from_version(&d, &said);
+                }
+                for k in ["body", "structure", "head", "touched"] {
+                    out[k] = said[k].clone();
+                }
+                out["digest"] = json!(body::digest(s(&d.body, "kind"), &said));
             }
             out["shown"] = json!(shown);
             Ok(out)
@@ -354,15 +462,19 @@ impl Plugin for Docs {
                 return Err(refuse("docs.archived", "it is in the archive: bring it back first"));
             }
             person_only(tx, &p)?;
-            let draft = d.body["draft"].clone();
-            if !draft.is_object() {
+            if d.body["draft"] != true {
                 return Err(refuse("docs.no_draft", "it has no draft"));
             }
             if i["rev"] != d.body["rev"] {
                 return Err(stale());
             }
-            let me = json!(tx.who().subject);
-            count(tx, &mut d, &draft, me)?;
+            let draft = present(tx, &d)?;
+            if body::says_nothing(&draft["body"]) {
+                return Err(refuse("docs.empty", "it says nothing yet"));
+            }
+            let (me, rev) = (json!(tx.who().subject), d.body["rev"].as_i64().unwrap_or(0));
+            count(tx, &mut d, &draft, rev, me)?;
+            undraft(tx, &mut d)?;
             change(tx, &mut d)?;
             tell(tx, &p, &d, "docs.approved")?;
             Ok(row(&d))
@@ -377,17 +489,17 @@ impl Plugin for Docs {
             if !first {
                 person_only(tx, &p)?;
             }
-            if !d.body["draft"].is_object() {
+            if d.body["draft"] != true {
                 return Err(refuse("docs.no_draft", "it has no draft"));
             }
             if i["rev"] != d.body["rev"] {
                 return Err(stale());
             }
+            undraft(tx, &mut d)?;
             if first {
                 tx.delete(ITEMS, &d.id)?;
                 tell(tx, &p, &d, "docs.removed")?;
             } else {
-                d.body["draft"] = Value::Null;
                 change(tx, &mut d)?;
             }
             Ok(json!({"gone": first}))
@@ -400,8 +512,13 @@ impl Plugin for Docs {
             }
             let mut found = vec![];
             for d in all(tx, s(&i, "project"))?.iter().filter(|d| d.body["archived"] != true) {
-                let counts = d.body["current"].as_i64().map(|n| version(tx, d, n)).transpose()?;
-                let hits = [counts.as_ref(), Some(&d.body["draft"]).filter(|x| i["drafts"] == true && x.is_object())];
+                let is_draft = d.body["draft"] == true;
+                let written = if is_draft && i["drafts"] != true { None } else { tx.get(DRAFTS, &d.id)?.map(|r| r.body) };
+                let counts = match d.body["current"].as_i64() {
+                    Some(n) if is_draft || written.is_none() => Some(version(tx, d, n)?),
+                    _ => None,
+                };
+                let hits = if is_draft { [counts.as_ref(), written.as_ref()] } else { [written.as_ref().or(counts.as_ref()), None] };
                 if let Some((draft, title, (first, piece))) = hits.iter().enumerate().find_map(|(n, said)| said.and_then(|x| hit(x, &words).map(|h| (n == 1, x["title"].clone(), h)))) {
                     found.push((!first, json!({"id": d.id, "number": d.body["number"], "kind": d.body["kind"], "title": title, "draft": draft, "excerpt": piece})));
                 }
@@ -437,6 +554,7 @@ impl Plugin for Docs {
             let d = find(tx, &i)?;
             person_only(tx, &p)?;
             clear(tx, VERSIONS, "doc", &d.id)?;
+            tx.delete(DRAFTS, &d.id)?;
             tx.delete(ITEMS, &d.id)?;
             tell(tx, &p, &d, "docs.removed")?;
             Ok(json!({"removed": true}))
@@ -454,6 +572,7 @@ impl Plugin for Docs {
                 return Ok(json!({"removed": 0, "versions": 0}));
             }
             let versions = clear(tx, VERSIONS, "project", id)?;
+            clear(tx, DRAFTS, "project", id)?;
             let removed = clear(tx, ITEMS, "project", id)?;
             if tx.get(COUNTERS, id)?.is_some() {
                 tx.delete(COUNTERS, id)?;
@@ -468,7 +587,10 @@ impl Plugin for Docs {
             let mut docs = vec![];
             for d in &page {
                 let mut out = row(d);
-                out["draft"] = d.body["draft"].clone();
+                out["draft"] = match tx.get(DRAFTS, &d.id)?.filter(|_| d.body["draft"] == true) {
+                    Some(r) => ["title", "text", "why", "by", "by_agent", "at"].iter().map(|k| (k.to_string(), r.body[*k].clone())).collect::<serde_json::Map<_, _>>().into(),
+                    None => Value::Null,
+                };
                 let mut versions = vec![];
                 for n in 1..=d.body["current"].as_i64().unwrap_or(0) {
                     let mut v = version(tx, d, n)?;
