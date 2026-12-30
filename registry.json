@@ -4952,7 +4952,7 @@
                     "choices": {
                       "at": "lambdas",
                       "operation": "remote_lambdas.list",
-                      "title": "name",
+                      "title": "title",
                       "value": "id"
                     },
                     "name": "lambda",
