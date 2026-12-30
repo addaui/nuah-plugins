@@ -40,7 +40,7 @@
         "body": {"type": ["object", "null"], "description": "Its blocks; none for a version from before there were blocks"},
         "digest": {"type": ["string", "null"]},
         "rev": {"type": ["integer", "null"], "description": "The document's, when this was made"},
-        "auto": {"type": "boolean", "description": "Made by itself, of a kind that does not bind"}
+        "auto": {"type": "boolean", "index": true, "description": "Made by itself, of a kind that does not bind"}
       }
     },
     "docs.counters": {
@@ -48,6 +48,24 @@
       "properties": {
         "next": {"type": "integer"},
         "audience": {"type": ["object", "null"]}
+      }
+    },
+    "docs.points": {
+      "type": "object",
+      "x-extracts": {"version": 1, "refs": [{"to": "files.files", "as": "retains"}]},
+      "required": ["project", "doc", "rev", "reason", "title", "body", "text", "at"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "doc": {"type": "string", "index": true},
+        "rev": {"type": "integer", "index": true, "description": "The document's, when a draft said this"},
+        "reason": {"type": "string", "enum": ["writer", "pause", "replaced", "brought_back", "dropped"]},
+        "title": {"type": "string"},
+        "why": {"type": "string"},
+        "body": {"type": "object"},
+        "text": {"type": "string"},
+        "by": {"type": "string"},
+        "by_agent": {"type": "boolean"},
+        "at": {"type": "integer"}
       }
     },
     "docs.drafts": {

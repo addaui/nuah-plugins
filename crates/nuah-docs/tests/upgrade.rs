@@ -92,7 +92,7 @@ fn nothing_is_lost() {
     assert_eq!(out["docs"].as_array().unwrap().iter().map(|d| d["versions"].as_array().unwrap().len()).collect::<Vec<_>>(), [1, 1, 3, 1]);
     assert_eq!((&out["docs"][1]["draft"]["text"], &out["docs"][0]["draft"]), (&json!(TEXT), &Value::Null));
     // it goes on as before: what binds is approved, and what was there is not written again
-    w.call(&sam, "docs.approve", doc(&json!({"number": 2}), json!({"rev": 7})));
+    w.call(&sam, "docs.approve", w.yes(&json!({"number": 2}), 7));
     assert_eq!(get(2, json!({}))["text"], TEXT);
     assert!(before.iter().all(|v| w.stored("docs.versions").contains(v)));
 }
@@ -146,4 +146,17 @@ fn an_upgrade_that_stops_half_way_goes_on() {
         assert_eq!(w.stored(c), other.stored(c), "{c}");
     }
     assert_eq!(w.stored("docs.drafts").len(), 601);
+}
+
+#[test]
+fn what_was_before_the_upgrade_is_never_cleared() {
+    let sam = who("sam");
+    let w = World::on(old_store(0), Arc::new(Docs)).unwrap_or_else(|p| panic!("{p:#?}"));
+    let n = json!({"number": 3});
+    for i in 0..60 {
+        w.call(&sam, "docs.write", doc(&n, json!({"base": 3 + i, "text": format!("New {i}")})));
+    }
+    let left: Vec<i64> = w.call(&sam, "docs.versions", doc(&n, json!({})))["versions"].as_array().unwrap().iter().map(|v| v["version"].as_i64().unwrap()).collect();
+    assert_eq!((left.len(), &left[50..]), (53, &[3, 2, 1][..]));
+    assert_eq!(w.call(&sam, "docs.get", doc(&n, json!({"version": 1})))["text"], "Words 1\n");
 }

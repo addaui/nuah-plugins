@@ -87,11 +87,11 @@ fn an_empty_document_is_the_persons_to_make_and_nobody_approves_one() {
     let new = json!({"project": "shop", "kind": "decision", "title": "Later", "body": body(json!([]))});
     let d = w.call(&sam, "docs.write", new.clone());
     assert_eq!(w.blocks(&sam, &d)["text"], "");
-    assert_eq!(w.why(&sam, "docs.approve", doc(&d, json!({"rev": 1}))), "docs.empty");
+    assert_eq!(w.why(&sam, "docs.approve", w.yes(&d, 1)), "docs.empty");
     assert_eq!(w.ask(&agent, "docs.write", new).unwrap_err().category, Category::Invalid);
     // empty lines are no words either
     w.call(&sam, "docs.write", doc(&d, json!({"body": body(json!([{"type": "paragraph", "attrs": {"blockId": "baaaaaaa1"}}])), "base": 1})));
-    assert_eq!(w.why(&sam, "docs.approve", doc(&d, json!({"rev": 2}))), "docs.empty");
+    assert_eq!(w.why(&sam, "docs.approve", w.yes(&d, 2)), "docs.empty");
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn a_version_keeps_the_blocks_and_what_was_approved() {
     let (w, sam) = (World::new(), who("sam"));
     let d = w.decision(&sam, "Host", "On our server.");
     let draft = w.blocks(&sam, &d);
-    w.call(&sam, "docs.approve", doc(&d, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&d, 1));
     let got = w.blocks(&sam, &d);
     assert_eq!((&got["shown"], &got["body"], &got["digest"], &got["touched"]), (&json!("current"), &draft["body"], &draft["digest"], &draft["touched"]));
     let v = &w.stored("docs.versions")[0].1;

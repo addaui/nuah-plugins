@@ -198,7 +198,7 @@ fn only_the_changed_block_loses_its_exact_source() {
 fn a_document_that_counts_gets_a_draft_from_what_counts() {
     let (w, sam) = (World::new(), who("sam"));
     let p = Page::new(&w, TEXT);
-    w.call(&sam, "docs.approve", doc(&p.1, json!({"rev": 1})));
+    w.call(&sam, "docs.approve", w.yes(&p.1, 1));
     let row = p.edit(&agent(), json!({"changes": [{"op": "change", "id": p.id(3), "rev": 1, "find": "Last", "put": "New"}]}));
     assert_eq!((&row["draft"], &row["current"]), (&json!(true), &json!(1)));
     assert!(w.call(&sam, "docs.get", doc(&p.1, json!({})))["text"].as_str().unwrap().ends_with("Last."));

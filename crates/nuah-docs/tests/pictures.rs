@@ -32,10 +32,10 @@ fn a_picture_stays_while_any_version_shows_it() {
     let id = file(&w, &sam, None);
     let d = w.decision(&sam, "Plan", &shows(&id));
     assert_eq!(delete(&w, &sam, &id), Err("files.in_use".into()), "a draft holds it");
-    let d = w.call(&sam, "docs.approve", doc(&d, json!({"rev": d["rev"]})));
+    let d = w.call(&sam, "docs.approve", w.yes(&d, d["rev"].clone()));
     let d = w.call(&sam, "docs.write", doc(&d, json!({"base": d["rev"], "text": "No picture."})));
     assert_eq!(delete(&w, &sam, &id), Err("files.in_use".into()), "the version that counts holds it");
-    let d = w.call(&sam, "docs.approve", doc(&d, json!({"rev": d["rev"]})));
+    let d = w.call(&sam, "docs.approve", w.yes(&d, d["rev"].clone()));
     assert_eq!(delete(&w, &sam, &id), Err("files.in_use".into()), "an older version holds it");
     assert_eq!(w.call(&sam, "files.read", json!({"id": id, "index": 0}))["data"], "iVBORw0KGgoAAAAN");
     w.call(&sam, "docs.remove", doc(&d, json!({})));
@@ -47,17 +47,22 @@ fn a_picture_goes_when_the_only_draft_that_showed_it_does() {
     let (w, sam) = (world(), who("sam"));
     let id = file(&w, &sam, None);
     let d = w.decision(&sam, "Plan", &shows(&id));
-    let d = w.call(&sam, "docs.write", doc(&d, json!({"base": d["rev"], "text": "No picture."})));
-    assert_eq!(delete(&w, &sam, &id), Ok(()));
-    let id = file(&w, &sam, None);
-    let d = w.call(&sam, "docs.write", doc(&d, json!({"base": d["rev"], "text": shows(&id)})));
     w.call(&sam, "docs.draft.drop", doc(&d, json!({"rev": d["rev"]})));
     assert_eq!(delete(&w, &sam, &id), Ok(()));
 }
 
 #[test]
-#[ignore = "recovery points come with the next step"]
-fn a_picture_only_a_recovery_point_shows_stays() {}
+fn a_picture_only_a_recovery_point_shows_stays() {
+    let (w, sam) = (world(), who("sam"));
+    let id = file(&w, &sam, None);
+    let d = w.decision(&sam, "Plan", &shows(&id));
+    w.call(&sam, "docs.edit", doc(&d, json!({"changes": [{"op": "remove", "id": ids(&w.blocks(&sam, &d))[1], "rev": 1}], "structure": 1})));
+    assert!(w.stored("docs.points").is_empty());
+    let id2 = file(&w, &sam, None);
+    let d = w.call(&sam, "docs.write", doc(&d, json!({"base": 2, "text": shows(&id2)})));
+    w.call(&sam, "docs.write", doc(&d, json!({"base": 3, "text": "None."})));
+    assert_eq!((delete(&w, &sam, &id), delete(&w, &sam, &id2)), (Ok(()), Err("files.in_use".into())));
+}
 
 #[test]
 fn a_chat_goes_and_leaves_the_pictures_a_document_shows() {

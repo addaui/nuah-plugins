@@ -1694,15 +1694,21 @@
       "operations": [
         "docs.approve",
         "docs.archive",
+        "docs.blocks",
+        "docs.bring_back",
         "docs.draft.drop",
+        "docs.edit",
         "docs.export",
         "docs.get",
         "docs.link",
         "docs.list",
+        "docs.point",
+        "docs.points",
         "docs.project_gone",
         "docs.remove",
         "docs.restore",
         "docs.search",
+        "docs.settle",
         "docs.versions",
         "docs.write"
       ],
@@ -1729,7 +1735,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-editor",
@@ -1771,7 +1777,7 @@
     {
       "crate": "nuah-editor-basic",
       "defines": [],
-      "description": "Paragraphs, headings, lists, checklists, quotes, dividers, code, callouts, toggles and the text marks",
+      "description": "Paragraphs, headings, lists, checklists, quotes, dividers, code, callouts, toggles, raw Markdown and the text marks",
       "fills": null,
       "id": "@nuah/editor-basic",
       "kind": "plugin",
@@ -1907,7 +1913,10 @@
                         "enum": [
                           1,
                           2,
-                          3
+                          3,
+                          4,
+                          5,
+                          6
                         ]
                       },
                       "text": {
@@ -1952,6 +1961,24 @@
                           "en": "H3"
                         },
                         "value": 3
+                      },
+                      {
+                        "label": {
+                          "en": "H4"
+                        },
+                        "value": 4
+                      },
+                      {
+                        "label": {
+                          "en": "H5"
+                        },
+                        "value": 5
+                      },
+                      {
+                        "label": {
+                          "en": "H6"
+                        },
+                        "value": 6
                       }
                     ],
                     "default": 1,
@@ -2580,6 +2607,44 @@
                 "version": 1
               },
               {
+                "group": "code",
+                "icon": "markdown",
+                "input": {
+                  "fallback": "source",
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "description": "Markdown, kept as it is",
+                        "maxLength": 100000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "raw source html front matter",
+                "kind": "@nuah/editor-basic/markdown",
+                "label": {
+                  "en": "Markdown"
+                },
+                "placement": "block",
+                "schema": {
+                  "properties": {
+                    "source": {
+                      "maxLength": 100000,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "shape": "card",
+                "version": 1
+              },
+              {
                 "group": "text",
                 "icon": "type",
                 "keywords": "br",
@@ -2592,6 +2657,168 @@
                   "hardBreak"
                 ],
                 "placement": "inline",
+                "shape": "content",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.2.0"
+    },
+    {
+      "crate": "nuah-editor-image",
+      "defines": [],
+      "description": "Pictures with a description, a caption and a width",
+      "fills": null,
+      "id": "@nuah/editor-image",
+      "kind": "plugin",
+      "name": "Pictures",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "accepts": [
+                  "image/png",
+                  "image/jpeg",
+                  "image/gif",
+                  "image/webp",
+                  ".png",
+                  ".jpg",
+                  ".jpeg",
+                  ".gif",
+                  ".webp"
+                ],
+                "group": "media",
+                "icon": "image",
+                "input": {
+                  "fallback": "alt",
+                  "schema": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alt": {
+                        "description": "What it shows, for who cannot see it",
+                        "maxLength": 2000,
+                        "type": "string"
+                      },
+                      "caption": {
+                        "description": "A line shown under it",
+                        "maxLength": 2000,
+                        "type": "string"
+                      },
+                      "file": {
+                        "description": "The id of the picture's file",
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      "width": {
+                        "description": "Percent of the page's width; as large as it is when left out",
+                        "maximum": 100,
+                        "minimum": 25,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "keywords": "image photo upload",
+                "kind": "@nuah/editor-image/image",
+                "label": {
+                  "en": "Picture"
+                },
+                "placement": "block",
+                "schema": {
+                  "properties": {
+                    "alt": {
+                      "description": "What it shows, for who cannot see it",
+                      "maxLength": 2000,
+                      "type": "string"
+                    },
+                    "caption": {
+                      "description": "A line shown under it",
+                      "maxLength": 2000,
+                      "type": "string"
+                    },
+                    "file": {
+                      "description": "The id of the picture's file",
+                      "maxLength": 200,
+                      "type": "string"
+                    },
+                    "width": {
+                      "description": "Percent of the page's width; as large as it is when left out",
+                      "maximum": 100,
+                      "minimum": 25,
+                      "type": "integer"
+                    }
+                  },
+                  "type": "object"
+                },
+                "shape": "card",
+                "version": 1
+              }
+            ]
+          },
+          "extension_point": "editor.element",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "editor.element@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-editor-table",
+      "defines": [],
+      "description": "Tables with a header row and aligned columns",
+      "fills": null,
+      "id": "@nuah/editor-table",
+      "kind": "plugin",
+      "name": "Tables",
+      "operations": [],
+      "provides": [
+        {
+          "data": {
+            "kinds": [
+              {
+                "group": "layout",
+                "icon": "table",
+                "keywords": "grid rows columns",
+                "kind": "@nuah/editor-table/table",
+                "label": {
+                  "en": "Table"
+                },
+                "nodes": [
+                  "table",
+                  "tableRow",
+                  "tableHeader",
+                  "tableCell"
+                ],
+                "placement": "block",
                 "shape": "content",
                 "version": 1
               }
@@ -2913,7 +3140,7 @@
         },
         "type": "object"
       },
-      "version": "0.3.0"
+      "version": "0.4.0"
     },
     {
       "crate": "nuah-files",
@@ -3452,6 +3679,11 @@
                 "placement": "block",
                 "schema": {
                   "properties": {
+                    "source": {
+                      "description": "The diagram, on a page that is not live",
+                      "maxLength": 100000,
+                      "type": "string"
+                    },
                     "theme": {
                       "enum": [
                         "page",
@@ -3484,7 +3716,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.2.0"
+      "version": "0.3.0"
     },
     {
       "crate": "nuah-metric-prometheus",
