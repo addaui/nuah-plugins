@@ -483,6 +483,7 @@ fn environment(s: &Start, home: &str) -> Vec<(String, String)> {
         }
         env.push(("NODE_USE_ENV_PROXY".into(), "1".into()));
     }
-    env.extend(s.env.iter().cloned());
+    // `~/` is the room's own folder: only here it is known where that is
+    env.extend(s.env.iter().map(|(k, v)| (k.clone(), v.strip_prefix("~/").map_or(v.clone(), |rest| format!("{home}/{rest}")))));
     env
 }

@@ -15,8 +15,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 
 /// Shorter ones could not be covered in an answer without covering half of it.
-const SHORTEST: usize = 8;
-const LONGEST: usize = 4096;
+pub const SHORTEST: usize = 8;
+pub const LONGEST: usize = 4096;
 const SECRETS: usize = 20;
 
 pub(crate) struct Secret {
@@ -37,6 +37,10 @@ fn random() -> std::result::Result<String, Problem> {
     provider.secure_random.fill(&mut b).map_err(|_| problem("gate.failed", "No random numbers"))?;
     Ok(b.iter().map(|b| format!("{b:02x}")).collect())
 }
+/// One name of the public internet. A secret is for no more than that.
+pub fn is_address(a: &str) -> bool {
+    !a.starts_with('*') && crate::allow::Name::parse(a).is_some()
+}
 /// Look a loan over, and give its ticket and the stand-ins.
 pub(crate) fn lend(l: Lend) -> std::result::Result<(String, Waiting, Lent), Problem> {
     if l.secrets.is_empty() || l.secrets.len() > SECRETS {
@@ -44,7 +48,7 @@ pub(crate) fn lend(l: Lend) -> std::result::Result<(String, Waiting, Lent), Prob
     }
     let (mut secrets, mut stand_ins) = (vec![], vec![]);
     for s in l.secrets {
-        if crate::allow::Name::parse(&s.address).is_none() || s.address.starts_with('*') {
+        if !is_address(&s.address) {
             return Err(problem("gate.address", format!("The secret {} needs one address like api.example.com", s.name)));
         }
         if !(SHORTEST..=LONGEST).contains(&s.value.len()) || !s.value.bytes().all(|b| b.is_ascii_graphic()) {

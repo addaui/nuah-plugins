@@ -9,4 +9,5 @@ mod swap;
 pub use allow::public;
 pub use gate::{Config, Gate, Internet, Net};
 pub use orders::*;
-pub use plugin::Egress;
+pub use plugin::{lend, Egress, SOCKET};
+pub use swap::{is_address, LONGEST, SHORTEST};

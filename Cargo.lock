@@ -2429,6 +2429,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-service-secrets"
+version = "0.35.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-egress",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-sharing"
 version = "0.35.0"
 dependencies = [
