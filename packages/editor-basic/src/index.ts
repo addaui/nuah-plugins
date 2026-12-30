@@ -4,7 +4,7 @@
  * their nodes and marks, their options, their slash items, Markdown shortcuts and keys. Node names and attributes are the ones Madar
  * already stores, so a page's JSON keeps its shape. ProseMirror's libraries come from the editor (`prosemirror(pm)`), never bundled.
  */
-import type { EditorApi, ElementDef, EditorCommands, FormatItem } from "@nuah/editor-api";
+import type { EditorApi, ElementCtx, ElementDef, EditorCommands, FormatItem, View } from "@nuah/editor-api";
 import type { ElementKindDecl, OptionDecl, NodeSpec } from "@nuah/editor-core";
 import { common, createLowlight } from "lowlight";
 
@@ -14,11 +14,13 @@ const kind = (name: string, label: { en: string; ar: string }, group: string, ic
   ({ kind: `${P}/${name}`, version: 1, shape: "content", placement, label, group, icon, keywords, nodes, ...(options.length ? { options } : {}) });
 
 const align: OptionDecl = { id: "align", type: "choice", attr: "align", label: L("Alignment", "المحاذاة"), choices: ["start", "center", "end", "justify"].map((v) => ({ value: v, label: { en: v } })) };
+/** Markdown that no other element can hold: its exact source. */
+export const MARKDOWN = `${P}/markdown`;
 const TONES = ["info", "tip", "warning", "danger"] as const;
 const TONE_LABEL: Record<string, { en: string; ar: string }> = { info: L("Info", "معلومة"), tip: L("Tip", "نصيحة"), warning: L("Warning", "تحذير"), danger: L("Danger", "خطر") };
 const OPTIONS: Record<string, OptionDecl[]> = {
   paragraph: [align],
-  heading: [{ id: "level", type: "choice", attr: "level", label: L("Level", "المستوى"), pinned: true, default: 1, choices: [1, 2, 3].map((v) => ({ value: v, label: { en: `H${v}` } })) }, align],
+  heading: [{ id: "level", type: "choice", attr: "level", label: L("Level", "المستوى"), pinned: true, default: 1, choices: [1, 2, 3, 4, 5, 6].map((v) => ({ value: v, label: { en: `H${v}` } })) }, align],
   "ordered-list": [{ id: "start", type: "number", attr: "start", label: L("Starts at", "يبدأ من"), min: 1, max: 9999, default: 1 }],
   quote: [align],
   code: [{ id: "language", type: "text", attr: "language", label: L("Language", "اللغة"), pinned: true }],
@@ -36,6 +38,7 @@ export const KINDS: ElementKindDecl[] = [
   kind("code", L("Code block", "كتلة شيفرة"), "text", "code", "code snippet", ["codeBlock"], OPTIONS.code),
   kind("callout", L("Callout", "تنبيه"), "layout", "callout", "note highlight box", ["callout"], OPTIONS.callout),
   kind("toggle", L("Toggle", "قسم قابل للطي"), "layout", "toggle", "collapse fold details", ["toggle"]),
+  { kind: MARKDOWN, version: 1, shape: "card", placement: "block", label: { en: "Markdown" }, group: "code", icon: "markdown", keywords: "raw source html front matter", schema: { type: "object", properties: { source: { type: "string", maxLength: 100000 } } } },
   kind("hard-break", L("Line break", "سطر جديد"), "text", "type", "br", ["hardBreak"], [], "inline"),
 ];
 
@@ -47,7 +50,7 @@ const para = (f: string) => ({ type: "paragraph", content: [{ $text: f }] });
 /** ADR 0103: the input each kind takes when written through operations, and the node it becomes. */
 const INPUTS: Record<string, ElementKindDecl["input"]> = {
   paragraph: { schema: obj(["text"], { text: T(`The text, ${MD}`), align: ALIGN }), node: { type: "paragraph", attrs: { align: { $: "align" } }, content: [{ $text: "text" }] } },
-  heading: { schema: obj(["text"], { text: T(`The heading, ${MD}`), level: { enum: [1, 2, 3] }, align: ALIGN }),
+  heading: { schema: obj(["text"], { text: T(`The heading, ${MD}`), level: { enum: [1, 2, 3, 4, 5, 6] }, align: ALIGN }),
     node: { type: "heading", attrs: { level: { $: "level", default: 1 }, align: { $: "align" } }, content: [{ $text: "text" }] } },
   "bullet-list": { schema: obj(["items"], { items: { type: "array", maxItems: 500, items: T(`An item, ${MD}`) } }),
     node: { type: "bulletList", content: [{ $each: "items", as: { type: "listItem", content: [para(".")] } }] } },
@@ -61,18 +64,46 @@ const INPUTS: Record<string, ElementKindDecl["input"]> = {
     node: { type: "codeBlock", attrs: { language: { $: "language" } }, content: [{ $plain: "code" }] } },
   callout: { schema: obj(["text"], { title: T(`Its title, ${MD}`), text: T(`What it says, ${MD}`), tone: { enum: [...TONES] } }),
     node: { type: "callout", attrs: { tone: { $: "tone", default: "info" } }, content: [para("title"), para("text")] } },
+  markdown: { schema: obj(["source"], { source: { type: "string", maxLength: 100000, description: "Markdown, kept as it is" } }), fallback: "source" },
   toggle: { schema: obj(["summary"], { summary: T(`What shows when it is folded, ${MD}`), text: T(`What it holds, ${MD}`) }),
     node: { type: "toggle", attrs: { open: true }, content: [para("summary"), para("text")] } },
 };
 for (const k of KINDS) { const i = INPUTS[k.kind.slice(P.length + 1)]; if (i) k.input = i; }
 
-/** Addresses a link may have: web, the instance's own, an anchor, mail. Anything else (javascript:, data:) is refused. */
-export const safeUrl = (u: string) => /^(https?:\/\/|\/|#|mailto:)/i.test(u || "");
+/** Addresses a link may have: the web, mail, an anchor, a place beside the page. Anything else (javascript:, data:) is refused. */
+export const safeUrl = (u: string) => {
+  // a browser leaves out line ends and tabs in an address, so they hide nothing here either
+  const plain = [...(u || "")].filter((c) => c > " " && c !== "\u007f").join(""), scheme = /^([^/?#:]*):/.exec(plain);
+  return scheme ? /^(https?|mailto)$/i.test(scheme[1]!) : plain !== "";
+};
 
 const node = (id: string, s: Omit<NodeSpec, "id">): NodeSpec => ({ id, ids: s.group === "block", ...s });
 const lowlight = createLowlight(common);
 
 type Pm = Record<string, any>;
+
+const source = (c: ElementCtx) => (typeof c.data.source === "string" ? c.data.source : "");
+/** The source in a plain field, as high as its lines; only shown where the page may not be written. */
+function markdownView(place: HTMLElement, ctx: ElementCtx): View {
+  let cur = ctx;
+  const el = document.createElement(ctx.editable ? "textarea" : "pre");
+  el.className = "nuah-markdown";
+  el.dir = "auto";
+  if (el instanceof HTMLTextAreaElement) {
+    el.spellcheck = false;
+    el.setAttribute("aria-label", "Markdown");
+    el.addEventListener("input", () => { el.rows = el.value.split("\n").length; cur.set({ source: el.value }); });
+  }
+  const draw = () => {
+    if (!(el instanceof HTMLTextAreaElement)) { el.textContent = source(cur); return; }
+    if (el.value === source(cur)) return;
+    el.value = source(cur);
+    el.rows = el.value.split("\n").length;
+  };
+  draw();
+  place.append(el);
+  return { update(c) { cur = c; draw(); }, destroy() {} };
+}
 
 /** Each element of this plugin. */
 function defs(): ElementDef[] {
@@ -95,7 +126,7 @@ function defs(): ElementDef[] {
     { kind: `${P}/ordered-list`, options: OPTIONS["ordered-list"],
       nodes: [node("orderedList", { group: "block", content: "listItem+", attrs: { start: { default: 1 } } })],
       ways: { slash: [slash(L("Numbered list", "قائمة مرقمة"), "list-ordered", "list", "ol ordered", (c) => c.toggleList("orderedList", "listItem"), "ol")] } },
-    { kind: `${P}/checklist`, nodes: [node("taskList", { group: "block", content: "taskItem+" }), node("taskItem", { group: "", content: "paragraph block*", attrs: { checked: { default: false } } } as never)],
+    { kind: `${P}/checklist`, nodes: [node("taskList", { group: "block", content: "(taskItem | listItem)+" }), node("taskItem", { group: "", content: "paragraph block*", attrs: { checked: { default: false } } } as never)],
       ways: { slash: [slash(L("Checklist", "قائمة مهام"), "list-check", "list", "todo check task", (c) => c.toggleList("taskList", "taskItem"), "todo")] } },
     { kind: `${P}/quote`, options: OPTIONS.quote, nodes: [node("blockquote", { group: "block", content: "block+", attrs: { align: { default: null } } })],
       ways: { slash: [slash(L("Quote", "اقتباس"), "quote", "text", "blockquote cite", (c) => c.wrapIn("blockquote"), "quote")] } },
@@ -109,6 +140,7 @@ function defs(): ElementDef[] {
       ways: { slash: TONES.map((t) => slash({ en: `Callout: ${TONE_LABEL[t]!.en}`, ar: `تنبيه: ${TONE_LABEL[t]!.ar}` }, t, "layout", `callout note ${t}`, (c) => c.insertNode({ type: "callout", attrs: { tone: t }, content: [{ type: "paragraph" }] }), `callout-${t}`)) } },
     { kind: `${P}/toggle`, nodes: [node("toggle", { group: "block", content: "paragraph block*", attrs: { open: { default: true } } })],
       ways: { slash: [slash(L("Toggle", "قسم قابل للطي"), "toggle", "layout", "collapse fold details", (c) => c.insertNode({ type: "toggle", content: [{ type: "paragraph" }, { type: "paragraph" }] }), "toggle")] } },
+    { kind: MARKDOWN, views: { card: markdownView }, fallback: (c) => ({ text: source(c).split("\n").find((l) => l.trim()) ?? "" }) },
     { kind: `${P}/hard-break`, nodes: [node("hardBreak", { group: "inline", atom: false })] },
   ];
 }
@@ -121,7 +153,7 @@ function prosemirror(pm: Pm, lang: () => string) {
   const { inputrules: ir, keymap: km, commands: cmd, schemaList: sl, state: st, view: vw } = pm;
   const nodes: Record<string, Record<string, unknown>> = {
     paragraph: { toDOM: (n: any) => ["p", { dir: "auto", ...alignAttr(n), ...bid(n) }, 0], parseDOM: [{ tag: "p" }] },
-    heading: { defining: true, toDOM: (n: any) => [`h${n.attrs.level}`, { dir: "auto", ...alignAttr(n), ...bid(n) }, 0], parseDOM: [1, 2, 3].map((l) => ({ tag: `h${l}`, attrs: { level: l } })) },
+    heading: { defining: true, toDOM: (n: any) => [`h${n.attrs.level}`, { dir: "auto", ...alignAttr(n), ...bid(n) }, 0], parseDOM: [1, 2, 3, 4, 5, 6].map((l) => ({ tag: `h${l}`, attrs: { level: l } })) },
     blockquote: { defining: true, toDOM: (n: any) => ["blockquote", { ...alignAttr(n), ...bid(n) }, 0], parseDOM: [{ tag: "blockquote" }] },
     bulletList: { toDOM: (n: any) => ["ul", bid(n), 0], parseDOM: [{ tag: "ul:not([data-type])" }] },
     orderedList: { toDOM: (n: any) => ["ol", { ...(n.attrs.start !== 1 ? { start: n.attrs.start } : {}), ...bid(n) }, 0], parseDOM: [{ tag: "ol", getAttrs: (d: HTMLElement) => ({ start: Number(d.getAttribute("start") ?? 1) }) }] },
@@ -155,7 +187,7 @@ function prosemirror(pm: Pm, lang: () => string) {
       return tr.removeStoredMark(type);
     });
     const rules = [
-      n.heading && ir.textblockTypeInputRule(/^(#{1,3})\s$/, n.heading, (mt: string[]) => ({ level: mt[1]!.length })),
+      n.heading && ir.textblockTypeInputRule(/^(#{1,6})\s$/, n.heading, (mt: string[]) => ({ level: mt[1]!.length })),
       n.bulletList && ir.wrappingInputRule(/^\s*([-+*])\s$/, n.bulletList),
       n.orderedList && ir.wrappingInputRule(/^(\d+)\.\s$/, n.orderedList, (mt: string[]) => ({ start: +mt[1]! }), (mt: string[], x: any) => x.childCount + x.attrs.start === +mt[1]!),
       n.taskList && ir.wrappingInputRule(/^\s*\[( |x)?\]\s$/, n.taskList),

@@ -135,7 +135,8 @@ fn every_first_party_kind_with_an_input_builds_a_block_its_own_checks_accept() {
         nuah_editor::check_elements(&json!({"type": "doc", "content": [b.node.clone()]}), &kinds).unwrap_or_else(|e| panic!("{name}: {}", e.message));
         assert_eq!(kind_of(&b.node, &kinds).as_deref(), Some(name.as_str()), "{name}");
         if k["shape"] == "card" {
-            assert!(b.content.is_some(), "{name} keeps its content");
+            // a card without content of its own (raw Markdown) keeps all of it in its settings
+            assert_eq!(b.content.is_some(), k["input"]["content"].is_string() || k["input"]["entries"].is_object(), "{name} keeps its content");
             assert_eq!(read(k, &b.node, b.content.as_ref()), input, "{name} reads back");
         }
         built += 1;
@@ -199,4 +200,12 @@ fn the_live_part_is_served_beside_the_host() {
     use nuah_kernel::Plugin;
     let files = nuah_editor::Editor.browser_files().iter().map(|f| f.0).collect::<Vec<_>>();
     assert_eq!(files, ["host.js", "live.js"]);
+}
+
+#[test]
+fn a_link_may_lead_to_a_file_beside_the_page_never_to_code() {
+    let href = |t: &str| nuah_editor::blocks::inline(t)[0]["marks"][0]["attrs"]["href"].clone();
+    assert_eq!(href("[a](docs/a.md)"), "docs/a.md");
+    assert_eq!(href("[a](java\tscript:x)"), serde_json::Value::Null);
+    assert_eq!(href("[a](data:text/html,x)"), serde_json::Value::Null);
 }
