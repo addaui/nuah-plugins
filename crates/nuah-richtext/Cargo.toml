@@ -8,3 +8,5 @@ publish.workspace = true
 [dependencies]
 nuah-kernel = { workspace = true }
 serde_json = { workspace = true }
+sha2 = "0.10"
+pulldown-cmark = { version = "0.13", default-features = false }
