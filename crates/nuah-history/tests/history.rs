@@ -16,8 +16,11 @@ impl Plugin for House {
                 {"kind": "house.picture_changed", "on": {"type": "house.picture", "path": "picture.id"}, "in": {"type": "house.album", "path": "album"}},
                 {"kind": "house.drawn", "on": {"path": "on"}, "in": {"type": "house.album", "path": "album"}, "merge": 10},
                 {"kind": "house.setting_changed", "on": {"type": "house.setting", "path": "setting"}},
-                {"kind": "house.album_removed", "on": {"type": "house.album", "path": "album"}, "forget": true}]}}],
-            "events": {"house.picture_changed": {}, "house.drawn": {}, "house.setting_changed": {}, "house.album_removed": {}, "house.whispered": {}},
+                {"kind": "house.album_removed", "on": {"type": "house.album", "path": "album"}, "forget": true},
+                {"kind": "house.framed", "on": {"type": "house.picture", "path": "picture"}, "in": {"type": "house.album", "path": "album"}, "keep": ["version"]},
+                {"kind": "house.hung", "on": {"type": "house.picture", "path": "picture"}, "in": {"type": "house.album", "path": "album"}, "keep": []},
+                {"kind": "house.burnt", "on": {"type": "house.picture", "path": "picture"}, "forget": true, "also": {"type": "house.picture", "path": "copies"}}]}}],
+            "events": {"house.picture_changed": {}, "house.drawn": {}, "house.setting_changed": {}, "house.album_removed": {}, "house.whispered": {}, "house.framed": {}, "house.hung": {}, "house.burnt": {}},
             "operations": {"house.tell": {"kind": "command", "input": {"type": "object"}, "output": {"type": "object"}}}}))
         .unwrap()
     }
@@ -65,7 +68,7 @@ impl World {
         let clock = FixedClock::at(1_800_000_000_000);
         let catalog = Catalog(vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(TestClock(clock.clone())), Arc::new(StdIds), Arc::new(nuah_access::Access), Arc::new(History), Arc::new(House)]);
         let mut p = Profile { name: "t".into(), enabled: catalog.0.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
-        p.grants.insert("@nuah/history".into(), ["picture_changed", "drawn", "setting_changed", "album_removed", "whispered"].map(|e| format!("event:@test/house:house.{e}")).into_iter().chain(["call:@nuah/access:access.may".into()]).collect());
+        p.grants.insert("@nuah/history".into(), ["picture_changed", "drawn", "setting_changed", "album_removed", "whispered", "framed", "hung", "burnt"].map(|e| format!("event:@test/house:house.{e}")).into_iter().chain(["call:@nuah/access:access.may".into()]).collect());
         p.grants.insert("@test/house".into(), vec!["emit".into()]);
         p.permissions.insert("history.import".into(), vec!["mover".into()]);
         World(Core::start(&Distribution { name: "t".into(), catalog, profile: p }).unwrap_or_else(|p| panic!("{:#?}", p.iter().map(|x| &x.message).collect::<Vec<_>>())), clock)
@@ -192,4 +195,22 @@ fn pages_miss_none_and_repeat_none() {
         assert_eq!(seen, want, "{limit} at a time");
     }
     assert_eq!(w.list(json!({"in": album("a1"), "skip": 38})).len(), 2);
+}
+
+#[test]
+fn only_the_fields_named_are_kept() {
+    let w = World::new();
+    w.tell("ada", "house.framed", json!({"album": "a1", "picture": "p1", "version": 2, "title": "Secret"}));
+    w.tell("ada", "house.hung", json!({"album": "a1", "picture": "p1", "title": "Secret"}));
+    assert_eq!(w.list(json!({"in": album("a1")})).iter().map(|e| e["data"].clone()).collect::<Vec<_>>(), [json!({}), json!({"version": 2})]);
+}
+
+#[test]
+fn what_belonged_to_a_removed_item_is_forgotten_with_it() {
+    let w = World::new();
+    for p in ["p1", "p2", "p3", "p4"] {
+        w.tell("ada", "house.hung", json!({"album": "a1", "picture": p}));
+    }
+    w.tell("ada", "house.burnt", json!({"picture": "p1", "copies": ["p2", "p3"]}));
+    assert_eq!(w.list(json!({"in": album("a1")})).iter().map(|e| e["on"]["id"].clone()).collect::<Vec<_>>(), ["p4"]);
 }

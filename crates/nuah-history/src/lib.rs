@@ -36,7 +36,19 @@ fn item_of(key: &str) -> Value {
 
 /// The item an event names where the declaration says: an id, or an object with one and perhaps its own type.
 fn found(says: &Value, data: &Value) -> Option<String> {
-    let at = text(says, "path").split('.').fold(data, |v, k| &v[k]);
+    item_at(says, at_path(says, data))
+}
+
+/// The same where the event names a list of them.
+fn found_all(says: &Value, data: &Value) -> Vec<String> {
+    at_path(says, data).as_array().into_iter().flatten().filter_map(|at| item_at(says, at)).collect()
+}
+
+fn at_path<'a>(says: &Value, data: &'a Value) -> &'a Value {
+    text(says, "path").split('.').fold(data, |v, k| &v[k])
+}
+
+fn item_at(says: &Value, at: &Value) -> Option<String> {
     let kind = says["type"].as_str().or_else(|| at["type"].as_str())?;
     named(kind, at.as_str().or_else(|| at["id"].as_str())?)
 }
@@ -66,14 +78,14 @@ impl Plugin for History {
         let place = json!({"type": "object", "required": ["path"], "additionalProperties": false, "properties": {"type": {"type": "string"}, "path": {"type": "string"}}});
         let entry = json!({"type": "object", "required": ["id", "in", "on", "kind", "actor", "at"], "properties": {"id": {"type": "string"}, "in": item, "on": item, "kind": {"type": "string"}, "actor": {"type": "string"}, "at": {"type": "integer"}, "data": {"type": "object"}}});
         serde_json::from_value(json!({
-            "id": ID, "version": "0.1.0", "name": "History", "namespaces": ["history"],
+            "id": ID, "version": "0.2.0", "name": "History", "namespaces": ["history"],
             "description": "What happened to any item, by whom and when. Whoever keeps the item says who may read it",
             "requires": {"plugins": [nuah_access::ID], "capabilities": ["call:@nuah/access:access.may"], "extension_points": ["history.item@^1"]},
             "defines": {"extension_points": {
-                "history.event": {"policy": "many", "version": "1.0.0",
-                    "description": "Events worth remembering. For each `kind`: `on`, where the event names the item it happened to (a `path` into what it says, and the item's `type` unless the event tells it), and `in`, the same for the whole the item belongs to. An event that names neither is not kept. With `merge`, what one person does to one item within so many minutes is one entry; with `forget`, the event ends the item, and its history with everything in it goes. With `elsewhere`, another plugin tells it in a feed of the item (a comment), so the history leaves it out there. An event marked `cascade` is part of another one and is not kept",
+                "history.event": {"policy": "many", "version": "1.1.0",
+                    "description": "Events worth remembering. For each `kind`: `on`, where the event names the item it happened to (a `path` into what it says, and the item's `type` unless the event tells it), and `in`, the same for the whole the item belongs to. An event that names neither is not kept. With `merge`, what one person does to one item within so many minutes is one entry; with `forget`, the event ends the item, and its history with everything in it goes; `also` names a list of others that end with it. `keep` names the fields of what the event says that are kept, `[]` none: without it all are. With `elsewhere`, another plugin tells it in a feed of the item (a comment), so the history leaves it out there. An event marked `cascade` is part of another one and is not kept",
                     "input": {"type": "object"}, "data": {"type": "object", "required": ["events"], "properties": {"events": {"type": "array", "items": {"type": "object", "required": ["kind", "on"], "additionalProperties": false, "properties": {
-                        "kind": {"type": "string"}, "on": place, "in": place, "merge": {"type": "integer", "minimum": 1, "maximum": 1440}, "forget": {"type": "boolean"}, "elsewhere": {"type": "boolean"}}}}}}},
+                        "kind": {"type": "string"}, "on": place, "in": place, "merge": {"type": "integer", "minimum": 1, "maximum": 1440}, "forget": {"type": "boolean"}, "also": place, "keep": {"type": "array", "maxItems": 50, "items": {"type": "string"}}, "elsewhere": {"type": "boolean"}}}}}}},
                 "history.item": {"policy": "first", "version": "1.0.0",
                     "description": "Whether the person asking, who may see the item, may also read its history and that of everything in it. It tells more than the item does: who did what, and what is gone. A plugin answers `{}` for an item it keeps when they may, and null for any other and when they may not. It can only take away: whoever may not see the item (`access.item`) is refused before this is asked",
                     "input": {"type": "object", "required": ["on"], "properties": {"on": item}}, "output": {"type": ["object", "null"]}}}},
@@ -231,20 +243,27 @@ impl Plugin for History {
             }
             let Some((on, whole, how)) = said else { return Ok(()) };
             if how["forget"] == true {
-                for field in ["in", "on"] {
-                    loop {
-                        let page = tx.query(ENTRIES, &Query::new().eq(field, on.as_str()).limit(200))?;
-                        if page.items.is_empty() {
-                            break;
-                        }
-                        for e in page.items {
-                            tx.delete(ENTRIES, &e.id)?;
+                for gone in found_all(&how["also"], data).iter().chain([&on]) {
+                    for field in ["in", "on"] {
+                        loop {
+                            let page = tx.query(ENTRIES, &Query::new().eq(field, gone.as_str()).limit(200))?;
+                            if page.items.is_empty() {
+                                break;
+                            }
+                            for e in page.items {
+                                tx.delete(ENTRIES, &e.id)?;
+                            }
                         }
                     }
                 }
                 return Ok(());
             }
+            // a second delivery finds its entry by all that was told, also what is not kept of it
+            let told = short(&data.to_string());
             let mut data = data.clone();
+            if let (Some(keep), Some(of)) = (how["keep"].as_array(), data.as_object_mut()) {
+                of.retain(|k, _| keep.iter().any(|x| x == k));
+            }
             let id = match how["merge"].as_i64() {
                 Some(minutes) => {
                     let id = format!("{:012}-{kind}-{}-{}", d.at / (minutes * MINUTE), on.split_once(':').unwrap_or_default().1, short(&d.actor));
@@ -257,7 +276,7 @@ impl Plugin for History {
                     }
                     id
                 }
-                None => format!("{:012}-{kind}-{}", d.seq, short(&data.to_string())),
+                None => format!("{:012}-{kind}-{told}", d.seq),
             };
             tx.put(ENTRIES, &id, json!({"in": whole, "on": on, "kind": kind, "actor": d.actor, "at": d.at, "data": data}), Expect::Any)?;
             Ok(())
