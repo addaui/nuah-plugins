@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { LoroDoc, LoroMap } from "loro-crdt";
 import { Schema } from "prosemirror-model";
+import { loadLive } from "../src/live";
 import { EditorState } from "prosemirror-state";
 import { updateLoroToPmState } from "loro-prosemirror";
 import { Registry } from "@nuah/editor-core";
@@ -37,6 +38,7 @@ function writtenByOther(): { doc: LoroDoc; json: unknown } {
 const loroJson = (d: LoroDoc) => JSON.stringify((d.toJSON() as Record<string, unknown>).doc);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+beforeAll(async () => { await loadLive(); });
 describe("the engine", () => {
   it("loads_and_round_trips_unknown_element", async () => {
     const { doc, json } = writtenByOther();

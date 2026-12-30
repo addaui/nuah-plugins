@@ -3,10 +3,11 @@
  * An element's own data (ADR 0094): a Loro container under the root map `elements`, keyed by the element's id, created mergeable so
  * two people who create it at the same time share one. Live values that are not kept travel in the Presence store under the element's key.
  */
-import { LoroList, LoroMap, LoroMovableList, LoroText, LoroTree, type LoroDoc } from "loro-crdt";
+import type { LoroDoc } from "loro-crdt";
+import { kit } from "./live";
 
 export type StateType = "text" | "map" | "list" | "movableList" | "tree";
-const make: Record<StateType, () => unknown> = { text: () => new LoroText(), map: () => new LoroMap(), list: () => new LoroList(), movableList: () => new LoroMovableList(), tree: () => new LoroTree() };
+const make: Record<StateType, () => unknown> = { text: () => new (kit().crdt.LoroText)(), map: () => new (kit().crdt.LoroMap)(), list: () => new (kit().crdt.LoroList)(), movableList: () => new (kit().crdt.LoroMovableList)(), tree: () => new (kit().crdt.LoroTree)() };
 
 /** The element's container: the one already there, else a new one when this person may write, else an empty one that is not attached. */
 export function stateFor(doc: LoroDoc, blockId: string | null, type: StateType, writable: boolean): { container: unknown; attached: boolean } {

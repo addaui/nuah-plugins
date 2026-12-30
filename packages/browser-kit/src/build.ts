@@ -15,6 +15,8 @@ export interface BuildOptions {
   /** Library names (and subpaths such as `react/jsx-runtime`) the host provides. */
   shared: string[];
   minify?: boolean;
+  /** Imports that stay imports of a file beside the module, by the path the source uses: `{ "./live-kit": "./live.js" }`. */
+  beside?: Record<string, string>;
   /** Replaced in the code, like esbuild's `define`. */
   define?: Record<string, string>;
 }
@@ -55,6 +57,10 @@ ${named}`,
   };
 }
 
+function besidePlugin(files: Record<string, string>): Plugin {
+  return { name: "nuah-beside", setup(b) { b.onResolve({ filter: /.*/ }, (a) => (a.path in files ? { path: files[a.path]!, external: true } : undefined)); } };
+}
+
 export async function buildModule(o: BuildOptions): Promise<{ bytes: number }> {
   const split = !!o.outdir;
   const r = await build({
@@ -68,7 +74,7 @@ export async function buildModule(o: BuildOptions): Promise<{ bytes: number }> {
     jsx: "automatic",
     define: o.define,
     absWorkingDir: dirname(o.entry),
-    plugins: [sharedPlugin(o.shared, o.entry)],
+    plugins: [besidePlugin(o.beside ?? {}), sharedPlugin(o.shared, o.entry)],
     metafile: true,
     logLevel: "silent",
   });

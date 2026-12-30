@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 pub const OPENERS: &str = "editor.openers";
 const HOST: &[u8] = include_bytes!("../browser/host.js");
+const LIVE: &[u8] = include_bytes!("../browser/live.js");
 
 /// What an element plugin declares to `editor.element` (its `provides` data).
 fn kinds_schema() -> Value {
@@ -220,6 +221,6 @@ impl Plugin for Editor {
     }
 
     fn browser_files(&self) -> &'static [(&'static str, &'static [u8])] {
-        &[("host.js", HOST)]
+        &[("host.js", HOST), ("live.js", LIVE)]
     }
 }
