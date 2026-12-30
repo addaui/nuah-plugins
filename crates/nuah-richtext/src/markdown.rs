@@ -399,6 +399,11 @@ impl<'a> Reader<'_, 'a> {
             }
             rows.push(json!({"type": "tableRow", "content": cells}));
         }
+        // Markdown has no table without a header, so an empty one stands for none
+        let empty = |r: &Value| kids(r).iter().all(|c| kids(c).is_empty());
+        if rows.first().is_some_and(empty) && !rows.iter().all(empty) {
+            rows.remove(0);
+        }
         Some(json!({"type": "table", "content": rows}))
     }
     /// The words up to the end of what holds them (which stays to be read), or up to a block. Line ends stay as `soft`, and signs of a
@@ -817,6 +822,9 @@ fn table(n: &Value) -> String {
         _ => "---",
     }).collect();
     let mut out = rows;
+    if kids(n).first().and_then(|r| kids(r).first()).is_some_and(|c| c["type"] == "tableCell") {
+        out.insert(0, format!("| {} |", vec![""; sides.len()].join(" | ")));
+    }
     if !out.is_empty() {
         out.insert(1, format!("| {} |", sides.join(" | ")));
     }

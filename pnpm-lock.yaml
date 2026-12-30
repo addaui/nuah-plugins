@@ -231,6 +231,58 @@ importers:
         specifier: ^3
         version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)
 
+  packages/editor-table:
+    dependencies:
+      '@nuah/editor-api':
+        specifier: workspace:*
+        version: link:../editor-api
+      '@nuah/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
+      prosemirror-keymap:
+        specifier: 1.2.3
+        version: 1.2.3
+      prosemirror-model:
+        specifier: 1.25.13
+        version: 1.25.13
+      prosemirror-state:
+        specifier: 1.4.4
+        version: 1.4.4
+      prosemirror-tables:
+        specifier: 1.8.5
+        version: 1.8.5
+      prosemirror-transform:
+        specifier: 1.12.6
+        version: 1.12.6
+      prosemirror-view:
+        specifier: 1.42.9
+        version: 1.42.9
+    devDependencies:
+      '@nuah/browser-kit':
+        specifier: workspace:*
+        version: link:../browser-kit
+      '@nuah/editor':
+        specifier: workspace:*
+        version: link:../editor
+      '@nuah/editor-basic':
+        specifier: workspace:*
+        version: link:../editor-basic
+      '@types/node':
+        specifier: ^22
+        version: 22.20.5
+      jsdom:
+        specifier: 26.1.0
+        version: 26.1.0
+      loro-crdt:
+        specifier: 1.18.0
+        version: 1.18.0
+      typescript:
+        specifier: ^5.9
+        version: 5.9.3
+      vitest:
+        specifier: ^3
+        version: 3.2.7(@types/node@22.20.5)(jsdom@26.1.0)
+
   packages/excalidraw:
     dependencies:
       '@excalidraw/excalidraw':
@@ -2253,6 +2305,9 @@ packages:
 
   prosemirror-state@1.4.4:
     resolution: {integrity: sha512-6jiYHH2CIGbCfnxdHbXZ12gySFY/fz/ulZE333G6bPqIZ4F+TXo9ifiR86nAHpWnfoNjOb3o5ESi7J8Uz1jXHw==}
+
+  prosemirror-tables@1.8.5:
+    resolution: {integrity: sha512-V/0cDCsHKHe/tfWkeCmthNUcEp1IVO3p6vwN8XtwE9PZQLAZJigbw3QoraAdfJPir4NKJtNvOB8oYGKRl+t0Dw==}
 
   prosemirror-transform@1.12.6:
     resolution: {integrity: sha512-Npot0uIQTDObbDLCiw3TUc08EIT1jNcqbuadG+y5T4jT+4NN8f46AP5h/x+6wE++q7NcW8++oBvc1M0wXvFD/g==}
@@ -4340,6 +4395,14 @@ snapshots:
   prosemirror-state@1.4.4:
     dependencies:
       prosemirror-model: 1.25.13
+      prosemirror-transform: 1.12.6
+      prosemirror-view: 1.42.9
+
+  prosemirror-tables@1.8.5:
+    dependencies:
+      prosemirror-keymap: 1.2.3
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
       prosemirror-transform: 1.12.6
       prosemirror-view: 1.42.9
 

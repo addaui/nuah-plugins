@@ -47,6 +47,18 @@ fn blocks_have_the_shapes_the_editor_knows() {
     assert_eq!((kind(&d), &d["type"], &d["attrs"]["data"]["source"], &d["attrs"]["plugin"]), (&json!(DIAGRAM), &json!("element"), &json!("A"), &json!("@nuah/mermaid")));
 }
 
+/// As Obsidian does: a table without a header has an empty one in its text.
+#[test]
+fn a_table_without_a_header_row_has_an_empty_one_in_its_text() {
+    let t = "|  |  |\n| ---: | --- |\n| a | b |";
+    let n = one(t);
+    assert_eq!(n["content"], json!([{"type": "tableRow", "content": [
+        {"type": "tableCell", "attrs": {"align": "right"}, "content": [text("a")]}, {"type": "tableCell", "attrs": {"align": null}, "content": [text("b")]}]}]));
+    assert_eq!(write(&n), t);
+    // a table that is empty all over keeps its header
+    assert_eq!(one("|  |\n| --- |")["content"][0]["content"][0]["type"], "tableHeader");
+}
+
 #[test]
 fn what_cannot_be_kept_stays_as_it_was_written() {
     for t in ["<div>x</div>", "[a]: https://x.y", "text ![p](https://x.y/a.png) text", "[x](javascript:alert(1))", "[x](JaVa&#115;cript:alert(1))",
