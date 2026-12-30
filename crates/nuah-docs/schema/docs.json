@@ -35,6 +35,6 @@
         "at": {"type": "integer"}
       }
     },
-    "docs.counters": {"type": "object", "properties": {"next": {"type": "integer"}}}
+    "docs.counters": {"type": "object", "properties": {"next": {"type": "integer"}, "audience": {"type": ["object", "null"]}}}
   }
 }

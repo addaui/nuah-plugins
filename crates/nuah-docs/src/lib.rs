@@ -13,6 +13,11 @@ const COUNTERS: &str = "docs.counters";
 const POINT: &str = "docs.project";
 const MAX_TEXT: usize = 100_000;
 const MAX_DOCS: i64 = 2000;
+const MAX_LINKS: usize = 200;
+/// How much of a document a search shows, in characters.
+const EXCERPT: usize = 200;
+/// The kind of item a document is, for who may see it and what happened to it.
+const DOC: &str = "docs.doc";
 
 pub struct Docs;
 
@@ -100,7 +105,6 @@ fn count(tx: &mut Tx, d: &mut Doc, said: &Value, approved_by: Value) -> Result<(
 
 /// Keeps a changed document, when nobody else changed it meanwhile.
 fn keep(tx: &mut Tx, d: &mut Doc) -> Result<()> {
-    d.body["updated"] = json!(tx.now());
     let done = tx.put(ITEMS, &d.id, d.body.clone(), Expect::Rev(d.rev)).map_err(|e| if e.reason.as_deref() == Some("kernel.stale_revision") { stale() } else { e })?;
     d.rev = done.rev;
     Ok(())
@@ -109,13 +113,77 @@ fn keep(tx: &mut Tx, d: &mut Doc) -> Result<()> {
 /// The same with the count that approvals and later writers name.
 fn change(tx: &mut Tx, d: &mut Doc) -> Result<()> {
     d.body["rev"] = json!(d.body["rev"].as_i64().unwrap_or(0) + 1);
+    d.body["updated"] = json!(tx.now());
     keep(tx, d)
 }
 
-fn next_number(tx: &mut Tx, project: &str) -> Result<i64> {
+/// Says that something happened to a document: which one, never what is in it.
+fn tell(tx: &mut Tx, p: &Value, d: &Doc, what: &str) -> Result<()> {
+    let to = serde_json::from_value(p["audience"].clone()).unwrap_or_else(|_| Audience::subject(&tx.who().subject));
+    tx.emit(what, to, json!({"project": d.body["project"], "doc": d.id, "kind": d.body["kind"], "version": d.body["current"]}))
+}
+
+/// Deletes everything of `coll` whose `field` is `is`; how many there were.
+fn clear(tx: &mut Tx, coll: &str, field: &str, is: &str) -> Result<usize> {
+    let mut n = 0;
+    loop {
+        let page = tx.query(coll, &Query::new().eq(field, is).limit(200))?;
+        if page.items.is_empty() {
+            return Ok(n);
+        }
+        for d in page.items {
+            tx.delete(coll, &d.id)?;
+            n += 1;
+        }
+    }
+}
+
+/// Small letters, and for each of their bytes the character of `text` it comes from: some letters grow when they are made small.
+fn small(text: &str) -> (String, Vec<usize>) {
+    let (mut low, mut at) = (String::with_capacity(text.len()), vec![]);
+    for (n, c) in text.chars().enumerate() {
+        for l in c.to_lowercase() {
+            low.push(l);
+            at.resize(low.len(), n);
+        }
+    }
+    (low, at)
+}
+
+/// Whether every word is in the title or the text, and then whether one is in the title, and the piece of the text around the first word in it.
+fn hit(said: &Value, words: &[String]) -> Option<(bool, String)> {
+    let ((title, _), (low, at)) = (small(s(said, "title")), small(s(said, "text")));
+    if !words.iter().all(|w| title.contains(w.as_str()) || low.contains(w.as_str())) {
+        return None;
+    }
+    let first = words.iter().filter_map(|w| low.find(w.as_str())).min().map_or(0, |b| at[b]);
+    let piece: String = s(said, "text").chars().skip(first.saturating_sub(EXCERPT / 4)).take(EXCERPT).collect();
+    Some((words.iter().any(|w| title.contains(w.as_str())), piece.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// Takes a document out of the list or puts it back.
+fn shelve(tx: &mut Tx, i: &Value, away: bool) -> Result<Value> {
+    let p = project(tx, i, true)?;
+    let mut d = find(tx, i)?;
+    person_only(tx, &p)?;
+    if let Some(n) = i["replaced_by"].as_i64() {
+        find(tx, &json!({"project": i["project"], "number": n}))?;
+    }
+    if (d.body["archived"] == true) != away {
+        d.body["archived"] = json!(away);
+        d.body["replaced_by"] = i["replaced_by"].clone();
+        d.body["updated"] = json!(tx.now());
+        keep(tx, &mut d)?;
+        tell(tx, &p, &d, if away { "docs.archived" } else { "docs.restored" })?;
+    }
+    Ok(row(&d))
+}
+
+/// The next number of a document in a project, never used again. The audience is kept beside it: once the project is gone, it says whose it was.
+fn next_number(tx: &mut Tx, project: &str, p: &Value) -> Result<i64> {
     let cur = tx.get(COUNTERS, project)?;
     let n = cur.as_ref().and_then(|d| d.body["next"].as_i64()).unwrap_or(1);
-    tx.put(COUNTERS, project, json!({"next": n + 1}), cur.map_or(Expect::Absent, |d| Expect::Rev(d.rev)))?;
+    tx.put(COUNTERS, project, json!({"next": n + 1, "audience": p["audience"]}), cur.map_or(Expect::Absent, |d| Expect::Rev(d.rev)))?;
     Ok(n)
 }
 
@@ -167,7 +235,7 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
             if tx.query(ITEMS, &Query::new().eq("project", s(i, "project")).limit(1).offset(MAX_DOCS as usize - 1))?.items.len() == 1 {
                 return Err(refuse("docs.too_many", "this project has the most documents allowed"));
             }
-            let number = next_number(tx, s(i, "project"))?;
+            let number = next_number(tx, s(i, "project"), &p)?;
             tx.create(ITEMS, json!({"project": i["project"], "number": number, "kind": kind, "title": said["title"], "rev": 0, "current": null, "draft": null, "archived": false, "replaced_by": null, "links": [], "created": tx.now(), "updated": tx.now()}))?
         }
     };
@@ -180,6 +248,7 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
         count(tx, &mut d, &said, Value::Null)?;
     }
     change(tx, &mut d)?;
+    tell(tx, &p, &d, if binding { "docs.drafted" } else { "docs.saved" })?;
     Ok(row(&d))
 }
 
@@ -202,7 +271,8 @@ impl Plugin for Docs {
         let rev = json!({"type": "integer", "minimum": 0, "description": "`rev` of the document as it was read"});
         let known = json!({"docs.none": "There is no such document", "docs.off": "Documents are switched off in this project", "docs.stale": "The document was changed since it was read", "docs.no_draft": "It has no draft",
             "docs.no_version": "There is no such version", "docs.only_person": "Only the person can do this, signed in themselves", "docs.bad_kind": "This project has no such kind of document", "docs.kind_fixed": "The kind of a document does not change",
-            "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive"});
+            "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive", "docs.many_links": "It has the most links allowed", "docs.project_exists": "That project is still there"});
+        let link = json!({"type": "array", "maxItems": MAX_LINKS, "items": {"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 3, "maxLength": 80}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}}});
         let why = |names: &[&str]| -> Value { names.iter().map(|n| (format!("docs.{n}"), known[format!("docs.{n}")].clone())).collect::<serde_json::Map<_, _>>().into() };
         serde_json::from_value(json!({
             "id": "@nuah/docs", "version": "0.1.0", "name": "Documents", "namespaces": ["docs"],
@@ -211,6 +281,8 @@ impl Plugin for Docs {
             "defines": {"extension_points": {POINT: {"version": "1.0.0", "policy": "single",
                 "description": "The project documents belong to. Answers {id, name, audience, kinds [{id, title, binding}]} or refuses one the caller may not read (or change, for write). `off`: it has no documents for now. `approval`: `person` (as when left out) or `anyone`. `type`: what kind of item the project is",
                 "input": {"type": "object", "required": ["project"], "properties": {"project": {"type": "string"}, "write": {"type": "boolean"}}}}}},
+            "provides": [{"extension_point": "access.item", "optional": true, "data": {"types": [DOC]}}],
+            "events": {"docs.drafted": {}, "docs.saved": {}, "docs.approved": {}, "docs.archived": {}, "docs.restored": {}, "docs.removed": {}},
             "permissions": {"docs.read": {"description": "Read the documents of projects you can see", "default": ["admin", "member"]},
                 "docs.write": {"description": "Write the documents of projects you can change", "default": ["admin", "member"]}},
             "data": {"schema": serde_json::from_str::<Value>(include_str!("../schema/docs.json")).expect("the docs schema")},
@@ -224,7 +296,17 @@ impl Plugin for Docs {
                     "input": one(json!({"kind": {"type": "string", "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT}, "why": {"type": "string", "maxLength": 2000}, "base": rev}), &[]),
                     "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived"])},
                 "docs.approve": {"kind": "command", "permission": "docs.write", "description": "Make the draft that was read at `rev` what counts", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])},
-                "docs.draft.drop": {"kind": "command", "permission": "docs.write", "description": "Throw a draft away; a document that never counted goes with it", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])}
+                "docs.draft.drop": {"kind": "command", "permission": "docs.write", "description": "Throw a draft away; a document that never counted goes with it", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])},
+                "docs.search": {"kind": "query", "permission": "docs.read", "description": "The documents of a project that hold every one of some words, as they are written: a word in a title first. With `drafts` also those whose draft does",
+                    "input": of(json!({"words": {"type": "string", "minLength": 1, "maxLength": 200}, "drafts": {"type": "boolean"}, "limit": {"type": "integer", "minimum": 1, "maximum": 50}}), &["words"]), "reasons": why(&["off"])},
+                "docs.link": {"kind": "command", "permission": "docs.write", "description": "Connect a document with other items (`type` and `id`), or part them. It does not change what the document says",
+                    "input": one(json!({"add": link, "remove": link}), &[]), "reasons": why(&["off", "none", "archived", "many_links"])},
+                "docs.archive": {"kind": "command", "permission": "docs.write", "description": "Take a document out of the list; `replaced_by` names the number of the one that took its place", "input": one(json!({"replaced_by": {"type": "integer", "minimum": 1}}), &[]), "reasons": why(&["off", "none", "only_person"])},
+                "docs.restore": {"kind": "command", "permission": "docs.write", "description": "Bring a document back from the archive", "input": one(json!({}), &[]), "reasons": why(&["off", "none", "only_person"])},
+                "docs.remove": {"kind": "command", "permission": "docs.write", "description": "Delete a document with its draft and every version", "input": one(json!({}), &[]), "reasons": why(&["off", "none", "only_person"])},
+                "docs.project_gone": {"kind": "command", "permission": "docs.write", "description": "For a product that deleted a project: removes its documents (refused while the project is still there)", "input": of(json!({}), &[]), "reasons": why(&["project_exists"])},
+                "docs.export": {"kind": "query", "permission": "docs.read", "description": "The documents of a project with every text of theirs, to be taken out of the product: also while documents are switched off. Go on with `next` as `after`",
+                    "input": of(json!({"after": {"type": "integer", "minimum": 0}}), &[])}
             }
         }))
         .expect("the docs manifest")
@@ -282,6 +364,7 @@ impl Plugin for Docs {
             let me = json!(tx.who().subject);
             count(tx, &mut d, &draft, me)?;
             change(tx, &mut d)?;
+            tell(tx, &p, &d, "docs.approved")?;
             Ok(row(&d))
         });
         b.op("docs.draft.drop", |tx, i| {
@@ -307,6 +390,130 @@ impl Plugin for Docs {
                 change(tx, &mut d)?;
             }
             Ok(json!({"gone": first}))
+        });
+        b.op("docs.search", |tx, i| {
+            project(tx, &i, false)?;
+            let words: Vec<String> = s(&i, "words").split_whitespace().map(|w| small(w).0).collect();
+            if words.is_empty() {
+                return Err(Error::invalid("words", "names nothing to look for"));
+            }
+            let mut found = vec![];
+            for d in all(tx, s(&i, "project"))?.iter().filter(|d| d.body["archived"] != true) {
+                let counts = d.body["current"].as_i64().map(|n| version(tx, d, n)).transpose()?;
+                let hits = [counts.as_ref(), Some(&d.body["draft"]).filter(|x| i["drafts"] == true && x.is_object())];
+                if let Some((draft, title, (first, piece))) = hits.iter().enumerate().find_map(|(n, said)| said.and_then(|x| hit(x, &words).map(|h| (n == 1, x["title"].clone(), h)))) {
+                    found.push((!first, json!({"id": d.id, "number": d.body["number"], "kind": d.body["kind"], "title": title, "draft": draft, "excerpt": piece})));
+                }
+            }
+            found.sort_by_key(|(later, _)| *later);
+            Ok(json!({"found": found.into_iter().take(i["limit"].as_u64().unwrap_or(20) as usize).map(|(_, x)| x).collect::<Vec<_>>()}))
+        });
+        b.op("docs.link", |tx, i| {
+            project(tx, &i, true)?;
+            let mut d = find(tx, &i)?;
+            if d.body["archived"] == true {
+                return Err(refuse("docs.archived", "it is in the archive: bring it back first"));
+            }
+            let named = |k: &str| i[k].as_array().cloned().unwrap_or_default();
+            let (mut links, away) = (d.body["links"].as_array().cloned().unwrap_or_default(), named("remove"));
+            links.retain(|l| !away.contains(l));
+            for l in named("add") {
+                if !links.contains(&l) {
+                    links.push(l);
+                }
+            }
+            if links.len() > MAX_LINKS {
+                return Err(refuse("docs.many_links", "it has the most links allowed"));
+            }
+            d.body["links"] = json!(links);
+            keep(tx, &mut d)?;
+            Ok(row(&d))
+        });
+        b.op("docs.archive", |tx, i| shelve(tx, &i, true));
+        b.op("docs.restore", |tx, i| shelve(tx, &i, false));
+        b.op("docs.remove", |tx, i| {
+            let p = project(tx, &i, true)?;
+            let d = find(tx, &i)?;
+            person_only(tx, &p)?;
+            clear(tx, VERSIONS, "doc", &d.id)?;
+            tx.delete(ITEMS, &d.id)?;
+            tell(tx, &p, &d, "docs.removed")?;
+            Ok(json!({"removed": true}))
+        });
+        b.op("docs.project_gone", |tx, i| {
+            let id = s(&i, "project");
+            match project_any(tx, id, false) {
+                Ok(_) => return Err(refuse("docs.project_exists", "that project is still there")),
+                Err(e) if e.category != Category::NotFound => return Err(e),
+                _ => {}
+            }
+            // to somebody else a project one keeps for oneself looks gone too: its documents are not theirs to clear away
+            let of = tx.get(COUNTERS, id)?.map(|d| d.body["audience"].clone()).unwrap_or_default();
+            if of["type"] == "subject" && of["subject"] != json!(tx.who().subject) {
+                return Ok(json!({"removed": 0, "versions": 0}));
+            }
+            let versions = clear(tx, VERSIONS, "project", id)?;
+            let removed = clear(tx, ITEMS, "project", id)?;
+            if tx.get(COUNTERS, id)?.is_some() {
+                tx.delete(COUNTERS, id)?;
+            }
+            Ok(json!({"removed": removed, "versions": versions}))
+        });
+        b.op("docs.export", |tx, i| {
+            project_any(tx, s(&i, "project"), false)?;
+            let mut page = tx.query(ITEMS, &Query::new().eq("project", s(&i, "project")).gt("number", i["after"].as_i64().unwrap_or(0)).asc("number").limit(21))?.items;
+            let more = page.len() > 20;
+            page.truncate(20);
+            let mut docs = vec![];
+            for d in &page {
+                let mut out = row(d);
+                out["draft"] = d.body["draft"].clone();
+                let mut versions = vec![];
+                for n in 1..=d.body["current"].as_i64().unwrap_or(0) {
+                    let mut v = version(tx, d, n)?;
+                    v.as_object_mut().into_iter().for_each(|o| o.retain(|k, _| k != "project" && k != "doc"));
+                    versions.push(v);
+                }
+                out["versions"] = json!(versions);
+                docs.push(out);
+            }
+            Ok(json!({"next": page.last().filter(|_| more).map(|d| d.body["number"].clone()), "docs": docs}))
+        });
+        // Who may see a document is whoever may read its project; who may change that one may do everything with it.
+        b.provide("access.item", |tx, i| {
+            let items = i["items"].as_array().cloned().unwrap_or_default();
+            if items.iter().any(|x| x["type"] != DOC) {
+                return Ok(Value::Null);
+            }
+            if i["who"].as_str().is_some_and(|w| w != tx.who().subject) {
+                return Err(Error::reason(Category::Denied, "docs.only_own", "a project answers only for the person who asks"));
+            }
+            let mut said = vec![];
+            for x in &items {
+                let Some(d) = tx.get(ITEMS, s(x, "id"))? else {
+                    said.push(Value::Null);
+                    continue;
+                };
+                let id = s(&d.body, "project");
+                let refused = |e: &Error| matches!(e.category, Category::NotFound | Category::Denied);
+                let p = match project_any(tx, id, false) {
+                    Err(e) if refused(&e) => {
+                        said.push(Value::Null);
+                        continue;
+                    }
+                    p => p?,
+                };
+                let can = match project_any(tx, id, true) {
+                    Err(e) if refused(&e) => json!(["see"]),
+                    p => p.map(|_| json!(["see", "change", "manage"]))?,
+                };
+                let mut may = json!({"can": can});
+                if p["type"].is_string() {
+                    may["in"] = json!({"type": p["type"], "id": id});
+                }
+                said.push(may);
+            }
+            Ok(json!({"items": said}))
         });
     }
 }
