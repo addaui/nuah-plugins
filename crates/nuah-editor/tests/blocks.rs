@@ -192,3 +192,11 @@ fn a_drawing_that_is_not_a_list_of_shapes_is_refused_and_an_older_one_still_read
     let by_id = json!({"a": {"id": "a", "type": "line", "version": 1}});
     assert_eq!(build(&sketch(), &json!({"scene": by_id}), "s1").unwrap().content.unwrap(), by_id);
 }
+
+/// The engine and, beside it, what only a live page loads (ADR 0095): the first asks for the second by this name.
+#[test]
+fn the_live_part_is_served_beside_the_host() {
+    use nuah_kernel::Plugin;
+    let files = nuah_editor::Editor.browser_files().iter().map(|f| f.0).collect::<Vec<_>>();
+    assert_eq!(files, ["host.js", "live.js"]);
+}

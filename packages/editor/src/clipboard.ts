@@ -5,7 +5,8 @@
  */
 import { Fragment, Slice, type Node as PmNode } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
-import { LoroList, LoroMap, LoroMovableList, LoroText, type LoroDoc } from "loro-crdt";
+import type { LoroDoc } from "loro-crdt";
+import { kit } from "./live";
 import { newBlockId } from "./engine";
 import { stateFor, type StateType } from "./state";
 import type { CardHost } from "./card";
@@ -23,16 +24,16 @@ function mapSlice(slice: Slice, f: (n: PmNode) => PmNode): Slice {
 
 function save(doc: LoroDoc, id: string): unknown {
   const c = doc.getMap("elements").get(id);
-  if (c instanceof LoroText) return { t: "text", delta: c.toDelta() };
-  if (c instanceof LoroMap) return { t: "map", json: c.toJSON() };
-  if (c instanceof LoroMovableList) return { t: "movableList", json: c.toJSON() };
-  if (c instanceof LoroList) return { t: "list", json: c.toJSON() };
+  if (c instanceof kit().crdt.LoroText) return { t: "text", delta: c.toDelta() };
+  if (c instanceof kit().crdt.LoroMap) return { t: "map", json: c.toJSON() };
+  if (c instanceof kit().crdt.LoroMovableList) return { t: "movableList", json: c.toJSON() };
+  if (c instanceof kit().crdt.LoroList) return { t: "list", json: c.toJSON() };
   return null;
 }
 function restore(c: unknown, copy: { t: string; delta?: unknown[]; json?: unknown }) {
-  if (c instanceof LoroText && copy.delta) c.applyDelta(copy.delta as never);
-  else if (c instanceof LoroMap && copy.json && typeof copy.json === "object") for (const [k, v] of Object.entries(copy.json as Record<string, unknown>)) c.set(k, v as never);
-  else if ((c instanceof LoroList || c instanceof LoroMovableList) && Array.isArray(copy.json)) copy.json.forEach((v, i) => c.insert(i, v as never));
+  if (c instanceof kit().crdt.LoroText && copy.delta) c.applyDelta(copy.delta as never);
+  else if (c instanceof kit().crdt.LoroMap && copy.json && typeof copy.json === "object") for (const [k, v] of Object.entries(copy.json as Record<string, unknown>)) c.set(k, v as never);
+  else if ((c instanceof kit().crdt.LoroList || c instanceof kit().crdt.LoroMovableList) && Array.isArray(copy.json)) copy.json.forEach((v, i) => c.insert(i, v as never));
 }
 
 export function clipboardPlugin(host: CardHost): Plugin {

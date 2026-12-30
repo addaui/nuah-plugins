@@ -6,7 +6,8 @@
  * a switched-off plugin's content untouched (ADR 0094).
  */
 import { Schema, type MarkSpec, type NodeSpec } from "prosemirror-model";
-import { LoroList, LoroMap, LoroText, type LoroDoc } from "loro-crdt";
+import type { LoroDoc, LoroMap } from "loro-crdt";
+import { kit } from "./live";
 import { toProseMirrorSpec, type Registry } from "@nuah/editor-core";
 import { elementNodes } from "./nodes";
 
@@ -36,13 +37,13 @@ export function scanLoro(doc: LoroDoc): Found {
     const name = m.get("nodeName");
     const attrs = m.get("attributes");
     const kids = m.get("children");
-    const list = kids instanceof LoroList ? kids.toArray() : [];
-    const hasText = list.some((c) => c instanceof LoroText);
-    const content = list.length === 0 ? null : hasText || list.some((c) => c instanceof LoroMap && isInlineName(c)) ? "inline" : "block";
-    if (typeof name === "string") noteNode(f, name, attrs instanceof LoroMap ? attrs.keys() : [], inline, content);
+    const list = kids instanceof kit().crdt.LoroList ? kids.toArray() : [];
+    const hasText = list.some((c) => c instanceof kit().crdt.LoroText);
+    const content = list.length === 0 ? null : hasText || list.some((c) => c instanceof kit().crdt.LoroMap && isInlineName(c)) ? "inline" : "block";
+    if (typeof name === "string") noteNode(f, name, attrs instanceof kit().crdt.LoroMap ? attrs.keys() : [], inline, content);
     for (const c of list) {
-      if (c instanceof LoroMap) go(c, content === "inline");
-      else if (c instanceof LoroText) for (const d of c.toDelta()) for (const [k, v] of Object.entries(d.attributes ?? {})) noteMark(f, k, v);
+      if (c instanceof kit().crdt.LoroMap) go(c, content === "inline");
+      else if (c instanceof kit().crdt.LoroText) for (const d of c.toDelta()) for (const [k, v] of Object.entries(d.attributes ?? {})) noteMark(f, k, v);
     }
   };
   const root = doc.getMap("doc");

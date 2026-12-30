@@ -11,7 +11,7 @@ import * as pmKeymap from "prosemirror-keymap";
 import * as pmCommands from "prosemirror-commands";
 import * as pmInputrules from "prosemirror-inputrules";
 import * as pmSchemaList from "prosemirror-schema-list";
-import * as loroPm from "loro-prosemirror";
+import { loadLive } from "./live";
 import { setShared } from "@nuah/browser-kit";
 import type { ElementKindDecl } from "@nuah/editor-core";
 import type { Ui } from "@nuah/editor-api";
@@ -102,7 +102,7 @@ export interface EditorHandle {
 function share() {
   setShared({
     "prosemirror-model": pmModel, "prosemirror-state": pmState, "prosemirror-view": pmView, "prosemirror-transform": pmTransform,
-    "prosemirror-keymap": pmKeymap, "prosemirror-commands": pmCommands, "prosemirror-inputrules": pmInputrules, "prosemirror-schema-list": pmSchemaList, "loro-prosemirror": loroPm,
+    "prosemirror-keymap": pmKeymap, "prosemirror-commands": pmCommands, "prosemirror-inputrules": pmInputrules, "prosemirror-schema-list": pmSchemaList,
   });
 }
 
@@ -124,6 +124,8 @@ export interface Mounted { handle: EditorHandle; engine: Engine; loader: Loader;
 /** The parts, for the host's own surfaces and tests. */
 export async function open(place: HTMLElement, hooks: FaceHooks): Promise<Mounted> {
   share();
+  // the live part reads what was shared just now, so there is one copy of the engine
+  if (hooks.live) (await loadLive()).share();
   const list = await hooks.elements();
   const elements = new Elements();
   const loader = createLoader({ list: modulesOf(list), ui: hooks.ui, api: (p) => apiFor(p, elements, hooks), importer: hooks.importer });

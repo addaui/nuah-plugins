@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * The engine (ADR 0062, 0094): ProseMirror's libraries, bound to the page's Live document through loro-prosemirror (ADR 0093).
- * Undo is the person's own, from Loro. Every block a plugin marks `ids`, and every element, carries a stable id (ADR 0043).
+ * Undo is the person's own: from Loro on a live page, else ProseMirror's. Every block a plugin marks `ids`, and every element, carries a stable id (ADR 0043).
  */
 import { EditorState, NodeSelection, Plugin, PluginKey, type Command, TextSelection, type Transaction } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet, type NodeViewConstructor } from "prosemirror-view";
@@ -10,8 +10,10 @@ import { baseKeymap } from "prosemirror-commands";
 import { dropCursor } from "prosemirror-dropcursor";
 import { gapCursor } from "prosemirror-gapcursor";
 import type { Schema, Node as PmNode } from "prosemirror-model";
-import { UndoManager, type LoroDoc } from "loro-crdt";
-import { LoroSyncPlugin, LoroUndoPlugin, LoroEphemeralCursorPlugin, undo as loroUndo, redo as loroRedo, type CursorEphemeralStore } from "loro-prosemirror";
+import { history, undo as plainUndo, redo as plainRedo } from "prosemirror-history";
+import type { LoroDoc } from "loro-crdt";
+import type { CursorEphemeralStore } from "loro-prosemirror";
+import { kit } from "./live";
 import type { Registry } from "@nuah/editor-core";
 import { buildSchema, outgrows, scanJson, scanLoro, type SpecExtras } from "./schema";
 import { ELEMENT_TYPES } from "./nodes";
@@ -115,15 +117,17 @@ export function createEngine(o: EngineOptions): Engine {
   const idTypes = new Set([...o.registry.idTypes(), ...ELEMENT_TYPES]);
   let editable = o.editable ?? true;
   const found = () => (o.live ? scanLoro(o.live.doc) : scanJson(o.content ?? null));
+  const undo = (o.live ? kit().pm.undo : plainUndo) as Command, redo = (o.live ? kit().pm.redo : plainRedo) as Command;
   const stateFor = (schema: Schema): EditorState => {
     const plugins: Plugin[] = [...(o.plugins?.(schema) ?? []), blockIds(idTypes), blockDir, placeholder(o.placeholder ?? ""), dropCursor(), gapCursor()];
+    if (!o.live) plugins.push(history());
     if (o.live) {
+      const { LoroSyncPlugin, LoroUndoPlugin, LoroEphemeralCursorPlugin } = kit().pm, { UndoManager } = kit().crdt;
       // an element's full view keeps its own undo: what it commits as `el:<id>` stays out of the page's (ADR 0094)
       plugins.unshift(LoroSyncPlugin({ doc: o.live.doc as never }), LoroUndoPlugin({ doc: o.live.doc as never, undoManager: new UndoManager(o.live.doc, { excludeOriginPrefixes: ["el:"] }) as never }));
       if (o.live.ephemeral) plugins.push(LoroEphemeralCursorPlugin(drawableCursors(o.live.ephemeral, o.live.doc), { user: o.live.user }) as never);
-      plugins.push(keymap({ "Mod-z": loroUndo, "Mod-y": loroRedo, "Shift-Mod-z": loroRedo }));
     }
-    plugins.push(tailLine(), typeAfterSelectedCard(), keymap({ Backspace: selectAtomBeside(-1), Delete: selectAtomBeside(1) }), keymap(baseKeymap));
+    plugins.push(keymap({ "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo }), tailLine(), typeAfterSelectedCard(), keymap({ Backspace: selectAtomBeside(-1), Delete: selectAtomBeside(1) }), keymap(baseKeymap));
     const doc: PmNode = !o.live && o.content ? schema.nodeFromJSON(o.content) : schema.topNodeType.createAndFill()!;
     return EditorState.create({ schema, doc, plugins });
   };
@@ -156,8 +160,8 @@ export function createEngine(o: EngineOptions): Engine {
       view.updateState(stateFor(schema));
     },
     text: () => view.state.doc.textBetween(0, view.state.doc.content.size, "\n"),
-    undo: () => run(loroUndo as never),
-    redo: () => run(loroRedo as never),
+    undo: () => run(undo),
+    redo: () => run(redo),
     setEditable(on) { editable = on; view.setProps({}); },
     destroy() { unsub?.(); view.destroy(); },
   };
