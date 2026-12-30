@@ -279,6 +279,7 @@ fn spawn_next(tx: &mut Tx, p: &Value, done: Doc) -> Result<Doc> {
         "assignee": b["assignee"], "labels": b["labels"], "parent": Value::Null, "position": pos, "archived": false,
         "created_by": b["created_by"], "created_at": tx.now(), "completed_at": Value::Null,
         "custom": b["custom"], "description": b.get("description").cloned().unwrap_or(Value::Null), "repeat": r, "repeat_of": done.id, "number": number,
+        "worker": b["worker"], "done_when": b["done_when"], "check": b["check"] == true,
     }))?;
     let mut body = done.body.clone();
     body["repeats_into"] = json!(next.id);
@@ -713,10 +714,14 @@ impl Plugin for Tasks {
                 claims::guard(tx, &p, d, &claims::Wants { away: true, ..Default::default() }, &mut d.body.clone())?;
             }
             let sub_ids: Vec<String> = subs.items.iter().map(|d| d.id.clone()).collect();
-            for s in &sub_ids {
-                tx.delete(TASKS, s)?;
+            for id in sub_ids.iter().chain([&t.id]) {
+                for (coll, field) in [(waits::WAITS, "task"), (waits::WAITS, "on"), (claims::CLAIMS, "task")] {
+                    for r in waits::all(tx, coll, Query::new().eq(field, id.as_str()))? {
+                        tx.delete(coll, &r.id)?;
+                    }
+                }
+                tx.delete(TASKS, id)?;
             }
-            tx.delete(TASKS, &t.id)?;
             let aud = audience(tx, &p);
             tx.emit("tasks.removed", aud, json!({"project": project, "task": t.id, "subtasks": sub_ids, "title": t.body["title"],
                 "entities": std::iter::once(&t.id).chain(&sub_ids).map(|id| json!({"kind": "tasks.task", "id": id, "removed": true})).collect::<Vec<_>>()}))?;
@@ -926,7 +931,7 @@ impl Plugin for Tasks {
                 return Ok(json!({"removed": 0}));
             }
             let mut removed = 0;
-            for coll in [TASKS, LABELS, NOTES] {
+            for coll in [TASKS, LABELS, NOTES, waits::WAITS, claims::CLAIMS] {
                 loop {
                     let page = tx.query(coll, &Query::new().eq("project", project.as_str()).limit(200))?;
                     if page.items.is_empty() {
