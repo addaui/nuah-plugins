@@ -25,8 +25,11 @@ pub(crate) fn manifest() -> Manifest {
     let at = obj(json!({"connection": id, "run": id}), &["connection", "run"]);
     let wait = json!({"type": "integer", "minimum": 0, "maximum": 40_000, "description": "How long to wait for the end, in milliseconds"});
     let look = obj(json!({"connection": id, "run": id, "wait_ms": wait}), &["connection", "run"]);
+    let file = json!({"name": string, "type": string, "size": int, "pieces": int});
+    let mut piece = file.clone();
+    piece["data"] = json!({"type": "string", "description": "In base64"});
     let run = obj(json!({"connection": id, "run": string, "name": string, "version": int, "first": yes, "state": {"type": "string", "enum": ["waiting", "working", "done", "failed", "stopped", "unknown"]},
-        "answer": any, "cut": {"type": "boolean", "description": "The answer was too long; its beginning is here, as text"}, "log": {"type": "string", "description": "The end of what it printed"}, "files": words(1000, 300), "place": string, "why": string, "ms": int}), &["connection", "state"]);
+        "answer": any, "cut": {"type": "boolean", "description": "The answer was too long; its beginning is here, as text"}, "log": {"type": "string", "description": "The end of what it printed"}, "files": {"type": "array", "description": "What it made. `remote_lambdas.file` fetches one", "items": obj(file.clone(), &["name", "type", "size", "pieces"])}, "place": string, "why": string, "ms": int}), &["connection", "state"]);
     let source = json!({"type": "string", "minLength": 1, "maxLength": 1 << 20});
     let language = json!({"type": "string", "minLength": 1, "maxLength": 20, "description": "python or node"});
     let version = json!({"type": "integer", "minimum": 1, "maximum": 1_000_000_000});
@@ -34,7 +37,7 @@ pub(crate) fn manifest() -> Manifest {
     let whys = json!({
         "remote_lambdas.none": "There is no such lambda", "remote_lambdas.gone": "It is no longer at its place", "remote_lambdas.wants_more": "It reaches an address or uses a secret that it did not when it was allowed",
         "remote_lambdas.owner_first": "It uses a secret and never worked: its owner tries it first, at its place", "remote_lambdas.not_connected": "You have not connected this place", "remote_lambdas.needs_key": "The place no longer accepts your key",
-        "remote_lambdas.away": "The place cannot be reached", "remote_lambdas.not_a_place": "What is at this address keeps no lambdas", "remote_lambdas.refused": "The place refused, and says why"});
+        "remote_lambdas.too_big": "It is too much to send at once", "remote_lambdas.away": "The place cannot be reached", "remote_lambdas.not_a_place": "What is at this address keeps no lambdas", "remote_lambdas.refused": "The place refused, and says why"});
     let with = |more: Value| -> Value { whys.as_object().into_iter().chain(more.as_object()).flatten().map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into() };
     let on_connect = with(json!({"remote_lambdas.bad_address": "It is not an address a key may go to", "remote_lambdas.bad_key": "The place does not accept this key"}));
     let asks = |changes: &str, external: &str, retry: &str| json!({"changes": changes, "external": external, "recovery": "irreversible", "retry": retry, "cancel": "finishes"});
@@ -43,7 +46,7 @@ pub(crate) fn manifest() -> Manifest {
     let field = |n: &str, t: &str| json!({"name": n, "title": t, "path": n});
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": "@nuah/remote-lambdas", "publisher": "nuah", "version": "0.2.0", "name": "Lambdas at another place", "namespaces": ["remote_lambdas"],
+        "manifest": 2, "id": "@nuah/remote-lambdas", "publisher": "nuah", "version": "0.3.0", "name": "Lambdas at another place", "namespaces": ["remote_lambdas"],
         "description": "Calls, reads, tries and keeps code by name at another Nuah instance, with a key of each person's own",
         "requires": {"capabilities": ["net", "secrets", "emit"], "extension_points": ["connections.kind@^1"]},
         "imports": {"connections": {"plugin": "@nuah/connections", "version": ">=0.1, <1", "operations": ["connections.touch", "connections.check"]}},
@@ -80,8 +83,12 @@ pub(crate) fn manifest() -> Manifest {
                     "runtime": string, "code": string, "packages": words(200, 300), "reach": words(200, 300), "secrets": words(100, 100), "limits": object, "shape": object, "example": any}), &["connection", "place", "name", "version", "runtime", "code", "secrets"]),
                 "effects": asks("Nothing here", "Asks the place for the code", "safe")},
             "remote_lambdas.try": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Run code at a place once, without keeping it. Its way out is closed: it reaches no address, and gets no secret. Waits for the end at most 40 seconds; while it is `working`, ask `remote_lambdas.look`", "reasons": whys,
-                "input": obj(json!({"connection": id, "runtime": language, "code": source, "packages": words(50, 200), "input": any, "wait_ms": wait}), &["connection", "runtime", "code"]), "output": run,
+                "input": obj(json!({"connection": id, "runtime": language, "code": source, "packages": words(50, 200), "input": any, "limits": object, "wait_ms": wait,
+                    "files": {"type": "array", "maxItems": 50, "description": "Put beside the code, about 5 MB together", "items": obj(json!({"name": {"type": "string", "minLength": 1, "maxLength": 200}, "data": {"type": "string", "description": "In base64"}}), &["name", "data"])}}), &["connection", "runtime", "code"]), "output": run,
                 "effects": asks("Nothing here", "Runs the code there, which may fetch packages and call no address", "unsafe")},
+            "remote_lambdas.file": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "One piece of a file that a run made, counted from 0. The place keeps it for some days", "reasons": whys,
+                "input": obj(json!({"connection": id, "run": id, "name": {"type": "string", "minLength": 1, "maxLength": 200}, "index": int}), &["connection", "run", "name"]), "output": obj(piece, &["name", "type", "size", "pieces", "data"]),
+                "effects": asks("Nothing here", "Asks the place for the file", "safe")},
             "remote_lambdas.save": {"kind": "outbound", "permission": "remote_lambdas.use", "description": "Keep code at a place: a new lambda, or with `after` the version after that one; then what is not named stays as it was in it. The place looks at it first: `done` means it was kept, `failed` that it was not", "reasons": with(json!({"remote_lambdas.exists": "There is one of this name already", "remote_lambdas.newer": "There is a newer version than the one named in `after`", "remote_lambdas.no_version": "There is no such version"})),
                 "input": obj(json!({"connection": id, "name": lambda_name, "about": {"type": "string", "maxLength": 400}, "runtime": language, "code": source, "packages": words(50, 200), "reach": words(100, 260), "secrets": {"type": "array", "maxItems": 20, "description": "Names of secrets kept there", "items": {"type": "string", "maxLength": 40}},
                     "limits": object, "shape": object, "example": any, "after": version, "try": {"type": "boolean", "description": "Call it for real with its example at once, though it reaches addresses"}, "wait_ms": wait}), &["connection", "name", "runtime", "code"]), "output": run,
