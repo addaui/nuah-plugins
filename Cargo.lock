@@ -2019,6 +2019,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-editor-image"
+version = "0.39.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-editor",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
+name = "nuah-editor-table"
+version = "0.39.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-editor",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-egress"
 version = "0.39.0"
 dependencies = [
@@ -3192,6 +3212,8 @@ dependencies = [
  "nuah-docs",
  "nuah-editor",
  "nuah-editor-basic",
+ "nuah-editor-image",
+ "nuah-editor-table",
  "nuah-egress",
  "nuah-emoji",
  "nuah-entities",
