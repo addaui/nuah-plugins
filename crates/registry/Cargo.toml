@@ -23,6 +23,7 @@ nuah-files = { path = "../nuah-files" }
 nuah-tasks = { path = "../nuah-tasks" }
 nuah-templates = { path = "../nuah-templates" }
 nuah-templates-html = { path = "../nuah-templates-html" }
+nuah-templates-json-render = { path = "../nuah-templates-json-render" }
 nuah-avatars = { path = "../nuah-avatars" }
 nuah-avatar-pixelbot = { path = "../nuah-avatar-pixelbot" }
 nuah-avatar-upload = { path = "../nuah-avatar-upload" }

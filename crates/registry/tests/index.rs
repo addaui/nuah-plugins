@@ -87,6 +87,7 @@ fn the_class_of_every_plugin_is_the_one_written_down() {
         ("@nuah/tasks", Feature),
         ("@nuah/templates", Feature),
         ("@nuah/templates-html", Feature),
+        ("@nuah/templates-json-render", Feature),
         ("@nuah/channels", Feature),
         ("@nuah/channel-inbox", Feature),
         ("@nuah/channel-telegram", Platform),

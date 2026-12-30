@@ -5483,7 +5483,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "crate": "nuah-templates-html",
@@ -5493,6 +5493,33 @@
       "id": "@nuah/templates-html",
       "kind": "plugin",
       "name": "Templates: HTML pages",
+      "operations": [],
+      "provides": [
+        {
+          "extension_point": "templates.kind",
+          "optional": false,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [],
+        "extension_points": [
+          "templates.kind@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
+      "crate": "nuah-templates-json-render",
+      "defines": [],
+      "description": "Templates that are a form described in JSON, in the format of json-render: the data goes in, and a form whose parts are all known comes out",
+      "fills": null,
+      "id": "@nuah/templates-json-render",
+      "kind": "plugin",
+      "name": "Templates: forms",
       "operations": [],
       "provides": [
         {

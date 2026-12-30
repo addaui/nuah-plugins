@@ -2442,6 +2442,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-templates-json-render"
+version = "0.35.0"
+dependencies = [
+ "nuah-adapters",
+ "nuah-kernel",
+ "nuah-templates",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-triggers"
 version = "0.35.0"
 dependencies = [
@@ -3025,6 +3035,7 @@ dependencies = [
  "nuah-telegram",
  "nuah-templates",
  "nuah-templates-html",
+ "nuah-templates-json-render",
  "nuah-triggers",
  "nuah-usage",
  "nuah-wall-light",
