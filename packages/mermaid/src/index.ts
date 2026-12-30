@@ -57,6 +57,9 @@ async function draw(box: HTMLElement, src: string, theme: string, lang: string):
     const img = document.createElement("img");
     img.className = "nuah-mermaid-svg";
     img.alt = firstLine(src);
+    // Mermaid writes the drawing's own width inside it; as a picture it would fill the page, and a small one would be blown up
+    const own = /max-width:\s*([\d.]+)px/.exec(svg)?.[1];
+    if (own) img.style.width = `${own}px`;
     img.src = "data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(svg)));
     box.replaceChildren(img);
   } catch (e) {
