@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor-image"
-version = "0.30.9"
+version = "0.30.11"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor-table"
-version = "0.30.9"
+version = "0.30.11"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",

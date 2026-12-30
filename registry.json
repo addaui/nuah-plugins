@@ -2629,6 +2629,7 @@
                 "keywords": "raw source html front matter",
                 "kind": "@nuah/editor-basic/markdown",
                 "label": {
+                  "ar": "Markdown",
                   "en": "Markdown"
                 },
                 "placement": "block",
