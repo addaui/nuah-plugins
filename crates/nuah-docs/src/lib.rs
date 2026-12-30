@@ -5,6 +5,7 @@
 //! Which projects there are, who may see them, which kinds of document they have and whether they have documents at all is the product's to
 //! say, at the point `docs.project`. This plugin keeps the texts and knows nothing of what they are about.
 mod body;
+mod edit;
 
 use nuah_kernel::*;
 use serde_json::{json, Value};
@@ -303,22 +304,89 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
             tx.create(ITEMS, json!({"project": i["project"], "number": number, "kind": kind, "title": said["title"], "rev": 0, "current": null, "draft": false, "draft_by_agent": false, "archived": false, "replaced_by": null, "links": [], "created": tx.now(), "updated": tx.now()}))?
         }
     };
+    save(tx, &p, &mut d, said, before.as_ref(), binding)?;
+    Ok(row(&d))
+}
+
+/// Keeps what was written: as the draft of a kind that binds, else as the document itself. Returns it with its numbers.
+fn save(tx: &mut Tx, p: &Value, d: &mut Doc, mut said: Value, before: Option<&Value>, binding: bool) -> Result<Value> {
     let rev = d.body["rev"].as_i64().unwrap_or(0) + 1;
     said["doc"] = json!(d.id);
-    number(&mut said, before.as_ref(), rev);
+    number(&mut said, before, rev);
     if binding {
         if d.body["current"].is_null() {
             d.body["title"] = said["title"].clone();
         }
         d.body["draft"] = json!(true);
-        d.body["draft_by_agent"] = json!(!hand);
+        d.body["draft_by_agent"] = said["by_agent"].clone();
     } else {
-        count(tx, &mut d, &said, rev, Value::Null)?;
+        count(tx, d, &said, rev, Value::Null)?;
     }
-    tx.put(DRAFTS, &d.id, said, Expect::Any)?;
-    change(tx, &mut d)?;
-    tell(tx, &p, &d, if binding { "docs.drafted" } else { "docs.saved" })?;
-    Ok(row(&d))
+    tx.put(DRAFTS, &d.id, said.clone(), Expect::Any)?;
+    change(tx, d)?;
+    tell(tx, p, d, if binding { "docs.drafted" } else { "docs.saved" })?;
+    Ok(said)
+}
+
+/// Changes single blocks, the title or the reason: each when it is still what the writer read.
+fn edit(tx: &mut Tx, i: &Value) -> Result<Value> {
+    let p = project(tx, i, true)?;
+    let mut d = find(tx, i)?;
+    if d.body["archived"] == true {
+        return Err(refuse("docs.archived", "it is in the archive: bring it back first"));
+    }
+    let binding = binds(&p, s(&d.body, "kind")).ok_or_else(|| Error::reason(Category::Invalid, "docs.bad_kind", "this project has no such kind of document"))?;
+    let changes = i["changes"].as_array().map_or(&[][..], Vec::as_slice);
+    let names = !i["title"].is_null() || !i["why"].is_null();
+    if changes.is_empty() && !names {
+        return Err(Error::invalid("changes", "says nothing to change"));
+    }
+    let before = present(tx, &d)?;
+    if names && i["head"] != before["head"] {
+        return Err(stale().with_params(json!({"head": before["head"]})));
+    }
+    let mut said = before.clone();
+    for k in ["title", "why"] {
+        if let Some(x) = i[k].as_str() {
+            said[k] = json!(if k == "title" { x.trim() } else { x });
+        }
+    }
+    if s(&said, "title").is_empty() {
+        return Err(Error::invalid("title", "is missing"));
+    }
+    let made = edit::apply(&mut said, &i["structure"], changes, || tx.new_id())?;
+    if !changes.is_empty() {
+        body::measure(&said["body"])?;
+        said["text"] = json!(body::text_of(&said["body"]));
+    }
+    said["by"] = json!(tx.who().subject);
+    said["by_agent"] = json!(!by_hand(tx));
+    said["at"] = json!(tx.now());
+    let said = save(tx, &p, &mut d, said, Some(&before), binding)?;
+    let mut out = row(&d);
+    out["touched"] = said["touched"].as_object().into_iter().flatten().filter(|(_, r)| **r == d.body["rev"]).map(|(k, r)| (k.clone(), r.clone())).collect::<serde_json::Map<_, _>>().into();
+    out["structure"] = said["structure"].clone();
+    out["head"] = said["head"].clone();
+    out["made"] = json!(made);
+    out["digest"] = json!(body::digest(s(&d.body, "kind"), &said));
+    Ok(out)
+}
+
+/// What a reader asked for: a version, the draft, or what counts now. With it which of them it is.
+fn shown(tx: &Tx, d: &Doc, i: &Value) -> Result<(Value, &'static str)> {
+    let written = tx.get(DRAFTS, &d.id)?.map(|r| r.body);
+    // what is written of a kind that binds is a draft; of any other it is the document
+    let is_draft = d.body["draft"] == true;
+    match (i["version"].as_i64(), i["draft"] == true, d.body["current"].as_i64(), written) {
+        (Some(n), ..) => Ok((version(tx, d, n)?, "version")),
+        (None, false, Some(n), Some(mut r)) if !is_draft => {
+            r["version"] = json!(n);
+            Ok((r, "current"))
+        }
+        (None, false, Some(n), _) => Ok((version(tx, d, n)?, "current")),
+        (None, _, _, Some(r)) if is_draft => Ok((r, "draft")),
+        _ => Err(refuse("docs.no_draft", "it has no draft")),
+    }
 }
 
 impl Plugin for Docs {
@@ -341,8 +409,15 @@ impl Plugin for Docs {
         let known = json!({"docs.none": "There is no such document", "docs.off": "Documents are switched off in this project", "docs.stale": "The document was changed since it was read", "docs.no_draft": "It has no draft",
             "docs.no_version": "There is no such version", "docs.only_person": "Only the person can do this, signed in themselves", "docs.bad_kind": "This project has no such kind of document", "docs.kind_fixed": "The kind of a document does not change",
             "docs.too_many": "This project has the most documents allowed", "docs.archived": "It is in the archive", "docs.many_links": "It has the most links allowed", "docs.empty": "It says nothing yet",
-            "docs.too_big": "It is larger than a document may be", "docs.bad_body": "Its blocks are not in a form that is known here", "docs.project_exists": "That project is still there"});
+            "docs.too_big": "It is larger than a document may be", "docs.bad_body": "Its blocks are not in a form that is known here",
+            "docs.no_block": "There is no such block", "docs.bad_change": "A change does not say what to do", "docs.twice": "The same block is changed twice in one edit", "docs.not_found_once": "The words to find do not stand in the block exactly once",
+            "docs.one_block": "One block stays one block", "docs.shorter": "It would lose more than half of its items or rows", "docs.only_whole": "It can only be moved or removed", "docs.project_exists": "That project is still there"});
         let link = json!({"type": "array", "maxItems": MAX_LINKS, "items": {"type": "object", "required": ["type", "id"], "additionalProperties": false, "properties": {"type": {"type": "string", "minLength": 3, "maxLength": 80}, "id": {"type": "string", "minLength": 1, "maxLength": 200}}}});
+        let change = json!({"type": "object", "required": ["op"], "additionalProperties": false, "properties": {
+            "op": {"enum": ["replace", "change", "insert", "move", "remove"]}, "id": {"type": "string", "maxLength": 40}, "rev": {"type": "integer", "minimum": 0, "description": "`rev` of the block as it was read"},
+            "node": {"type": "object"}, "nodes": {"type": "array", "maxItems": body::MAX_BLOCKS, "items": {"type": "object"}}, "text": {"type": "string", "maxLength": body::MAX_TEXT},
+            "find": {"type": "string", "maxLength": body::MAX_TEXT}, "put": {"type": "string", "maxLength": body::MAX_TEXT}, "shorter": {"type": "boolean", "description": "Yes, it loses more than half of its items or rows"},
+            "after": {"type": "string", "maxLength": 40, "description": "A block's id, or `start`"}, "before": {"type": "string", "maxLength": 40, "description": "A block's id, or `end`"}}});
         let why = |names: &[&str]| -> Value { names.iter().map(|n| (format!("docs.{n}"), known[format!("docs.{n}")].clone())).collect::<serde_json::Map<_, _>>().into() };
         serde_json::from_value(json!({
             "id": "@nuah/docs", "version": "0.2.0", "name": "Documents", "namespaces": ["docs"],
@@ -365,6 +440,12 @@ impl Plugin for Docs {
                 "docs.write": {"kind": "command", "permission": "docs.write", "description": "Write a new document, or change one read at `base`, with its words as Markdown (`text`) or its blocks (`body`). What binds is kept as a draft; anything else counts at once",
                     "input": one(json!({"kind": {"type": "string", "maxLength": 40}, "title": {"type": "string", "minLength": 1, "maxLength": 200}, "text": {"type": "string", "minLength": 1, "maxLength": body::MAX_TEXT}, "body": {"type": "object"}, "why": {"type": "string", "maxLength": 2000}, "base": rev}), &[]),
                     "reasons": why(&["off", "none", "stale", "bad_kind", "kind_fixed", "too_many", "archived", "too_big", "bad_body"])},
+                "docs.edit": {"kind": "command", "permission": "docs.write", "description": "Change single blocks, with words (`text`) or as blocks (`node`): replace or change one read at its `rev`, insert, move or remove with the `structure` that was read, or give another title or reason with `head`. All of it or nothing",
+                    "input": one(json!({"changes": {"type": "array", "maxItems": 200, "items": change}, "structure": {"type": "integer", "minimum": 0}, "title": {"type": "string", "maxLength": 200}, "why": {"type": "string", "maxLength": 2000}, "head": {"type": "integer", "minimum": 0}}), &[]),
+                    "reasons": why(&["off", "none", "stale", "archived", "bad_kind", "too_big", "bad_body", "no_block", "bad_change", "twice", "not_found_once", "one_block", "shorter", "only_whole"])},
+                "docs.blocks": {"kind": "query", "permission": "docs.read", "description": "The blocks of a document as words, each with its id and number: as many whole ones as there is `room` for. Go on with `next` as `after`. `outline` gives the headings alone, `section` what stands under one of them. One larger than the room comes alone, without its words; `from` reads it in slices",
+                    "input": one(json!({"version": {"type": "integer", "minimum": 1}, "draft": {"type": "boolean"}, "rev": rev, "outline": {"type": "boolean"}, "section": {"type": "string", "maxLength": 40}, "ids": {"type": "array", "maxItems": 200, "items": {"type": "string", "maxLength": 40}},
+                        "after": {"type": "string", "maxLength": 40}, "room": {"type": "integer", "minimum": 100, "maximum": 200000}, "from": {"type": "integer", "minimum": 0}}), &[]), "reasons": why(&["off", "none", "no_version", "no_draft", "stale", "no_block"])},
                 "docs.approve": {"kind": "command", "permission": "docs.write", "description": "Make the draft that was read at `rev` what counts", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived", "empty"])},
                 "docs.draft.drop": {"kind": "command", "permission": "docs.write", "description": "Throw a draft away; a document that never counted goes with it", "input": one(json!({"rev": rev}), &["rev"]), "reasons": why(&["off", "none", "stale", "no_draft", "only_person", "archived"])},
                 "docs.search": {"kind": "query", "permission": "docs.read", "description": "The documents of a project that hold every one of some words, as they are written: a word in a title first. With `drafts` also those whose draft does",
@@ -406,6 +487,23 @@ impl Plugin for Docs {
 
     fn bind(&self, b: &mut Bindings) {
         b.op("docs.write", |tx, i| write(tx, &i));
+        b.op("docs.edit", |tx, i| edit(tx, &i));
+        b.op("docs.blocks", |tx, i| {
+            project(tx, &i, false)?;
+            let d = find(tx, &i)?;
+            if !i["rev"].is_null() && i["rev"] != d.body["rev"] {
+                return Err(stale().with_params(json!({"rev": d.body["rev"]})));
+            }
+            let (mut said, shown) = shown(tx, &d, &i)?;
+            if !said["touched"].is_object() {
+                said = from_version(&d, &said);
+            }
+            let mut out = edit::pages(&said, &i)?;
+            for (k, v) in [("number", &d.body["number"]), ("kind", &d.body["kind"]), ("rev", &d.body["rev"]), ("title", &said["title"]), ("why", &said["why"]), ("structure", &said["structure"]), ("head", &said["head"]), ("shown", &json!(shown))] {
+                out[k] = v.clone();
+            }
+            Ok(out)
+        });
         b.op("docs.list", |tx, i| {
             let p = project(tx, &i, false)?;
             let wanted = |d: &Doc| (d.body["archived"] == true) == (i["archived"] == true) && (i["kind"].is_null() || i["kind"] == d.body["kind"])
@@ -415,19 +513,7 @@ impl Plugin for Docs {
         b.op("docs.get", |tx, i| {
             project(tx, &i, false)?;
             let d = find(tx, &i)?;
-            let written = tx.get(DRAFTS, &d.id)?.map(|r| r.body);
-            // what is written of a kind that binds is a draft; of any other it is the document
-            let is_draft = d.body["draft"] == true;
-            let (mut said, shown) = match (i["version"].as_i64(), i["draft"] == true, d.body["current"].as_i64(), written) {
-                (Some(n), ..) => (version(tx, &d, n)?, "version"),
-                (None, false, Some(n), Some(mut r)) if !is_draft => {
-                    r["version"] = json!(n);
-                    (r, "current")
-                }
-                (None, false, Some(n), _) => (version(tx, &d, n)?, "current"),
-                (None, _, _, Some(r)) if is_draft => (r, "draft"),
-                _ => return Err(refuse("docs.no_draft", "it has no draft")),
-            };
+            let (mut said, shown) = shown(tx, &d, &i)?;
             let mut out = row(&d);
             for k in ["title", "text", "why", "by", "by_agent", "approved_by", "at", "version"] {
                 out[k] = said[k].clone();

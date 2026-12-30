@@ -20,7 +20,7 @@ pub fn id_of(node: &Value) -> &str {
     node["attrs"]["blockId"].as_str().unwrap_or("")
 }
 
-fn set_id(node: &mut Value, id: &str) {
+pub fn set_id(node: &mut Value, id: &str) {
     if !node["attrs"].is_object() {
         node["attrs"] = json!({});
     }
@@ -28,7 +28,7 @@ fn set_id(node: &mut Value, id: &str) {
 }
 
 /// A block's id as every editor makes it.
-fn good_id(id: &str) -> bool {
+pub fn good_id(id: &str) -> bool {
     id.len() == 9 && id.starts_with('b') && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
 }
 
