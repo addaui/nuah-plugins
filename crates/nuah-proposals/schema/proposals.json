@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "collections": {
+    "proposals.items": {
+      "type": "object",
+      "required": ["project", "number", "state", "rev", "draft", "created", "updated"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "number": {"type": "integer", "index": true},
+        "state": {"type": "string", "index": true, "description": "draft, waiting, accepted, later or no"},
+        "rev": {"type": "integer", "description": "Raised by every change but a link"},
+        "draft": {"type": "object", "description": "What is being written: title, text, choices, recommends, by, by_agent, author, at"},
+        "shown": {"type": "object", "description": "Of what is read without asking for a version: title, choices (how many), recommends, by_agent, author"},
+        "changed": {"type": "boolean", "description": "The draft says something else than what waits or was answered"},
+        "made": {"type": "integer", "description": "How many versions were ever handed in"},
+        "waiting": {"type": ["integer", "null"]},
+        "waits_by_agent": {"type": "boolean", "index": true},
+        "answered": {"type": ["object", "null"], "description": "The answer that stands: version, answer, choice, said, at"},
+        "last": {"type": ["integer", "null"], "description": "The version answered last, also when changes were asked for"},
+        "asked": {"type": ["string", "null"]},
+        "answers": {"type": "integer"},
+        "links": {"type": "array", "items": {"type": "object"}},
+        "created": {"type": "integer"},
+        "updated": {"type": "integer", "index": true}
+      }
+    },
+    "proposals.versions": {
+      "type": "object",
+      "required": ["project", "proposal", "version", "title", "text", "at"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "proposal": {"type": "string", "index": true},
+        "version": {"type": "integer", "index": true},
+        "answered": {"type": "boolean", "index": true},
+        "title": {"type": "string"},
+        "text": {"type": "string"},
+        "choices": {"type": "array", "items": {"type": "object"}},
+        "recommends": {"type": ["string", "null"]},
+        "by": {"type": "string"},
+        "by_agent": {"type": "boolean"},
+        "author": {"type": ["string", "null"]},
+        "at": {"type": "integer"}
+      }
+    },
+    "proposals.answers": {
+      "type": "object",
+      "required": ["project", "proposal", "n", "version", "answer", "by", "at"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "proposal": {"type": "string", "index": true},
+        "n": {"type": "integer", "index": true},
+        "version": {"type": "integer"},
+        "answer": {"type": "string"},
+        "choice": {"type": ["string", "null"]},
+        "choice_name": {"type": ["string", "null"]},
+        "said": {"type": "string"},
+        "by": {"type": "string"},
+        "at": {"type": "integer"}
+      }
+    },
+    "proposals.counters": {"type": "object", "properties": {"next": {"type": "integer"}, "audience": {"type": ["object", "null"]}}}
+  }
+}

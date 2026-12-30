@@ -4562,6 +4562,56 @@
       "version": "0.2.0"
     },
     {
+      "crate": "nuah-proposals",
+      "defines": [
+        "proposals.project"
+      ],
+      "description": "Ideas of a project that a person decides about. An answer is for exactly the text that was handed in, and starts nothing by itself",
+      "fills": null,
+      "id": "@nuah/proposals",
+      "kind": "plugin",
+      "name": "Proposals",
+      "operations": [
+        "proposals.answer",
+        "proposals.answers",
+        "proposals.export",
+        "proposals.get",
+        "proposals.hand_in",
+        "proposals.link",
+        "proposals.list",
+        "proposals.project_gone",
+        "proposals.remove",
+        "proposals.reopen",
+        "proposals.search",
+        "proposals.take_back",
+        "proposals.write"
+      ],
+      "provides": [
+        {
+          "data": {
+            "types": [
+              "proposals.proposal"
+            ]
+          },
+          "extension_point": "access.item",
+          "optional": true,
+          "priority": 0
+        }
+      ],
+      "requires": {
+        "capabilities": [
+          "emit"
+        ],
+        "extension_points": [
+          "proposals.project@^1"
+        ],
+        "plugins": [],
+        "ports": []
+      },
+      "settings_schema": null,
+      "version": "0.1.0"
+    },
+    {
       "crate": "nuah-python",
       "defines": [],
       "description": "Runs the Python of code cells in the person's browser (Pyodide in a Web Worker); packages load from the Pyodide CDN",
