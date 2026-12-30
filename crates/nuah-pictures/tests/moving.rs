@@ -53,7 +53,7 @@ fn a_project_comes_in_as_it_was_and_a_second_time_changes_nothing() {
     assert_eq!((&p["title"], &p["favourite"], &p["created"], &p["updated"], &p["cover"], &p["model"]), (&json!("Holiday"), &json!(true), &json!(1000), &json!(5000), &json!(a), &json!("own/paint")));
     assert_eq!(p["revisions"][0], json!({"id": "r1", "project": "p1", "n": 1, "files": [a], "origin": "made", "prompt": "a beach", "model": "own/draw", "options": {"shape": "16:9", "seed": 4}, "cost": {"amount": 0.1, "currency": "USD"}, "accepted": a, "created": 1000}));
     assert_eq!((&p["revisions"][1]["parent"], &p["revisions"][1]["files"], &p["revisions"][1]["n"]), (&json!("r1"), &json!([b]), &json!(2)));
-    assert_eq!(why(w.call("ada", "files.delete", json!({"id": b}))), "kernel.still_used", "its pictures are held from now on");
+    assert_eq!(why(w.call("ada", "files.delete", json!({"id": b}))), "files.in_use", "its pictures are held from now on");
 
     // the person goes on working, and the move runs again
     w.ok("ada", "studio.rename", json!({"id": "p1", "title": "Sea"}));
