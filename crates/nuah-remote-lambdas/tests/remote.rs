@@ -20,6 +20,8 @@ const KEY: &str = "pretend-key-of-ada";
 /// The place: its lambdas, what a run comes to, how often it is still at work before that, and all it was asked.
 struct Place {
     lambdas: Vec<Value>,
+    /// Other versions of them, asked for by number.
+    older: Vec<Value>,
     ends: Value,
     busy: usize,
     closed: bool,
@@ -59,7 +61,10 @@ impl World {
             }).collect::<Vec<_>>()}),
             "lambdas.get" => {
                 let at = p.lambdas.iter().position(|l| l["name"] == i["name"]).ok_or_else(none)?;
-                let l = p.lambdas[at].clone();
+                let mut l = p.lambdas[at].clone();
+                if let Some(v) = i["version"].as_i64().filter(|v| l["version"] != *v) {
+                    l = p.older.iter().find(|o| o["name"] == i["name"] && o["version"] == v).cloned().ok_or_else(|| json!({"category": "not_found", "reason": "lambdas.no_version", "message": "There is no such version"}))?;
+                }
                 if p.hurries {
                     p.lambdas[at]["version"] = json!(l["version"].as_i64().unwrap() + 1);
                     p.lambdas[at]["reach"] = json!(["elsewhere.example"]);
@@ -72,6 +77,17 @@ impl World {
                     return Err(json!({"category": "denied", "reason": "lambdas.owner_first", "message": "Its owner tries it first"}));
                 }
                 json!({"run": "run-1", "version": i["version"], "first": false})
+            }
+            "code_runs.start" => json!({"run": "run-7"}),
+            "lambdas.save" => {
+                let there = p.lambdas.iter().find(|l| l["name"] == i["name"]);
+                if i["new"] == true && there.is_some() {
+                    return Err(json!({"category": "conflict", "reason": "lambdas.exists", "message": "There is one already"}));
+                }
+                if i["after"].is_i64() && there.is_none_or(|l| l["newest"] != i["after"]) {
+                    return Err(json!({"category": "conflict", "reason": "lambdas.newer", "message": "Version 3 is newer"}));
+                }
+                json!({"id": "l1", "version": i["after"].as_i64().unwrap_or(0) + 1, "run": "run-8"})
             }
             "code_runs.stop" => json!({}),
             "code_runs.look" if p.busy > 0 => {
@@ -173,7 +189,7 @@ struct Rig(Core, World, Bell);
 impl Rig {
     fn new() -> Rig {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let place = Place { lambdas: vec![weather(), sum()], ends: json!({"log": "asked\n", "answer": {"warm": 31}}), busy: 0, closed: false, broken: vec![], says: vec![], hurries: false, asked: vec![] };
+        let place = Place { lambdas: vec![weather(), sum()], older: vec![], ends: json!({"log": "asked\n", "answer": {"warm": 31}}), busy: 0, closed: false, broken: vec![], says: vec![], hurries: false, asked: vec![] };
         let (world, bell) = (World(Arc::new(Mutex::new(place))), Bell::default());
         let all: Vec<Arc<dyn Plugin>> = vec![Arc::new(AdapterMemory), Arc::new(EverybodyPlugin), Arc::new(PolicyRoles), Arc::new(StdClock), Arc::new(StdIds), Arc::new(SecretsFile), Arc::new(world.clone()), Arc::new(Connections), Arc::new(Actions), Arc::new(Triggers), Arc::new(bell.clone()), Arc::new(RemoteLambdas)];
         let mut p = Profile { name: "t".into(), enabled: all.iter().map(|p| p.manifest().id).collect(), ..Default::default() };
@@ -242,6 +258,96 @@ fn a_connected_place_shows_its_lambdas_and_one_is_called() {
     assert_eq!((&got["state"], &got["answer"], &got["version"], &got["ms"]), (&json!("done"), &json!({"warm": 31}), &json!(2), &json!(230)));
     // exactly the version that was looked at, with the input as it is
     assert_eq!(r.asked("lambdas.call"), [json!({"name": "weather-now", "version": 2, "input": {"city": "Riyadh"}})]);
+}
+
+#[test]
+fn the_newest_code_of_one_is_read_with_all_that_belongs_to_it() {
+    let r = Rig::connected();
+    let at = r.known()[0]["connection"].clone();
+    let read = |more: Value| {
+        let mut i = json!({"connection": at, "name": "weather-now"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        r.call("ada", "remote_lambdas.code", i)
+    };
+    let c = read(json!({})).unwrap();
+    assert_eq!((&c["code"], &c["runtime"], &c["version"], &c["used"], &c["place"]), (&json!("def main(input): ..."), &json!("python"), &json!(2), &json!(2), &json!("lambdas.example.com")));
+    assert_eq!((&c["reach"], &c["secrets"], &c["example"]), (&json!(["api.weather.example"]), &json!(["weather"]), &json!({"city": "Riyadh"})));
+    // a newer one that has not worked yet is the one a change is made from
+    r.place(|p| {
+        p.lambdas[0]["newer"] = json!({"version": 3, "state": "not_tried"});
+        let mut newer = p.lambdas[0].clone();
+        (newer["version"], newer["code"], newer["state"]) = (json!(3), json!("def main(input): return 3"), json!("not_tried"));
+        p.older.push(newer);
+    });
+    let c = read(json!({})).unwrap();
+    assert_eq!((&c["version"], &c["code"], &c["state"], &c["used"]), (&json!(3), &json!("def main(input): return 3"), &json!("not_tried"), &json!(2)));
+    assert_eq!(read(json!({"version": 2})).unwrap()["code"], "def main(input): ...");
+    assert_eq!(why(read(json!({"version": 9})).unwrap_err()), "remote_lambdas.no_version");
+    // nobody knows yet whether that one stays
+    r.place(|p| p.lambdas[0]["newer"]["state"] = json!("checking"));
+    assert_eq!(why(read(json!({})).unwrap_err()), "remote_lambdas.checking");
+    assert_eq!(why(r.call("ada", "remote_lambdas.code", json!({"connection": at, "name": "other"})).unwrap_err()), "remote_lambdas.gone");
+    assert_eq!(why(r.call("bob", "remote_lambdas.code", json!({"connection": at, "name": "sum"})).unwrap_err()), "remote_lambdas.not_connected");
+}
+
+#[test]
+fn code_is_tried_with_its_way_out_closed() {
+    let r = Rig::connected();
+    let at = r.known()[0]["connection"].clone();
+    let i = json!({"connection": at, "runtime": "python", "code": "def main(i): return i", "packages": ["greet"], "input": null});
+    let got = r.call("ada", "remote_lambdas.try", i.clone()).unwrap();
+    assert_eq!((&got["state"], &got["answer"], &got["run"], &got["connection"]), (&json!("done"), &json!({"warm": 31}), &json!("run-7"), &at));
+    assert_eq!(r.asked("code_runs.start"), [json!({"runtime": "python", "code": "def main(i): return i", "packages": ["greet"], "input": null, "reach": []})]);
+    // whoever tries cannot open it
+    let mut open = i.clone();
+    open["reach"] = json!(["api.weather.example"]);
+    assert_eq!(r.call("ada", "remote_lambdas.try", open).unwrap_err().category, Category::Invalid);
+    // a line that breaks may have begun it: it is not sent again
+    r.place(|p| p.broken = vec!["code_runs.start"]);
+    assert_eq!(r.call("ada", "remote_lambdas.try", i.clone()).unwrap()["state"], "unknown");
+    assert_eq!(r.asked("code_runs.start").len(), 2);
+    assert_eq!(why(r.call("bob", "remote_lambdas.try", i).unwrap_err()), "remote_lambdas.not_connected");
+}
+
+#[test]
+fn a_change_is_kept_only_after_the_version_it_was_made_from() {
+    let r = Rig::connected();
+    let at = r.known()[0]["connection"].clone();
+    let save = |more: Value| {
+        let mut i = json!({"connection": at, "name": "weather-now", "runtime": "python", "code": "def main(input): return 2"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        r.call("ada", "remote_lambdas.save", i)
+    };
+    // without a word of an earlier one it is a new one, and never takes the place of another
+    assert_eq!(why(save(json!({})).unwrap_err()), "remote_lambdas.exists");
+    let got = save(json!({"name": "fresh", "about": "New", "reach": ["a.example"]})).unwrap();
+    assert_eq!((&got["version"], &got["run"], &got["state"], &got["place"]), (&json!(1), &json!("run-8"), &json!("done"), &json!("lambdas.example.com")));
+    assert_eq!(r.asked("lambdas.save")[1], json!({"name": "fresh", "runtime": "python", "code": "def main(input): return 2", "about": "New", "reach": ["a.example"], "new": true}));
+    // what a change does not name stays as it was in that version
+    r.place(|p| (p.lambdas[0]["packages"], p.lambdas[0]["limits"]) = (json!(["greet"]), json!({"ms": 5000})));
+    assert_eq!(save(json!({"after": 2})).unwrap()["version"], 3);
+    let sent = r.asked("lambdas.save").pop().unwrap();
+    assert_eq!((&sent["after"], &sent["packages"], &sent["reach"], &sent["secrets"], &sent["limits"]), (&json!(2), &json!(["greet"]), &json!(["api.weather.example"]), &json!(["weather"]), &json!({"ms": 5000})));
+    assert_eq!((&sent["example"], &sent["shape"]["required"], sent.get("new")), (&json!({"city": "Riyadh"}), &json!(["city"]), None));
+    // what it names is taken; the shape of the old example says nothing of a new one, and packages belong to their language
+    save(json!({"after": 2, "example": {"town": "Riyadh"}, "secrets": [], "runtime": "node"})).unwrap();
+    let sent = r.asked("lambdas.save").pop().unwrap();
+    assert_eq!((&sent["example"], sent.get("shape"), &sent["secrets"], sent.get("packages")), (&json!({"town": "Riyadh"}), None, &json!([]), None));
+    // somebody was faster
+    r.place(|p| p.lambdas[0]["newest"] = json!(3));
+    assert_eq!(why(save(json!({"after": 2})).unwrap_err()), "remote_lambdas.newer");
+}
+
+#[test]
+fn a_line_that_breaks_while_it_is_kept_is_unknown_and_nothing_is_sent_twice() {
+    let r = Rig::connected();
+    let at = r.known()[0]["connection"].clone();
+    r.place(|p| p.broken = vec!["lambdas.save"]);
+    let got = r.call("ada", "remote_lambdas.save", json!({"connection": at, "name": "fresh", "runtime": "python", "code": "x"})).unwrap();
+    assert_eq!((&got["state"], got.get("version")), (&json!("unknown"), None));
+    assert!(got["why"].as_str().unwrap().contains("lambdas.example.com"), "{got}");
+    assert_eq!(r.asked("lambdas.save").len(), 1);
+    assert_eq!(why(r.call("bob", "remote_lambdas.save", json!({"connection": at, "name": "fresh", "runtime": "python", "code": "x"})).unwrap_err()), "remote_lambdas.not_connected");
 }
 
 #[test]
