@@ -356,9 +356,9 @@ impl Plugin for Tasks {
                         "status":{"type":"string"},"priority":{"type":"integer","minimum":0,"maximum":10},"due":date,
                         "assignee":{"type":["string","null"]},"worker":{"type":["string","null"],"maxLength":100},"done_when":{"type":["string","null"],"maxLength":2000},"check":{"type":"boolean"},"waits_for":{"type":"array","maxItems":100,"items":{"type":["string","integer"]}},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
-                "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it", "permission": "tasks.write",
-                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.taken": "Somebody works on this task now", "tasks.waiting": "This task waits for others", "tasks.needs_check": "Somebody else has to check this task first", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
-                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"status":{"type":"string"},"after":{"type":["string","null"]},"compact":{"type":"boolean"}},"additionalProperties":false},
+                "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it; pass expected_rev to refuse moving what changed since you read it", "permission": "tasks.write",
+                    "reasons": {"tasks.stale_revision": "The task changed since you read it", "tasks.off": "Tasks are switched off in this project", "tasks.taken": "Somebody works on this task now", "tasks.waiting": "This task waits for others", "tasks.needs_check": "Somebody else has to check this task first", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
+                    "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"expected_rev":{"type":"integer","minimum":1},"status":{"type":"string"},"after":{"type":["string","null"]},"compact":{"type":"boolean"}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.remove": {"kind": "command", "output": {"type":"object"}, "description": "Delete a task and its subtasks", "permission": "tasks.write",
                     "reasons": {"tasks.taken": "Somebody works on this task now", "tasks.off": "Tasks are switched off in this project"},
@@ -638,6 +638,9 @@ impl Plugin for Tasks {
             let project = text(&i, "project").to_string();
             let p = project_of(tx, &project, true)?;
             let t = find(tx, &project, &i)?;
+            if i["expected_rev"].as_u64().is_some_and(|n| n != t.rev as u64) {
+                return Err(Error::reason(Category::Conflict, "tasks.stale_revision", "The task changed since you read it"));
+            }
             if t.body["archived"] == true {
                 return Err(Error::reason(Category::Conflict, "tasks.archived", "An archived task can only be restored"));
             }

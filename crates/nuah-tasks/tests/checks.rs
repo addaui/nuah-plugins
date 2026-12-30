@@ -201,3 +201,60 @@ fn the_person_and_the_worker_at_the_same_moment() {
         assert_eq!((notes(&w, n).len(), one["how"].clone()), if worker.is_ok() { (1, json!("finished")) } else { (0, json!("taken_back")) }, "round {round}");
     }
 }
+
+#[test]
+fn a_task_changed_since_it_was_finished_says_so() {
+    let w = World::new();
+    let n = finished(&w);
+    assert_eq!(w.get(n)["now"], json!({"to_check": {"worker": "w1", "try": 1}}));
+    w.call(&who("sam"), "tasks.update", shop(n, json!({"title": "Import it all"})));
+    assert_eq!(w.get(n)["now"], json!({"to_check": {"worker": "w1", "try": 1, "changed": true}}));
+}
+
+#[test]
+fn a_move_by_an_old_page_undoes_nothing() {
+    let (w, sam) = (World::new(), who("sam"));
+    for check in [false, true] {
+        let n = w.add("Import", json!({"check": check}));
+        let c = take(&w, n, "w1");
+        let seen = w.get(n)["rev"].clone();
+        w.call(&sam, "tasks.claim.renew", json!({"project": "shop", "claim": c["claim"]}));
+        assert_eq!(w.get(n)["rev"], seen, "renewing changes nothing of the task");
+        w.call(&sam, "tasks.claim.finish", finish(&c));
+        let after = w.get(n);
+        assert_eq!(w.why(&sam, "tasks.move", shop(n, json!({"status": "todo", "expected_rev": seen}))), "tasks.stale_revision");
+        assert_eq!(w.get(n), after);
+        w.call(&sam, "tasks.move", shop(n, json!({"status": "todo", "expected_rev": after["rev"]})));
+    }
+}
+
+#[test]
+fn a_page_and_a_worker_at_the_same_moment_never_both_win() {
+    let (w, sam) = (World::new(), who("sam"));
+    for round in 0..50 {
+        let n = w.add("Import", json!({}));
+        let c = take(&w, n, "w1");
+        let seen = w.get(n)["rev"].clone();
+        let (hand, worker) = std::thread::scope(|s| {
+            let a = s.spawn(|| w.ask(&sam, "tasks.move", shop(n, json!({"status": "todo", "expected_rev": seen}))));
+            let b = s.spawn(|| w.ask(&sam, "tasks.claim.finish", finish(&c)));
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert!(hand.is_ok() != worker.is_ok(), "round {round}: {hand:?} {worker:?}");
+    }
+}
+
+#[test]
+fn a_key_never_passes_a_check_whoever_it_names() {
+    let w = World::new();
+    let n = finished(&w);
+    let key = not_by_hand("key:k1");
+    for more in [json!({}), json!({"worker": "w2"})] {
+        let mut i = json!({"try": 1, "ok": true});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert_eq!(w.ask(&key, "tasks.check", shop(n, i)).unwrap_err().category, Category::Denied);
+    }
+    assert!(w.get(n)["now"]["to_check"].is_object());
+    w.call(&not_by_hand("delegation:d1"), "tasks.check", shop(n, json!({"try": 1, "ok": true, "worker": "w2"})));
+    assert_eq!(w.get(n)["status"], "done");
+}
