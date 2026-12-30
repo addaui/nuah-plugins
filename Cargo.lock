@@ -1878,6 +1878,7 @@ dependencies = [
  "nuah-adapters",
  "nuah-kernel",
  "nuah-prefs",
+ "nuah-richtext",
  "serde_json",
 ]
 

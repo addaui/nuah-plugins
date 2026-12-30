@@ -2,10 +2,11 @@
 /**
  * Moving a block by dragging it: from its handle in the margin, or a card itself. It drops only between top-level blocks (inside a
  * callout, a toggle or columns comes later): while dragging, one line shows the gap it will land in, the gap nearest the pointer,
- * so there is no place where a drop does something unseen.
+ * so there is no place where a drop does something unseen. The same by keyboard: Alt+Up and Alt+Down, and Mod+Shift+D for a copy.
  */
-import { NodeSelection, Plugin, type EditorState } from "prosemirror-state";
+import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
+import { keydownHandler } from "prosemirror-keymap";
 
 type Dragging = { slice: import("prosemirror-model").Slice; move: boolean; node?: NodeSelection };
 const dragging = (view: EditorView) => (view as unknown as { dragging: Dragging | null }).dragging;
@@ -52,6 +53,43 @@ export function moveBlock(state: EditorState, block: { from: number; to: number 
   return tr.setSelection(NodeSelection.create(tr.doc, at)).scrollIntoView();
 }
 
+/** The top-level blocks the selection touches: from the first child to the last, with where they begin and end. */
+function touched(state: EditorState) {
+  const { $from, $to } = state.selection, first = $from.index(0);
+  // a selection that ends at a block's edge does not touch the next one
+  const last = Math.max(first, $to.depth === 0 ? $to.index(0) - 1 : $to.index(0));
+  let from = 0;
+  for (let i = 0; i < first; i++) from += state.doc.child(i).nodeSize;
+  let to = from;
+  for (let i = first; i <= last; i++) to += state.doc.child(i).nodeSize;
+  return { first, last, from, to };
+}
+
+/** The selected blocks one place up or down. The neighbour is what moves, so the cursor stays in its text. */
+export function moveSelected(state: EditorState, dir: -1 | 1): Transaction | null {
+  const b = touched(state), at = dir < 0 ? b.first - 1 : b.last + 1;
+  if (at < 0 || at >= state.doc.childCount) return null;
+  const beside = state.doc.child(at), tr = state.tr;
+  if (dir < 0) tr.insert(b.to, beside).delete(b.from - beside.nodeSize, b.from);
+  else tr.delete(b.to, b.to + beside.nodeSize).insert(b.from, beside);
+  return tr.scrollIntoView();
+}
+
+/** A copy of the selected blocks after them, with the cursor at the same place in it. New ids come from the engine. */
+export function copySelected(state: EditorState): Transaction {
+  const b = touched(state), size = b.to - b.from, tr = state.tr;
+  tr.insert(b.to, state.doc.slice(b.from, b.to).content);
+  const s = state.selection;
+  tr.setSelection(s instanceof NodeSelection ? NodeSelection.create(tr.doc, s.from + size) : TextSelection.create(tr.doc, s.anchor + size, s.head + size));
+  return tr.scrollIntoView();
+}
+
+const keys = keydownHandler({
+  "Alt-ArrowUp": (s, d, v) => !!v?.editable && (((t) => { if (t) d?.(t); })(moveSelected(s, -1)), true),
+  "Alt-ArrowDown": (s, d, v) => !!v?.editable && (((t) => { if (t) d?.(t); })(moveSelected(s, 1)), true),
+  "Mod-Shift-d": (s, d, v) => !!v?.editable && (d?.(copySelected(s)), true),
+});
+
 export function movePlugin(): Plugin {
   let line: HTMLElement | null = null;
   const hide = () => { if (line) line.hidden = true; };
@@ -64,6 +102,7 @@ export function movePlugin(): Plugin {
       return { destroy: () => { line?.remove(); line = null; } };
     },
     props: {
+      handleKeyDown: (view, e) => keys(view, e),
       handleDOMEvents: {
         dragover(view, e) {
           if (!movedBlock(view, e)) { hide(); return false; }

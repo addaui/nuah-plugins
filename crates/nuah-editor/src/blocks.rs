@@ -16,6 +16,7 @@
 
 use crate::plugin_of;
 use nuah_kernel::{schema, Error, Result};
+use nuah_richtext::markdown::safe_url;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -200,12 +201,6 @@ pub fn inputs(kinds: &BTreeMap<String, Value>) -> Value {
         .map(|k| json!({"kind": k["kind"], "label": k["label"]["en"], "shape": k["shape"], "input": k["input"]["schema"]}))
         .collect();
     json!({"kinds": list})
-}
-
-/// Addresses a link may have: web, the instance's own, an anchor, mail (as the editor's `safeUrl`).
-fn safe_url(u: &str) -> bool {
-    let l = u.to_ascii_lowercase();
-    l.starts_with("http://") || l.starts_with("https://") || l.starts_with('/') || l.starts_with('#') || l.starts_with("mailto:")
 }
 
 /// Inline Markdown as ProseMirror text nodes: `**bold**`, `*italic*` or `_italic_`, `~~strike~~`, `` `code` ``, `[text](address)`,

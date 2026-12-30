@@ -17,6 +17,7 @@ import { kit } from "./live";
 import type { Registry } from "@nuah/editor-core";
 import { buildSchema, outgrows, scanJson, scanLoro, type SpecExtras } from "./schema";
 import { ELEMENT_TYPES } from "./nodes";
+import { OUTSIDE } from "./patch";
 
 export interface Live { doc: LoroDoc; ephemeral?: CursorEphemeralStore; user?: { name: string; color: string } }
 export interface EngineOptions {
@@ -33,7 +34,7 @@ export interface EngineOptions {
   extras?: SpecExtras;
   /** The hint on the empty line the cursor is in. */
   placeholder?: string;
-  /** Called with the document after every change (a description kept as JSON has no Live document to write into). */
+  /** Called with the document after every change of the person's (a description kept as JSON has no Live document to write into). */
   onChange?: (doc: unknown) => void;
 }
 export interface Engine {
@@ -141,7 +142,7 @@ export function createEngine(o: EngineOptions): Engine {
     nodeViews: o.nodeViews,
     dispatchTransaction(tr: Transaction) {
       view.updateState(view.state.apply(tr));
-      if (tr.docChanged) o.onChange?.(view.state.doc.toJSON());
+      if (tr.docChanged && !tr.getMeta(OUTSIDE)) o.onChange?.(view.state.doc.toJSON());
     },
   });
   // a person whose plugin we lack wrote something new: widen the schema and open the document again, so nothing of it is lost

@@ -4,7 +4,7 @@ import basic, { KINDS } from "../src/index";
 
 const mod = { default: basic };
 const p = (text: string, extra: Record<string, unknown> = {}) => ({ type: "paragraph", attrs: { blockId: null, ...extra }, content: text ? [{ type: "text", text }] : undefined });
-const samples: Record<string, { node: unknown }> = {
+const samples: Record<string, { node?: unknown; data?: Record<string, unknown> }> = {
   "@nuah/editor-basic/paragraph": { node: p("plain words") },
   "@nuah/editor-basic/heading": { node: { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "A title" }] } },
   "@nuah/editor-basic/bullet-list": { node: { type: "bulletList", content: [{ type: "listItem", content: [p("one")] }] } },
@@ -14,6 +14,7 @@ const samples: Record<string, { node: unknown }> = {
   "@nuah/editor-basic/divider": { node: { type: "horizontalRule" } },
   "@nuah/editor-basic/code": { node: { type: "codeBlock", attrs: { language: "python" }, content: [{ type: "text", text: "print(1)" }] } },
   "@nuah/editor-basic/callout": { node: { type: "callout", attrs: { tone: "tip" }, content: [p("Title"), p("body")] } },
+  "@nuah/editor-basic/markdown": { data: { source: "<div>\n[x]: https://a.b\n</div>" } },
   "@nuah/editor-basic/toggle": { node: { type: "toggle", attrs: { open: false }, content: [p("Summary"), p("hidden")] } },
 };
 runElementCompliance({ plugin: "@nuah/editor-basic", module: mod, kinds: KINDS, samples }, { describe, it, expect });
@@ -121,5 +122,51 @@ describe("Format items (ADR 0097)", () => {
     expect(v.state.selection.$from.parent.textContent).toBe("hello");
     expect(v.state.selection.$from.parentOffset).toBe(2);
     m.handle.destroy();
+  });
+});
+
+describe("what Markdown can say and a page could not", () => {
+  const at = async (content: unknown[], hooks = {}) => { return openPage([{ plugin: "@nuah/editor-basic", module: mod, kinds: KINDS }], { lang: "en", hooks: { live: undefined, content: { type: "doc", content }, ...hooks } } as never); };
+  it("headings go to the sixth level", async () => {
+    const m = await at([{ type: "heading", attrs: { level: 5 }, content: [{ type: "text", text: "Small" }] }]);
+    expect(m.place.querySelector("h5")!.textContent).toBe("Small");
+    m.handle.destroy();
+    const n = await opened();
+    type(n.engine.view, "#### ");
+    expect([first(n).type.name, first(n).attrs.level]).toEqual(["heading", 4]);
+    n.handle.destroy();
+  });
+  it("a checklist keeps an item without a box", async () => {
+    const item = (t: string, text: string, attrs = {}) => ({ type: t, attrs, content: [p(text)] });
+    const m = await at([{ type: "taskList", content: [item("taskItem", "done", { checked: true }), item("listItem", "plain")] }]);
+    m.engine.view.state.doc.check();
+    expect((m.handle.json() as any).content[0].content.map((x: any) => x.type)).toEqual(["taskItem", "listItem"]);
+    m.handle.destroy();
+    const n = await opened();
+    type(n.engine.view, "[] ");
+    expect(first(n).firstChild!.type.name).toBe("taskItem");
+    n.handle.destroy();
+  });
+  it("a link may lead to a file beside the document, never to code", async () => {
+    const m = await opened();
+    const link = m.engine.view.state.schema.marks.link!;
+    const href = (h: string) => (link.spec.toDOM!(link.create({ href: h }), true) as any)[1].href;
+    for (const ok of ["docs/plan.md", "../a.md#part", "?q=1", "https://a.b", "mailto:a@b.c", "/x", "#y"]) expect(href(ok)).toBe(ok);
+    for (const bad of ["java\tscript:alert(1)", " javascript:x", "data:text/html,x", "vbscript:x", ""]) expect(href(bad)).toBe("#");
+    m.handle.destroy();
+  });
+  it("raw Markdown shows its source and is written in a plain field", async () => {
+    const el = { type: "element", attrs: { blockId: "r", kind: "@nuah/editor-basic/markdown", v: 1, plugin: "@nuah/editor-basic", data: { source: "<b>x</b>\ny" }, fallback: null } };
+    const onChange = (json: any) => { last = json; }; let last: any;
+    const m = await at([el], { onChange });
+    const area = m.place.querySelector("textarea")!;
+    expect([area.value, m.place.querySelector(".nuah-card b")]).toEqual(["<b>x</b>\ny", null]);
+    area.value = "new"; area.dispatchEvent(new Event("input"));
+    expect(last.content[0].attrs.data).toEqual({ source: "new" });
+    expect(m.place.querySelector("textarea")).toBe(area);
+    m.handle.destroy();
+    const ro = await at([el], { editable: false });
+    expect([ro.place.querySelector("textarea"), ro.place.querySelector("pre")!.textContent]).toEqual([null, "<b>x</b>\ny"]);
+    ro.handle.destroy();
   });
 });

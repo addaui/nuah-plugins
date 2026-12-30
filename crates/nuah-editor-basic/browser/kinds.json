@@ -134,6 +134,24 @@
        "label": {
         "en": "H3"
        }
+      },
+      {
+       "value": 4,
+       "label": {
+        "en": "H4"
+       }
+      },
+      {
+       "value": 5,
+       "label": {
+        "en": "H5"
+       }
+      },
+      {
+       "value": 6,
+       "label": {
+        "en": "H6"
+       }
       }
      ]
     },
@@ -190,7 +208,10 @@
        "enum": [
         1,
         2,
-        3
+        3,
+        4,
+        5,
+        6
        ]
       },
       "align": {
@@ -796,6 +817,44 @@
       }
      ]
     }
+   }
+  },
+  {
+   "kind": "@nuah/editor-basic/markdown",
+   "version": 1,
+   "shape": "card",
+   "placement": "block",
+   "label": {
+    "en": "Markdown"
+   },
+   "group": "code",
+   "icon": "markdown",
+   "keywords": "raw source html front matter",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "source": {
+      "type": "string",
+      "maxLength": 100000
+     }
+    }
+   },
+   "input": {
+    "schema": {
+     "type": "object",
+     "required": [
+      "source"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "source": {
+       "type": "string",
+       "maxLength": 100000,
+       "description": "Markdown, kept as it is"
+      }
+     }
+    },
+    "fallback": "source"
    }
   },
   {

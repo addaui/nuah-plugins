@@ -21,6 +21,8 @@ import { createLoader, type Loader, type ModuleEntry } from "./loader";
 import { Card, type CardHost } from "./card";
 import { applyFormat, formatOf, formatPlugin } from "./format";
 import { movePlugin } from "./move";
+import { patch, type OutsideChange } from "./patch";
+import { missingKinds } from "./missing";
 import { slashPlugin } from "./slash";
 import { fileRouter, waysPlugin } from "./ways";
 import { clipboardPlugin } from "./clipboard";
@@ -80,6 +82,15 @@ export interface EditorHandle {
   setOption(blockId: string, id: string, value: unknown): void;
   /** Replaces the document (no Live document: a description that changed elsewhere). */
   set(doc: unknown): void;
+  /**
+   * Changes from outside, by block id, while the person writes (a page that is not live): all of them or, when an id is not there or this
+   * page has no words for a block, none (`false`). Not in the person's undo, not told to `onChange`; the cursor stays.
+   */
+  patch(changes: OutsideChange[]): boolean;
+  /** The kinds on the page that no plugin here draws. */
+  missing(): string[];
+  /** Whether an input method is in the middle of a word: a change from outside would break it. */
+  composing(): boolean;
   /** The page's defaults for element options, by node type or kind (ADR 0073). */
   setDefaults(defaults: Record<string, Record<string, unknown>>): void;
   /** Counts of margin actions changed (comments): the margin is drawn again. */
@@ -184,6 +195,9 @@ export async function open(place: HTMLElement, hooks: FaceHooks): Promise<Mounte
     },
     setOption: (id, option, value) => setOption(engine.view, host, id, option, value),
     set: (doc) => engine.setContent(doc),
+    patch: (changes) => !hooks.live && patch(view, changes),
+    missing: () => missingKinds(view.state.doc, host),
+    composing: () => view.composing,
     setDefaults: (d) => { host.defaults = d; for (const c of host.cards.values()) c.redraw(); },
     floating: () => floatingOf(hooks.live?.doc, hooks.content),
     setFloating: (list) => setFloating(hooks.live?.doc, list),
