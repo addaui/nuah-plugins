@@ -192,7 +192,7 @@ fn deleting_a_project_leaves_its_pictures_among_the_files() {
     let w = World::studio(&m, vec![]);
     let a = w.ok("ada", "studio.make", json!({"prompt": "x"}));
     let file = a["revision"]["files"][0].clone();
-    assert_eq!(why(w.call("ada", "files.delete", json!({"id": file}))), "kernel.still_used");
+    assert_eq!(why(w.call("ada", "files.delete", json!({"id": file}))), "files.in_use");
     w.ok("ada", "studio.delete", json!({"id": a["project"]}));
     assert_eq!(w.call("ada", "studio.get", json!({"id": a["project"]})).unwrap_err().category, Category::NotFound);
     w.ok("ada", "files.info", json!({"id": file}));
@@ -209,7 +209,7 @@ fn a_picture_used_twice_stays_until_both_let_go_and_is_never_cleaned_up_by_itsel
     let page = w.ok("ada", "pages.show", json!({"file": file}));
     assert_eq!(w.call("sam", "pages.show", json!({"file": file})).unwrap_err().category, Category::NotFound);
     w.ok("ada", "studio.delete", json!({"id": a["project"]}));
-    assert_eq!(why(w.call("ada", "files.delete", json!({"id": file}))), "kernel.still_used");
+    assert_eq!(why(w.call("ada", "files.delete", json!({"id": file}))), "files.in_use");
     w.ok("ada", "pages.drop", json!({"id": page["id"]}));
     let plan = w.core.call_as(&Identity::new("root", "root", &["admin"]), "keeper.plan", json!({"what": "unused", "collection": "files.files"}), None).unwrap().output;
     assert_eq!(plan["candidates"], json!([]), "nobody needs it now, and still it is the person's");
@@ -225,9 +225,9 @@ fn a_picture_from_elsewhere_stays_when_its_source_is_cleared() {
     let put = |n: u8| w.ok("ada", "files.put", json!({"name": "a.png", "data": b64(&png(n)), "source": {"kind": "chat", "id": "c1"}}))["id"].clone();
     let (used, _loose) = (put(1), put(2));
     w.ok("ada", "studio.add", json!({"files": [used]}));
-    // today the whole request is refused, the file nobody needs included
-    assert_eq!(why(w.call("ada", "files.delete_source", json!({"source": {"kind": "chat", "id": "c1"}}))), "kernel.still_used");
-    assert_eq!(w.files("ada"), 2);
+    // the file nobody needs goes
+    assert_eq!(w.ok("ada", "files.delete_source", json!({"source": {"kind": "chat", "id": "c1"}})), json!({"removed": 1, "kept": 1}));
+    assert_eq!(w.files("ada"), 1);
 }
 
 #[test]

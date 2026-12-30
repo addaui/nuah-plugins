@@ -594,7 +594,8 @@ impl Plugin for Docs {
                 said = from_version(&d, &said);
             }
             let mut out = edit::pages(&said, &i)?;
-            for (k, v) in [("number", &d.body["number"]), ("kind", &d.body["kind"]), ("rev", &d.body["rev"]), ("title", &said["title"]), ("why", &said["why"]), ("structure", &said["structure"]), ("head", &said["head"]), ("shown", &json!(shown))] {
+            out.as_object_mut().into_iter().for_each(|o| o.extend(row(&d).as_object().cloned().unwrap_or_default()));
+            for (k, v) in [("title", &said["title"]), ("why", &said["why"]), ("structure", &said["structure"]), ("head", &said["head"]), ("shown", &json!(shown))] {
                 out[k] = v.clone();
             }
             Ok(out)
