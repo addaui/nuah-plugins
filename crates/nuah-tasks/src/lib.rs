@@ -46,8 +46,17 @@ pub fn view(d: &Doc) -> Value {
     })
 }
 
-/// The project as its product sees it, refused when the caller may not read it (or change it, for `write`).
+/// The project as its product sees it, refused when the caller may not read it (or change it, for `write`), or for `write` when its tasks are off.
 fn project_of(tx: &mut Tx, id: &str, write: bool) -> Result<Value> {
+    let p = project_any(tx, id, write)?;
+    if write && p["off"] == true {
+        return Err(Error::reason(Category::Conflict, "tasks.off", "Tasks are switched off in this project"));
+    }
+    Ok(p)
+}
+
+/// The same, also while its tasks are off.
+fn project_any(tx: &mut Tx, id: &str, write: bool) -> Result<Value> {
     let p = tx.extension_call(POINT, json!({"action": "get", "project": id, "write": write}))?;
     if p.is_null() {
         return Err(Error::not_found("project"));
@@ -229,12 +238,12 @@ impl Plugin for Tasks {
         let date = json!({"type":["string","null"]});
         let proj = json!({"type":"string"});
         serde_json::from_value(json!({
-            "id": "@nuah/tasks", "version": "0.4.0", "name": "Tasks", "namespaces": ["tasks"],
+            "id": "@nuah/tasks", "version": "0.5.0", "name": "Tasks", "namespaces": ["tasks"],
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "description": "Tasks of a project: columns, order, subtasks, labels, notes and a Today view, shown however the product likes",
             "requires": {"extension_points": ["tasks.project@^1"], "capabilities": ["emit"]},
-            "defines": {"extension_points": {"tasks.project": {"version": "1.0.0", "policy": "single",
-                "description": "The projects tasks belong to. {action: get, project, write} answers {id, name, statuses [{id, name}] (the last is done), attributes, audience} or refuses one the caller may not read (or change, for write); {action: members, project} answers {members [{subject}]}; {action: list} answers {projects [{id, name, statuses}]} the caller can see.",
+            "defines": {"extension_points": {"tasks.project": {"version": "1.1.0", "policy": "single",
+                "description": "The projects tasks belong to. {action: get, project, write} answers {id, name, statuses [{id, name}] (the last is done), attributes, audience, off?} (`off`: its tasks may be read and not written for now) or refuses one the caller may not read (or change, for write); {action: members, project} answers {members [{subject}]}; {action: list} answers {projects [{id, name, statuses}]} the caller can see.",
                 "input": {"type": "object", "required": ["action"], "properties": {"action": {"enum": ["get", "members", "list"]}, "project": {"type": "string"}, "write": {"type": "boolean"}}}}}},
             "permissions": {"tasks.read": {"description": "Read the tasks of projects you can see", "default": ["admin", "member"]},
                 "tasks.write": {"description": "Add and change the tasks of projects you can change", "default": ["admin", "member"]}},
@@ -245,7 +254,7 @@ impl Plugin for Tasks {
             },
             "operations": {
                 "tasks.create": {"kind": "command", "description": "Add a task to a project, optionally as a subtask", "permission": "tasks.write",
-                    "reasons": {"tasks.assignee_not_member": "Only members can be assigned", "tasks.unknown_label": "That label is not in this project",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.assignee_not_member": "Only members can be assigned", "tasks.unknown_label": "That label is not in this project",
                                 "tasks.bad_status": "That column does not exist", "tasks.bad_parent": "A subtask needs a top-level task of the same project as its parent"},
                     "input": {"type":"object","required":["project","title"],"properties":{
                         "project":proj,"title":{"type":"string","minLength":1,"maxLength":200},
@@ -261,7 +270,7 @@ impl Plugin for Tasks {
                         "archived":{"type":"boolean"},"compact":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":500},"after":{"type":"integer","minimum":0}},"additionalProperties":false},
                     "output": {"type":"object","required":["tasks"]}},
                 "tasks.update": {"kind": "command", "description": "Change a task's fields; pass expected_rev to refuse overwriting someone else's edit", "permission": "tasks.write",
-                    "reasons": {"tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.stale_revision": "The task changed since you read it", "tasks.archived": "An archived task can only be restored",
                                 "tasks.assignee_not_member": "Only members can be assigned", "tasks.unknown_label": "That label is not in this project", "tasks.bad_status": "That column does not exist"},
                     "input": {"type":"object","required":["project"],"properties":{
                         "project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"expected_rev":{"type":"integer","minimum":1},"title":{"type":"string","minLength":1,"maxLength":200},
@@ -269,10 +278,11 @@ impl Plugin for Tasks {
                         "assignee":{"type":["string","null"]},"labels":{"type":"array","maxItems":20,"items":{"type":"string"}},"archived":{"type":"boolean"},"custom":{"type":"object"},"description":{"type":["object","null"]},"text":{"type":["string","null"],"maxLength":200000},"compact":{"type":"boolean"},"repeat":{"type":["object","null"],"additionalProperties":false,"required":["every","unit"],"properties":{"every":{"type":"integer","minimum":1,"maximum":365},"unit":{"enum":["day","week","month"]}}}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.move": {"kind": "command", "description": "Move a task to a column and a place in it", "permission": "tasks.write",
-                    "reasons": {"tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.bad_status": "That column does not exist", "tasks.unknown_attribute": "That attribute is not defined in this project", "tasks.archived": "An archived task can only be restored"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"status":{"type":"string"},"after":{"type":["string","null"]},"compact":{"type":"boolean"}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","title","status"]}},
                 "tasks.remove": {"kind": "command", "output": {"type":"object"}, "description": "Delete a task and its subtasks", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1}},"additionalProperties":false}},
                 "tasks.query": {"kind": "query", "description": "Find tasks in a project: filter, sort (also by custom attributes), page", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"status":{"type":"string"},"assignee":{"type":["string","null"]},"label":{"type":"string"},
@@ -290,21 +300,24 @@ impl Plugin for Tasks {
                     "input": {"type":"object","properties":{"today":{"type":"string"}},"additionalProperties":false},
                     "output": schemas::my_tasks()},
                 "tasks.labels.create": {"kind": "command", "description": "Add a label to a project", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project","name"],"properties":{"project":proj,"name":{"type":"string","minLength":1,"maxLength":40},"color":{"type":"string","maxLength":20}},"additionalProperties":false},
                     "output": schemas::label()},
                 "tasks.labels.list": {"kind": "query", "description": "The labels of a project", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj},"additionalProperties":false},
                     "output": schemas::labels()},
                 "tasks.labels.remove": {"kind": "command", "output": {"type":"object"}, "description": "Remove a label from a project and from its tasks", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project","id"],"properties":{"project":proj,"id":{"type":"string"}},"additionalProperties":false}},
                 "tasks.note": {"kind": "command", "description": "Add an update to a task, kept in order; prefer this to rewriting its description", "permission": "tasks.write",
+                    "reasons": {"tasks.off": "Tasks are switched off in this project"},
                     "input": {"type":"object","required":["project","text"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"text":{"type":"string","minLength":1,"maxLength":20000}},"additionalProperties":false},
                     "output": {"type":"object","required":["id","task","text","at"]}},
                 "tasks.notes": {"kind": "query", "description": "A task's updates, oldest first", "permission": "tasks.read",
                     "input": {"type":"object","required":["project"],"properties":{"project":proj,"id":{"type":"string"},"number":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":500}},"additionalProperties":false},
                     "output": {"type":"object","required":["notes"]}},
                 "tasks.columns_free": {"kind": "query", "description": "For a product changing a project's columns: refuses when a column left out still holds tasks", "permission": "tasks.read",
-                    "reasons": {"tasks.status_in_use": "A column that still holds tasks cannot be removed"},
+                    "reasons": {"tasks.off": "Tasks are switched off in this project", "tasks.status_in_use": "A column that still holds tasks cannot be removed"},
                     "input": {"type":"object","required":["project","statuses"],"properties":{"project":proj,"statuses":{"type":"array"}},"additionalProperties":false}},
                 "tasks.project_gone": {"kind": "command", "output": {"type":"object"}, "description": "For a product that deleted a project: removes its tasks and labels (refused while the project is still there)", "permission": "tasks.write",
                     "reasons": {"tasks.project_exists": "That project is still there"},
@@ -773,7 +786,7 @@ impl Plugin for Tasks {
         b.op("tasks.member_left", |tx, i| {
             let project = text(&i, "project").to_string();
             let who = text(&i, "subject").to_string();
-            let p = project_of(tx, &project, true)?;
+            let p = project_any(tx, &project, true)?;
             if check_assignee(tx, &project, &json!(who)).is_ok() {
                 return Err(Error::reason(Category::Conflict, "tasks.still_member", "That person is still a member"));
             }

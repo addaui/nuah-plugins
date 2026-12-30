@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 /// A product with two projects: `shop` (sam and kim) and `film` (kim alone). `old` (sam) is gone once `GONE` is set.
 static GONE: AtomicBool = AtomicBool::new(false);
+/// `quiet` (sam) has its tasks switched off once this is set.
+static OFF: AtomicBool = AtomicBool::new(false);
 struct Product;
 fn members(p: &str) -> Vec<&'static str> {
     match p {
         "shop" => vec!["sam", "kim"],
         "film" => vec!["kim"],
-        "old" => vec!["sam"],
+        "old" | "quiet" => vec!["sam"],
         _ => vec![],
     }
 }
@@ -39,7 +41,7 @@ impl Plugin for Product {
                     if (p == "old" && GONE.load(Ordering::SeqCst)) || !members(p).contains(&me.as_str()) {
                         return Err(Error::not_found("project"));
                     }
-                    Ok(json!({"id": p, "name": p, "statuses": statuses, "attributes": [{"key": "size", "label": "Size", "type": "number"}],
+                    Ok(json!({"id": p, "name": p, "statuses": statuses, "attributes": [{"key": "size", "label": "Size", "type": "number"}], "off": p == "quiet" && OFF.load(Ordering::SeqCst),
                         "audience": {"type": "subject", "subject": me}}))
                 }
             }
@@ -127,4 +129,32 @@ fn the_product_clears_a_gone_project_and_a_member_who_left_but_cannot_clear_a_li
     assert_eq!(call(&c, &sam, "tasks.project_gone", json!({"project": "old"})).unwrap()["removed"], 1);
     GONE.store(false, Ordering::SeqCst);
     assert_eq!(call(&c, &sam, "tasks.list", json!({"project": "old"})).unwrap()["tasks"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_project_with_tasks_off_can_be_read_and_not_written() {
+    let (c, sam) = (core(), who("sam"));
+    let q = |more: Value| {
+        let mut i = json!({"project": "quiet"});
+        i.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        i
+    };
+    call(&c, &sam, "tasks.create", q(json!({"title": "Kept"}))).unwrap();
+    call(&c, &sam, "tasks.note", q(json!({"number": 1, "text": "Hello"}))).unwrap();
+    let label = call(&c, &sam, "tasks.labels.create", q(json!({"name": "red"}))).unwrap();
+    let reads = [("tasks.get", json!({"number": 1})), ("tasks.list", json!({})), ("tasks.query", json!({})), ("tasks.notes", json!({"number": 1})), ("tasks.labels.list", json!({}))];
+    let read = || reads.iter().map(|(op, i)| call(&c, &sam, op, q(i.clone())).unwrap()).collect::<Vec<_>>();
+    let before = read();
+    OFF.store(true, Ordering::SeqCst);
+    for (op, i) in [
+        ("tasks.create", json!({"title": "New"})), ("tasks.update", json!({"number": 1, "title": "New"})), ("tasks.move", json!({"number": 1, "status": "done"})), ("tasks.note", json!({"number": 1, "text": "x"})),
+        ("tasks.remove", json!({"number": 1})), ("tasks.labels.create", json!({"name": "blue"})), ("tasks.labels.remove", json!({"id": label["id"]})),
+    ] {
+        assert_eq!(reason(&c, &sam, op, q(i)), "tasks.off", "{op}");
+    }
+    assert_eq!(read(), before);
+    // the product's own housekeeping goes on
+    assert_eq!(call(&c, &sam, "tasks.member_left", q(json!({"subject": "kim"}))).unwrap()["unassigned"], 0);
+    assert_eq!(reason(&c, &sam, "tasks.project_gone", q(json!({}))), "tasks.project_exists");
+    OFF.store(false, Ordering::SeqCst);
 }
