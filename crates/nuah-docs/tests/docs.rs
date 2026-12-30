@@ -201,6 +201,15 @@ fn an_archived_document_is_out_of_the_list_and_cannot_be_written() {
 }
 
 #[test]
+fn removing_what_was_seen_leaves_what_others_wrote_since() {
+    let (w, sam) = (World::new(), who("sam"));
+    let d = w.note(&sam, "Notes", "One.");
+    w.call(&sam, "docs.write", doc(&d, json!({"text": "Two.", "base": 1})));
+    assert_eq!(w.why(&sam, "docs.remove", doc(&d, json!({"rev": 1}))), "docs.stale");
+    assert_eq!(w.call(&sam, "docs.remove", doc(&d, json!({"rev": 2}))), json!({"removed": true}));
+}
+
+#[test]
 fn removing_takes_every_version_and_the_draft_with_it() {
     let (w, sam) = (World::new(), who("sam"));
     let (d, other) = (w.note(&sam, "Gone", "One."), w.note(&sam, "Stays", "Text."));

@@ -518,7 +518,7 @@ impl Plugin for Docs {
                     "input": one(json!({"add": link, "remove": link}), &[]), "reasons": why(&["off", "none", "archived", "many_links"])},
                 "docs.archive": {"kind": "command", "permission": "docs.write", "description": "Take a document out of the list; `replaced_by` names the number of the one that took its place", "input": one(json!({"replaced_by": {"type": "integer", "minimum": 1}}), &[]), "reasons": why(&["off", "none", "only_person"])},
                 "docs.restore": {"kind": "command", "permission": "docs.write", "description": "Bring a document back from the archive", "input": one(json!({}), &[]), "reasons": why(&["off", "none", "only_person"])},
-                "docs.remove": {"kind": "command", "permission": "docs.write", "description": "Delete a document with its draft and every version", "input": one(json!({}), &[]), "reasons": why(&["off", "none", "only_person"])},
+                "docs.remove": {"kind": "command", "permission": "docs.write", "description": "Delete a document with its draft and every version. With `rev`, only while it is still as it was then", "input": one(json!({"rev": rev}), &[]), "reasons": why(&["off", "none", "stale", "only_person"])},
                 "docs.project_gone": {"kind": "command", "permission": "docs.write", "description": "For a product that deleted a project: removes its documents (refused while the project is still there)", "input": of(json!({}), &[]), "reasons": why(&["project_exists"])},
                 "docs.export": {"kind": "query", "permission": "docs.read", "description": "The documents of a project with every text of theirs, to be taken out of the product: also while documents are switched off. Go on with `next` as `after`",
                     "input": of(json!({"after": {"type": "integer", "minimum": 0}}), &[])}
@@ -744,6 +744,9 @@ impl Plugin for Docs {
             let p = project(tx, &i, true)?;
             let d = find(tx, &i)?;
             person_only(tx, &p)?;
+            if i["rev"].as_i64().is_some_and(|r| d.body["rev"] != r) {
+                return Err(refuse("docs.stale", "it was changed meanwhile"));
+            }
             clear(tx, VERSIONS, "doc", &d.id)?;
             clear(tx, POINTS, "doc", &d.id)?;
             tx.delete(DRAFTS, &d.id)?;
