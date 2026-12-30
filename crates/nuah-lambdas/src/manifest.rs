@@ -39,6 +39,7 @@ pub(crate) fn manifest() -> Manifest {
     save["try"] = json!({"type": "boolean", "description": "Call it for real with its example now, though it reaches addresses. Only when that costs nothing and changes nothing there"});
     save["secrets"] = json!({"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1, "maxLength": 40}, "description": "Names of your secrets that it uses, like `weather`. The code finds a stand-in in the environment (`WEATHER_KEY`) and uses it as the key: the gate puts the real one in, only at the address of that secret, which is reached without naming it in `reach`. The owner calls such a version first, on the page"});
     save["new"] = json!({"type": "boolean", "description": "Refuse when there is one of this name already"});
+    save["after"] = json!({"type": "integer", "minimum": 1, "maximum": 1_000_000_000, "description": "The version this one was made from. Refused when a newer one is there"});
     let mut keep = save.clone();
     (keep["who"], keep["through"], keep["secrets"]) = (id.clone(), text.clone(), secrets);
 
@@ -49,10 +50,10 @@ pub(crate) fn manifest() -> Manifest {
         "effects": {"changes": "What this plugin keeps about a lambda", "recovery": "irreversible", "retry": "safe"}});
     let one = obj(json!({"id": id, "version": version}), &["id", "version"]);
     let mut keeping = inner("Keep a new version, to be looked at", obj(keep, &["who", "name", "runtime", "code"]), one.clone());
-    keeping["reasons"] = reasons(&[("exists", "There is one of this name already"), ("full", "This person keeps too many")]).into();
+    keeping["reasons"] = reasons(&[("exists", "There is one of this name already"), ("newer", "There is a newer version than the one named in `after`"), ("full", "This person keeps too many")]).into();
 
     serde_json::from_value(json!({
-        "manifest": 2, "id": super::ME, "publisher": "nuah", "version": "0.2.0", "name": "Lambdas", "namespaces": ["lambdas"],
+        "manifest": 2, "id": super::ME, "publisher": "nuah", "version": "0.3.0", "name": "Lambdas", "namespaces": ["lambdas"],
         "description": "Keeps code that is needed again: saved once, called by name, with versions and a lock. Another plugin runs it",
         "requires": {"capabilities": ["serve"], "extension_points": ["packages.needed@^1"]},
         "provides": [{"extension_point": "packages.needed"}],
@@ -67,7 +68,7 @@ pub(crate) fn manifest() -> Manifest {
             "lambdas.save": {"kind": "outbound", "permission": "lambdas.use", "description": "Keep code by a name; one that is there already gets a new version. Python: `def main(input)`; TypeScript: `export default (input) =>`. It is looked at first, and not kept when it does not work: without addresses in `reach` it is called with its example, with addresses it is only loaded. `run` tells what came of it. A version is used by itself once it has worked, unless another one is locked",
                 "input": obj(save, &["name", "runtime", "code"]), "output": obj(json!({"id": id, "version": version, "run": id}), &["id", "version", "run"]),
                 "effects": effects("Keeps the code, and begins the run that looks at it", "Fetches packages and starts the code; it may call its addresses only when `try` says so", "unsafe"),
-                "reasons": reasons(&[("name", "The name is not possible"), ("shape", "The shape has a rule that cannot be checked"), ("example", "The example is missing or does not fit the shape"), ("exists", "There is one of this name already"), ("full", "You keep too many"), ("no_secret", "There is no such secret")])},
+                "reasons": reasons(&[("name", "The name is not possible"), ("shape", "The shape has a rule that cannot be checked"), ("example", "The example is missing or does not fit the shape"), ("exists", "There is one of this name already"), ("newer", "There is a newer version than the one named in `after`; `params.newest` is it"), ("full", "You keep too many"), ("no_secret", "There is no such secret")])},
             "lambdas.call": {"kind": "outbound", "permission": "lambdas.use", "description": "Call a lambda by its name. Without `version` it is the locked one, or the newest that has worked; when none ever has, the newest, and `first` says that this is the first time for real. `run` tells its answer",
                 "input": obj(json!({"name": name, "version": version, "input": value("As its shape says")}), &["name"]), "output": obj(json!({"run": id, "version": version, "first": yes}), &["run", "version", "first"]),
                 "effects": effects("Begins a run", "Starts the code, which may call its addresses", "unsafe"),

@@ -238,7 +238,18 @@ fn call(cx: &Outbound, i: Value) -> Result<Value> {
 
 fn keep(tx: &mut Tx, i: Value) -> Result<Value> {
     let (who, name, now) = (text(&i, "who"), text(&i, "name"), tx.now());
-    let (id, mut item) = match of_person(tx, who, name)? {
+    let there = of_person(tx, who, name)?;
+    if let Some(after) = i["after"].as_i64() {
+        let newest = match &there {
+            Some(d) => versions(tx, &d.id)?.first().map(|v| number(&v.body, "version")),
+            None => None,
+        };
+        if newest != Some(after) {
+            let says = newest.map_or_else(|| "It is not there any more".into(), |n| format!("Version {n} is newer than the one this was made from. Look at that first"));
+            return Err(refusal(Category::Conflict, "newer", &says).with_params(json!({"newest": newest})));
+        }
+    }
+    let (id, mut item) = match there {
         Some(_) if i["new"] == true => return Err(refusal(Category::Conflict, "exists", &format!("There is a lambda “{name}” already"))),
         Some(d) => (d.id, d.body),
         None if tx.count(ITEMS, &Query::new().eq("owner", who).conds)? >= MOST => return Err(refusal(Category::Conflict, "full", &format!("At most {MOST} lambdas. Remove one that is not needed"))),

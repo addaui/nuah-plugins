@@ -277,6 +277,35 @@ fn what_does_not_work_is_not_kept() {
 
 #[test]
 #[ignore = "needs the container of tests/run.sh"]
+fn a_change_made_from_an_older_version_replaces_nothing() {
+    let r = rig();
+    r.save("ask", answers("1"));
+    let mut change = answers("2");
+    change["after"] = json!(1);
+    r.save("ask", change.clone());
+    assert_eq!(r.states("ask"), [is(2, "works"), is(1, "works")]);
+    // somebody else was faster: nothing is kept and nothing begins
+    let runs = || r.ada("code_runs.list", json!({}))["runs"].as_array().unwrap().len();
+    let before = runs();
+    let mut i = json!({"name": "ask", "runtime": "python"});
+    i.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+    let e = r.by("ada", "lambdas.save", i.clone()).unwrap_err();
+    assert_eq!((e.reason.as_deref(), e.category), (Some("lambdas.newer"), Category::Conflict), "{e:?}");
+    // one that is still looked at counts, one that did not work and went does not
+    r.save("ask", json!({"code": "def main(i): return 1 / 0", "after": 2}));
+    let mut next = i.clone();
+    next["after"] = json!(2);
+    r.ada("lambdas.save", next.clone());
+    assert_eq!(r.by("ada", "lambdas.save", next).unwrap_err().reason.as_deref(), Some("lambdas.newer"));
+    assert_eq!(runs(), before + 2);
+    // a lambda that is not there has no version to come after
+    (i["name"], i["after"]) = (json!("other"), json!(1));
+    assert_eq!(r.by("ada", "lambdas.save", i).unwrap_err().reason.as_deref(), Some("lambdas.newer"));
+    assert_eq!(r.ada("lambdas.list", json!({}))["lambdas"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "needs the container of tests/run.sh"]
 fn a_better_version_is_used_once_it_has_worked() {
     let r = rig();
     r.save("ask", answers("'old'"));
