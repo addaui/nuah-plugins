@@ -2152,6 +2152,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nuah-proposals"
+version = "0.30.10"
+dependencies = [
+ "nuah-access",
+ "nuah-adapters",
+ "nuah-kernel",
+ "serde_json",
+]
+
+[[package]]
 name = "nuah-python"
 version = "0.30.10"
 dependencies = [
@@ -2859,6 +2869,7 @@ dependencies = [
  "nuah-pictures",
  "nuah-prefs",
  "nuah-previews",
+ "nuah-proposals",
  "nuah-python",
  "nuah-remote-lambdas",
  "nuah-runs",

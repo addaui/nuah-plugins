@@ -21,6 +21,7 @@ nuah-link-analyzer = { path = "../nuah-link-analyzer" }
 nuah-metric-prometheus = { path = "../nuah-metric-prometheus" }
 nuah-files = { path = "../nuah-files" }
 nuah-docs = { path = "../nuah-docs" }
+nuah-proposals = { path = "../nuah-proposals" }
 nuah-tasks = { path = "../nuah-tasks" }
 nuah-templates = { path = "../nuah-templates" }
 nuah-templates-html = { path = "../nuah-templates-html" }

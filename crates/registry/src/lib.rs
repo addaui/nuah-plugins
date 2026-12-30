@@ -11,6 +11,7 @@ use std::sync::Arc;
 pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
     let mut v: Vec<(&'static str, Arc<dyn Plugin>)> = vec![
         ("nuah-prefs", Arc::new(nuah_prefs::Prefs)),
+        ("nuah-proposals", Arc::new(nuah_proposals::Proposals)),
         ("nuah-runs", Arc::new(nuah_runs::Runs::default())),
         ("nuah-channels", Arc::new(nuah_channels::Channels)),
         ("nuah-entities", Arc::new(nuah_entities::Entities)),
