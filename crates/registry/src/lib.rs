@@ -26,6 +26,7 @@ pub fn plugins() -> Vec<(&'static str, Arc<dyn Plugin>)> {
         ("nuah-tasks", Arc::new(nuah_tasks::Tasks)),
         ("nuah-templates", Arc::new(nuah_templates::Templates)),
         ("nuah-templates-html", Arc::new(nuah_templates_html::TemplatesHtml)),
+        ("nuah-templates-json-render", Arc::new(nuah_templates_json_render::TemplatesJsonRender)),
         ("nuah-avatars", Arc::new(nuah_avatars::Avatars)),
         ("nuah-avatar-pixelbot", Arc::new(nuah_avatar_pixelbot::AvatarPixelbot)),
         ("nuah-avatar-upload", Arc::new(nuah_avatar_upload::AvatarUpload)),

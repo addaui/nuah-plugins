@@ -140,6 +140,10 @@ fn versions(tx: &mut Tx, id: &str) -> Result<Vec<Doc>> {
     Ok(tx.query(VERSIONS, &Query::new().eq("template", id).desc("version").limit(1000))?.items)
 }
 
+fn words(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|p| p.as_str()).map(String::from).collect()
+}
+
 fn too_big(data: &Value) -> bool {
     data.to_string().len() > MAX_DATA
 }
@@ -159,7 +163,12 @@ fn wrong(tx: &mut Tx, c: &Value) -> Result<Vec<String>> {
         out.push("the example is too long".into());
     }
     let said = kind(tx, "check", c, json!({}))?.ok_or_else(|| off(c))?;
-    out.extend(said["problems"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).map(String::from));
+    out.extend(words(&said["problems"]));
+    if out.is_empty() {
+        // what it makes of its own example has to be good too
+        let made = kind(tx, "fill", c, json!({"data": c["example"], "template": null}))?.ok_or_else(|| off(c))?;
+        out.extend(words(&made["problems"]).into_iter().map(|p| format!("filled with the example: {p}")));
+    }
     Ok(out)
 }
 
@@ -172,6 +181,10 @@ fn fill(tx: &mut Tx, c: &Value, data: &Value, template: Value) -> Result<Value> 
         return Err(told("templates.inputs", "the inputs do not fit", &bad));
     }
     let made = kind(tx, "fill", c, json!({"data": data, "template": template}))?.ok_or_else(|| off(c))?;
+    let bad = words(&made["problems"]);
+    if !bad.is_empty() {
+        return Err(told("templates.inputs", "the inputs do not fit", &bad));
+    }
     Ok(json!({"text": made["text"], "type": made["type"], "extension": made["extension"], "template": template}))
 }
 
@@ -195,12 +208,12 @@ impl Plugin for Templates {
         let problems = "The template has problems, listed in `problems`";
         let missing = "There is no such version";
         serde_json::from_value(json!({
-            "id": "@nuah/templates", "version": "0.1.0", "name": "Templates", "namespaces": ["templates"],
+            "id": "@nuah/templates", "version": "0.1.1", "name": "Templates", "namespaces": ["templates"],
             "description": "A person's templates: made once, filled in with words and numbers, with drafts, versions and a lock",
             "requires": {"extension_points": ["templates.kind@^1", "templates.starter@^1"]},
             "defines": {"extension_points": {
                 "templates.kind": {"policy": "many", "version": "1.0.0", "on_failure": "report",
-                    "description": "A kind of template. {action: \"about\"} answers {kind, title}. For {action: \"check\", kind, body}, {problems: [words]}. For {action: \"fill\", kind, body, data, template: {id, name, version} or null}, {text, type, extension}. A plugin answers null for a kind that is not its own",
+                    "description": "A kind of template. {action: \"about\"} answers {kind, title}. For {action: \"check\", kind, body}, {problems: [words]}. For {action: \"fill\", kind, body, data, template: {id, name, version} or null}, {text, type, extension}, and `problems` (words) when what was given makes nothing good. A plugin answers null for a kind that is not its own",
                     "input": object(json!(["action"]), json!({"action": {"type": "string", "enum": ["about", "check", "fill"]}, "kind": {"type": "string"}, "body": {"type": "string"}, "data": {"type": "object"}, "template": {"type": ["object", "null"]}}))},
                 "templates.starter": {"policy": "many", "version": "1.0.0", "on_failure": "report",
                     "description": "Templates that are there from the start: {templates: [{key, version, name, description, kind, inputs, example, body}]}. `version` rises when the content changes; a person who changed theirs keeps it",

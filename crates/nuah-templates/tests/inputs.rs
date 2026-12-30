@@ -44,7 +44,7 @@ fn inputs_that_cannot_be_checked_are_refused_when_a_template_is_saved() {
         (json!({"type": "object", "properties": {"a": {"type": "date"}}}), "a: date is not a type"),
         (json!({"type": "object", "properties": {"a": {"type": "array"}}}), "a: says nothing about its items"),
         (json!({"type": "object", "required": ["b"], "properties": {"a": {"type": "string"}}}), "b is required and is not one of the inputs"),
-        (json!({"type": "object", "properties": {}}), "there are no inputs"),
+        (json!({"type": "object"}), "the inputs have no properties"),
     ] {
         assert!(schema_problems(&bad).iter().any(|p| p == why), "{why} in {:?}", schema_problems(&bad));
     }

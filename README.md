@@ -12,6 +12,7 @@ Nuah release. Nuah never depends on this repository; a product adds the crates i
 | `nuah-tasks` | `tasks` | Tasks of a project the product keeps: columns, order, subtasks, labels and notes, with no screen of its own |
 | `nuah-templates` | `templates` | A person's templates: drafts, versions and a lock; each kind is filled in by a plugin of its own (`templates.kind`) |
 | `nuah-templates-html` | `templates-html` | Templates that are one HTML page: the data goes in, one file that opens without a network comes out |
+| `nuah-templates-json-render` | `templates-json-render` | Templates that are a form described in JSON (the format of json-render, narrowed): only known parts, checked, with which answers fit |
 | `nuah-actions` | `actions` | One list of things that can be done, filled by any plugin at the point `actions.action`, and a history of what was done for a person |
 | `nuah-schedule` | `schedule` | Does one of those things at a time a person sets, by the clock of their city |
 | `nuah-access` | `access` | One question for every plugin: may this person see, change, share or manage this item? Whoever keeps the item answers (`access.item`) |

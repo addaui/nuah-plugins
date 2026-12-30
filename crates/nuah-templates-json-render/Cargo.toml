@@ -1,0 +1,14 @@
+[package]
+name = "nuah-templates-json-render"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nuah-kernel = { workspace = true }
+serde_json = { workspace = true }
+nuah-templates = { path = "../nuah-templates" }
+
+[dev-dependencies]
+nuah-adapters = { workspace = true }

@@ -23,8 +23,9 @@ pub fn schema_problems(schema: &Value) -> Vec<String> {
     if schema["type"] != "object" {
         return vec!["the inputs must be an object".into()];
     }
-    if schema["properties"].as_object().is_none_or(|p| p.is_empty()) {
-        return vec!["there are no inputs".into()];
+    // one that takes none says so: a form that is the same each time
+    if !schema["properties"].is_object() {
+        return vec!["the inputs have no properties".into()];
     }
     look(schema, "", 0, &mut out);
     cut(out)
