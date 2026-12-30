@@ -4364,7 +4364,7 @@
     {
       "crate": "nuah-remote-lambdas",
       "defines": [],
-      "description": "Calls code that you keep by name at another Nuah instance, with a key of each person's own",
+      "description": "Calls, reads, tries and keeps code by name at another Nuah instance, with a key of each person's own",
       "fills": null,
       "id": "@nuah/remote-lambdas",
       "kind": "plugin",
@@ -4372,6 +4372,7 @@
       "operations": [
         "remote_lambdas.call",
         "remote_lambdas.check",
+        "remote_lambdas.code",
         "remote_lambdas.connect",
         "remote_lambdas.disconnect",
         "remote_lambdas.do",
@@ -4382,8 +4383,10 @@
         "remote_lambdas.note",
         "remote_lambdas.places",
         "remote_lambdas.refresh",
+        "remote_lambdas.save",
         "remote_lambdas.stop",
-        "remote_lambdas.tell"
+        "remote_lambdas.tell",
+        "remote_lambdas.try"
       ],
       "provides": [
         {
@@ -4542,7 +4545,7 @@
         "ports": []
       },
       "settings_schema": null,
-      "version": "0.1.0"
+      "version": "0.2.0"
     },
     {
       "crate": "nuah-runs",
