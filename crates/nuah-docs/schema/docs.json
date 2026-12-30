@@ -1,5 +1,7 @@
 {
-  "version": 1,
+  "version": 2,
+  "upgrades_from": 1,
+  "steps": [2],
   "collections": {
     "docs.items": {
       "type": "object",
@@ -11,7 +13,8 @@
         "title": {"type": "string", "description": "Of the version that counts, else of the draft"},
         "rev": {"type": "integer", "description": "Raised by every change of what it says and by every approval"},
         "current": {"type": ["integer", "null"], "description": "The version that counts"},
-        "draft": {"type": ["object", "null"], "description": "title, text, why, by, by_agent, at"},
+        "draft": {"type": "boolean", "description": "Whether a draft waits, for a kind that binds"},
+        "draft_by_agent": {"type": "boolean"},
         "archived": {"type": "boolean"},
         "replaced_by": {"type": ["integer", "null"]},
         "links": {"type": "array", "items": {"type": "object"}},
@@ -32,9 +35,37 @@
         "by": {"type": "string"},
         "by_agent": {"type": "boolean"},
         "approved_by": {"type": ["string", "null"]},
-        "at": {"type": "integer"}
+        "at": {"type": "integer"},
+        "body": {"type": ["object", "null"], "description": "Its blocks; none for a version from before there were blocks"},
+        "digest": {"type": ["string", "null"]},
+        "rev": {"type": ["integer", "null"], "description": "The document's, when this was made"},
+        "auto": {"type": "boolean", "description": "Made by itself, of a kind that does not bind"}
       }
     },
-    "docs.counters": {"type": "object", "properties": {"next": {"type": "integer"}, "audience": {"type": ["object", "null"]}}}
+    "docs.counters": {
+      "type": "object",
+      "properties": {
+        "next": {"type": "integer"},
+        "audience": {"type": ["object", "null"]}
+      }
+    },
+    "docs.drafts": {
+      "type": "object",
+      "required": ["project", "doc", "title", "body", "text", "at"],
+      "properties": {
+        "project": {"type": "string", "index": true},
+        "doc": {"type": "string"},
+        "title": {"type": "string"},
+        "why": {"type": "string"},
+        "body": {"type": "object", "description": "format, blocks, sources"},
+        "text": {"type": "string", "description": "Made from the blocks"},
+        "by": {"type": "string"},
+        "by_agent": {"type": "boolean"},
+        "at": {"type": "integer"},
+        "structure": {"type": "integer", "description": "rev of the last block that came, went or moved"},
+        "head": {"type": "integer", "description": "rev of the last change of the title or the reason"},
+        "touched": {"type": "object", "description": "For each block the rev of its last change"}
+      }
+    }
   }
 }

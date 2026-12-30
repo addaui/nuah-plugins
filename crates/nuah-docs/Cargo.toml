@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 nuah-kernel = { workspace = true }
 serde_json = { workspace = true }
+nuah-richtext = { path = "../nuah-richtext" }
+sha2 = "0.10"
 
 [dev-dependencies]
 nuah-access = { path = "../nuah-access" }
