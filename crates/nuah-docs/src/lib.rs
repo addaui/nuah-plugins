@@ -304,7 +304,7 @@ fn write(tx: &mut Tx, i: &Value) -> Result<Value> {
         (Some(text), ..) if !text.trim().is_empty() => {
             let mut b = body::from_text(text, &tx.new_id(), true);
             was.into_iter().for_each(|w| body::keep_ids(&mut b, w));
-            body::measure(&b)?;
+            body::measure(&b, was)?;
             b
         }
         (None, b @ Value::Object(_), _) => body::accept(b, was, tx)?,
@@ -388,7 +388,7 @@ fn edit(tx: &mut Tx, i: &Value) -> Result<Value> {
     }
     let made = edit::apply(&mut said, &i["structure"], changes, || tx.new_id())?;
     if !changes.is_empty() {
-        body::measure(&said["body"])?;
+        body::measure(&said["body"], Some(&before["body"]))?;
         said["text"] = json!(body::text_of(&said["body"]));
     }
     said["by"] = json!(tx.who().subject);

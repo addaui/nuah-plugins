@@ -160,3 +160,36 @@ fn what_was_before_the_upgrade_is_never_cleared() {
     assert_eq!((left.len(), &left[50..]), (53, &[3, 2, 1][..]));
     assert_eq!(w.call(&sam, "docs.get", doc(&n, json!({"version": 1})))["text"], "Words 1\n");
 }
+
+/// A note from before the blocks, of more of them than a document may have now.
+fn long_note(blocks: usize) -> World {
+    let db = Arc::new(MemoryDb::new());
+    let w = World::on(db.clone(), Arc::new(Before)).unwrap_or_else(|p| panic!("{p:#?}"));
+    let text = (0..blocks).map(|n| format!("Line {n}")).collect::<Vec<_>>().join("\n\n");
+    let put = |c: &str, id: &str, body: Value| w.call(&who("sam"), "docs.put", json!({"c": c, "id": id, "body": body}));
+    put("docs.items", "long", json!({"project": "shop", "number": 1, "kind": "note", "title": "Long", "rev": 1, "current": 1, "draft": null, "archived": false, "replaced_by": null, "links": [], "created": 5, "updated": 5}));
+    put("docs.versions", "long.1", json!({"project": "shop", "doc": "long", "version": 1, "title": "Long", "text": text, "why": "", "by": "sam", "by_agent": false, "approved_by": null, "at": 5}));
+    put("docs.counters", "shop", json!({"next": 2, "audience": null}));
+    World::on(db, Arc::new(Docs)).unwrap_or_else(|p| panic!("{p:#?}"))
+}
+
+#[test]
+fn a_document_that_was_too_long_before_can_be_changed_but_not_grow() {
+    let (w, sam, n) = (long_note(2500), who("sam"), json!({"number": 1}));
+    let shown = w.blocks(&sam, &n);
+    let all = ids(&shown);
+    assert_eq!(all.len(), 2500);
+    // one word of it, and one block less
+    let d = w.call(&sam, "docs.edit", doc(&n, json!({"changes": [{"op": "change", "id": all[7], "rev": shown["touched"][&all[7]], "find": "Line 7", "put": "A much longer line than before"}]})));
+    let d = w.call(&sam, "docs.edit", doc(&n, json!({"changes": [{"op": "remove", "id": all[9], "rev": shown["touched"][&all[9]]}], "structure": d["structure"]})));
+    // as a whole too
+    let mut now = w.blocks(&sam, &n);
+    assert_eq!((ids(&now).len(), now["text"].as_str().unwrap().contains("A much longer line than before")), (2499, true));
+    now["body"]["blocks"].as_array_mut().unwrap().pop();
+    let d2 = w.call(&sam, "docs.write", doc(&n, json!({"body": now["body"], "base": d["rev"]})));
+    // what it lost it does not get back
+    let more = json!({"changes": [{"op": "insert", "after": "start", "text": "One more"}], "structure": w.blocks(&sam, &n)["structure"]});
+    let e = w.ask(&sam, "docs.edit", doc(&n, more)).unwrap_err();
+    assert_eq!((e.reason.as_deref(), e.params["is"].clone()), (Some("docs.too_big"), json!(2499)));
+    assert_eq!(w.why(&sam, "docs.write", doc(&n, json!({"text": "x\n\n".repeat(2499), "base": d2["rev"]}))), "docs.too_big");
+}
