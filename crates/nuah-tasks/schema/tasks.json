@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "collections": {
     "tasks.tasks": {
       "type": "object",
@@ -121,6 +121,10 @@
         "by_claim": {
           "type": "boolean",
           "description": "It stands in its column because a claim put it there"
+        },
+        "words_by": {
+          "type": "string",
+          "description": "Who changed title, description or done_when last: hand (the person's own) or other"
         },
         "to_check": {
           "type": [
