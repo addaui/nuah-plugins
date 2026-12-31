@@ -118,7 +118,7 @@ pub fn accept(sent: &Value, before: Option<&Value>, tx: &Tx) -> Result<Value> {
         return Err(bad("this form of a body is not known here"));
     }
     let Some(list) = sent["blocks"].as_array() else { return Err(bad("it has no list of blocks")) };
-    if list.len() > MAX_BLOCKS {
+    if list.len() > MAX_BLOCKS.max(before.map_or(0, |b| blocks(b).len())) {
         return Err(too_big("blocks", MAX_BLOCKS, list.len()));
     }
     list.iter().try_for_each(node_ok)?;
@@ -134,7 +134,7 @@ pub fn accept(sent: &Value, before: Option<&Value>, tx: &Tx) -> Result<Value> {
     if let Some(old) = before {
         body["sources"] = sources_left(&body, old);
     }
-    measure(&body)?;
+    measure(&body, before)?;
     Ok(body)
 }
 
@@ -155,19 +155,16 @@ fn sources_left(body: &Value, old: &Value) -> Value {
     Value::Object(left)
 }
 
-/// Refuses what is too big to be kept, and says by how much.
-pub fn measure(body: &Value) -> Result<()> {
-    let n = blocks(body).len();
-    if n > MAX_BLOCKS {
-        return Err(too_big("blocks", MAX_BLOCKS, n));
-    }
-    let bytes = body.to_string().len();
-    if bytes > MAX_BYTES {
-        return Err(too_big("bytes", MAX_BYTES, bytes));
-    }
-    let letters = text_of(body).chars().count();
-    if letters > MAX_TEXT {
-        return Err(too_big("characters", MAX_TEXT, letters));
+/// Refuses what is too big to be kept, and says by how much. A document from before these limits may be larger than they allow: it can still
+/// be changed, as long as it does not grow (`was`: what it said before the change).
+pub fn measure(body: &Value, was: Option<&Value>) -> Result<()> {
+    let sizes: [(&str, usize, fn(&Value) -> usize); 3] =
+        [("blocks", MAX_BLOCKS, |b| blocks(b).len()), ("bytes", MAX_BYTES, |b| b.to_string().len()), ("characters", MAX_TEXT, |b| text_of(b).chars().count())];
+    for (name, most, size) in sizes {
+        let is = size(body);
+        if is > most && is > was.map_or(0, size) {
+            return Err(too_big(name, most, is));
+        }
     }
     nuah_richtext::check("body", &json!({"type": "doc", "content": body["blocks"]}))
 }
