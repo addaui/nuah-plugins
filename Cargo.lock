@@ -1651,7 +1651,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-access"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-comments",
@@ -1661,7 +1661,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-actions"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1670,7 +1670,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-activity"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1706,7 +1706,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-ai-accounts"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-appearance"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1743,7 +1743,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-orb"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-pixelbot"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-pixijs3d"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-scene"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1775,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatar-upload"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-avatars"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-avatar-orb",
@@ -1808,7 +1808,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-brands"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-channels"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-comments"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-connection-web-address"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-connections",
@@ -1854,7 +1854,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-connections"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1863,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-docs"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-editor-basic"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-emoji"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1903,7 +1903,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-entities"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1913,7 +1913,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-excalidraw"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -1923,7 +1923,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-export"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-features"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-emoji",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-files"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-fonts"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-gifs-giphy"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-gifs",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-github"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-github-app"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-history"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-link-analyzer"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-live"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "loro",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mcp"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "axum",
  "nuah-adapters",
@@ -2088,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-mermaid"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-metric-prometheus"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2107,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-notebook"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-pictures"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-prefs"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2141,7 +2141,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-previews"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2153,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-proposals"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-adapters",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-python"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-editor",
@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-remote-lambdas"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2186,7 +2186,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-richtext"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-kernel",
  "serde_json",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-runs"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2216,7 +2216,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-schedule"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-sharing"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "argon2",
  "nuah-access",
@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-speech"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-adapters",
@@ -2271,7 +2271,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-spending"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-tasks"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-telegram"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "base64 0.22.1",
  "nuah-actions",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2316,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates-html"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-templates-json-render"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-triggers"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2346,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-usage"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-actions",
  "nuah-adapters",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "nuah-websearch"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-adapters",
  "nuah-kernel",
@@ -2826,7 +2826,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "registry"
-version = "0.30.11"
+version = "0.30.12"
 dependencies = [
  "nuah-access",
  "nuah-actions",
