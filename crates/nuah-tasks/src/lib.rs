@@ -46,6 +46,7 @@ pub fn view(d: &Doc) -> Value {
         "created_at": b["created_at"], "completed_at": b["completed_at"],
         "repeat": b.get("repeat").cloned().unwrap_or(Value::Null), "description": b.get("description").cloned().unwrap_or(Value::Null), "custom": b.get("custom").cloned().unwrap_or_else(|| json!({})),
         "worker": b["worker"], "done_when": b["done_when"], "check": b["check"] == true,
+        "words_by": if b["words_by"] == "hand" { "hand" } else { "other" },
     })
 }
 
@@ -127,6 +128,9 @@ fn answer(tx: &Tx, project: &str, i: &Value, docs: &[Doc]) -> Result<Vec<Value>>
             if by.is_string() {
                 out["by"] = by.clone();
             }
+        } else if d.body["by_claim"] == true && d.body["completed_at"].is_null() {
+            // it stands where a claim put it, and nobody is on it any more
+            out["now"] = json!("ran_out");
         }
         out
     }).collect())
@@ -317,7 +321,7 @@ impl Plugin for Tasks {
         let minutes = json!({"type":"integer","minimum":1,"maximum":240});
         let link = json!({"type":"object","required":["type","id"],"additionalProperties":false,"properties":{"type":{"type":"string","maxLength":100},"id":{"type":"string","maxLength":500}}});
         serde_json::from_value(json!({
-            "id": "@nuah/tasks", "version": "0.6.0", "name": "Tasks", "namespaces": ["tasks"],
+            "id": "@nuah/tasks", "version": "0.7.0", "name": "Tasks", "namespaces": ["tasks"],
             "provides": [{"extension_point": "prefs.item", "optional": true}],
             "description": "Tasks of a project: columns, order, subtasks, labels, notes and a Today view, shown however the product likes",
             "requires": {"extension_points": ["tasks.project@^1"], "capabilities": ["emit"]},
@@ -485,10 +489,12 @@ impl Plugin for Tasks {
                 "created_by": me, "created_at": now, "completed_at": if done { json!(now) } else { Value::Null }, "number": number,
                 "custom": custom, "description": description, "repeat": i.get("repeat").cloned().unwrap_or(Value::Null),
                 "worker": worker, "done_when": i.get("done_when").cloned().unwrap_or(Value::Null), "check": i["check"] == true,
+                "words_by": claims::words_by(tx),
             }))?;
             if let Some(on) = i["waits_for"].as_array() {
                 waits::set(tx, &project, &d, on)?;
             }
+            claims::guard_new(tx, &p, &d)?;
             let aud = audience(tx, &p);
             tx.emit("tasks.created", aud.clone(), json!({"project": project, "task": view(&d), "entity": entity(&d), "refs": richtext::refs_for("tasks.task", &d.id, text(&d.body, "title"), &d.body["description"])}))?;
             notify_assigned(tx, aud, &d)?;
@@ -590,6 +596,7 @@ impl Plugin for Tasks {
                     body["description"] = dsc;
                 }
             }
+            let waited = if i["waits_for"].is_array() { waits::open(tx, &project)?.blocks(&old) } else { vec![] };
             if let Some(on) = i["waits_for"].as_array() {
                 if let Some((before, after)) = waits::set(tx, &project, &old, on)? {
                     changes.insert("waits_for".into(), json!([before, after]));
@@ -598,8 +605,11 @@ impl Plugin for Tasks {
             if changes.is_empty() {
                 return answer_one(tx, &json!({}), &old);
             }
-            if old.body["to_check"].is_object() && ["title", "description", "done_when"].iter().any(|k| changes.contains_key(*k)) {
-                body["to_check"]["changed"] = json!(true);
+            if ["title", "description", "done_when"].iter().any(|k| changes.contains_key(*k)) {
+                body["words_by"] = claims::words_by(tx);
+                if old.body["to_check"].is_object() {
+                    body["to_check"]["changed"] = json!(true);
+                }
             }
             let status = text(&body, "status").to_string();
             let wants = claims::Wants {
@@ -607,6 +617,7 @@ impl Plugin for Tasks {
                 given: changes.contains_key("worker") || changes.contains_key("assignee"),
                 away: changes.contains_key("archived") && body["archived"] == true,
                 uncheck: changes.contains_key("check") && body["check"] != true,
+                waited,
             };
             claims::guard(tx, &p, &old, &wants, &mut body)?;
             let last = last_status(&p);
