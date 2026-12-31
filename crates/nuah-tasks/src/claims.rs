@@ -66,13 +66,22 @@ struct Field {
     workers: Vec<String>,
     /// Tasks that have an open subtask.
     parents: HashSet<String>,
+    /// Those of them that were put away: their subtasks went with them.
+    away: HashSet<String>,
     first: String,
 }
 
 fn field(tx: &mut Tx, project: &str, p: &Value) -> Result<Field> {
     let workers = workers(tx, project)?;
     let open = all(tx, TASKS, Query::new().eq("project", project).eq("archived", false).eq("completed_at", Value::Null).ne("parent", Value::Null))?;
-    Ok(Field { state: state(tx, project)?, workers, parents: open.iter().map(|d| text(&d.body, "parent").to_string()).collect(), first: text(&p["statuses"][0], "id").to_string() })
+    let parents: HashSet<String> = open.iter().map(|d| text(&d.body, "parent").to_string()).collect();
+    let mut away = HashSet::new();
+    for id in &parents {
+        if tx.get(TASKS, id)?.is_none_or(|d| d.body["archived"] == true) {
+            away.insert(id.clone());
+        }
+    }
+    Ok(Field { state: state(tx, project)?, workers, parents, away, first: text(&p["statuses"][0], "id").to_string() })
 }
 
 fn taken() -> Error {
@@ -87,7 +96,7 @@ impl Field {
         if !b["completed_at"].is_null() {
             return not("done");
         }
-        if b["archived"] == true {
+        if b["archived"] == true || self.away.contains(text(b, "parent")) {
             return not("archived");
         }
         if self.state.on_it.contains_key(&d.id) {
@@ -149,6 +158,26 @@ pub struct Wants<'a> {
     /// Archived or deleted.
     pub away: bool,
     pub uncheck: bool,
+    /// What it waited for before this very call changed that.
+    pub waited: Vec<i64>,
+}
+
+/// Whose words a task holds: the person's own hand, or anybody else.
+pub fn words_by(tx: &Tx) -> Value {
+    json!(if by_hand(tx) { "hand" } else { "other" })
+}
+
+/// A new task, saved a moment ago: only the person's own hand makes one that is past its check or its waits.
+pub fn guard_new(tx: &Tx, p: &Value, task: &Doc) -> Result<()> {
+    let b = &task.body;
+    if by_hand(tx) || b["status"] == p["statuses"][0]["id"] {
+        return Ok(());
+    }
+    if b["check"] == true && text(b, "status") == last_status(p) {
+        return Err(needs_check());
+    }
+    let blocks = waits::open(tx, text(b, "project"))?.blocks(task);
+    if blocks.is_empty() { Ok(()) } else { Err(waiting(&blocks)) }
 }
 
 /// The person's own hand goes past everything, and a claim that still runs ends with it. Anybody else is refused what would take a
@@ -174,7 +203,7 @@ pub fn guard(tx: &mut Tx, p: &Value, task: &Doc, wants: &Wants, body: &mut Value
     if claim.is_some() && (wants.status.is_some() || wants.given || wants.away) {
         return Err(taken());
     }
-    if wants.uncheck {
+    if wants.uncheck || (wants.away && task.body["to_check"].is_object()) {
         return Err(needs_check());
     }
     let Some(status) = wants.status else { return Ok(()) };
@@ -182,7 +211,10 @@ pub fn guard(tx: &mut Tx, p: &Value, task: &Doc, wants: &Wants, body: &mut Value
         return Err(needs_check());
     }
     if status != text(&p["statuses"][0], "id") {
-        let blocks = waits::open(tx, text(&task.body, "project"))?.blocks(task);
+        let mut blocks = waits::open(tx, text(&task.body, "project"))?.blocks(task);
+        blocks.extend(&wants.waited);
+        blocks.sort_unstable();
+        blocks.dedup();
         if !blocks.is_empty() {
             return Err(waiting(&blocks));
         }
