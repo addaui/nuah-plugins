@@ -557,8 +557,10 @@ fn server(answer: impl Fn(&str) -> String + Send + 'static) -> (String, Log<Stri
                     _ => break,
                 }
             }
-            let _ = s.write_all(answer(&asked).as_bytes());
+            let said = answer(&asked);
+            // written down first: whoever has the answer may look at once
             log.lock().unwrap().push(asked);
+            let _ = s.write_all(said.as_bytes());
         }
     });
     (at, got)
